@@ -1199,7 +1199,7 @@ class AnalysisSession:
             mate = score.mate() or 0
             themed = opening_priority(board, option.book_line if option else None)
             activity = option.weight if option and ply == -1 else 0
-            safe_bucket = -max(0, anchor_cp - score.score(mate_score=10000)) // 25 if anchor_cp < -50 and ply == -1 else 0
+            safe_bucket = -(max(0, anchor_cp - score.score(mate_score=10000)) // 25) if anchor_cp < -50 and ply == -1 else 0
             rank = ((mate > 0, -mate if mate > 0 else 0), ply != -1, proven, ply == 0,
                     bool(option and option.counterintuitive),
                     not bool(option and option.conditional),
@@ -1273,21 +1273,24 @@ class AnalysisSession:
                 include(DisplayMove(option.review.move, option.review, sources, opening=openings.get(option.review.move),
                                     plan=option, book_line=option.book_line), option.sacrifice_ply)
 
-        if not cards and needs_defense(board, self.lines) and self.review.best:
+        ordered = tuple(card for _, card in sorted(cards.values(), key=lambda item: item[0], reverse=True))
+        if self.defense_result:
+            defenses = tuple(option for option in ordered_defenses(board, self.defense_result, band)
+                             if board.is_legal(option.review.move) and (not openings or option.review.move in openings))
+            has_exact_save = anchor_cp < -50 and any(option.priority >= 4 for option in defenses)
+            has_forcing_attack = any((card.plan and card.plan.sacrifice_ply in (0, None))
+                                     or (card.review.score.pov(board.turn).mate() or 0) > 0 for card in ordered)
+            deep_pressure = (anchor.mate() or 0) < 0 or anchor_cp < -220
+            if defenses and (not ordered or has_exact_save or (deep_pressure and not has_forcing_attack)):
+                return tuple(DisplayMove(option.review.move, option.review, (ENGINE_SOURCE,),
+                                         defense=replace(option, role=f"بازگشت به دفاع فعال · {option.role}"))
+                             for option in defenses[:CARD_COUNT])
+        if not ordered and needs_defense(board, self.lines) and self.review.best and (
+                not openings or self.review.best.move in openings):
             best = self.review.best
             preview = DefenseOption(best, "بازگشت به دفاع فعال · دفاع اولیه",
                                     "در حال بررسی دفاع‌های مقاوم و راه‌های تساوی است.")
             return (DisplayMove(best.move, best, (ENGINE_SOURCE,), defense=preview),)
-
-        ordered = tuple(card for _, card in sorted(cards.values(), key=lambda item: item[0], reverse=True))
-        if self.defense_result and not any(card.plan and card.plan.sacrifice_ply == 0 or
-                (card.review.score.pov(board.turn).mate() or 0) > 0 for card in ordered):
-            defenses = ordered_defenses(board, self.defense_result, band)
-            defended = tuple(DisplayMove(option.review.move, option.review, (ENGINE_SOURCE,),
-                              defense=replace(option, role=f"بازگشت به دفاع فعال · {option.role}"))
-                             for option in defenses if board.is_legal(option.review.move))
-            if defended:
-                return defended[:CARD_COUNT]
         if any(rank[1] for rank, _ in cards.values()):
             ordered = tuple(card for card in ordered if not card.plan or card.plan.sacrifice_ply != -1 or card.plan.tier > 1)
         if any(card.review.chain and card.review.chain.forced_mate_in and card.review.chain.steps[0].ply == 0
@@ -1743,6 +1746,8 @@ class AnalysisSession:
                           f"{pressure.role} · {pressure.sequence.checks} کیش در خط بررسی‌شده")
             elif first and first.plan:
                 status = first.plan.role
+            elif first and first.defense:
+                status = first.defense.role
             elif first and first.review.sacrifice:
                 status = first.review.sacrifice.theme
             elif first and first.review.chain:

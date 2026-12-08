@@ -3,6 +3,15 @@ __pycache__/
 *.py[cod]
 /_internal/
 /Stockfish Studio.exe
+/Stockfish Phone*.exe
+/FolderScanner.ps1
+/*_Report.txt
+/Audit_*.txt
+/Remaining_Code.txt
+/Review_*.txt
+/Project_*_Contents_*.txt
+/*.rar
+/apply_chipt_fixes.py
 /engine/**
 !/engine/README.md
 

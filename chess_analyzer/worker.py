@@ -401,13 +401,16 @@ class AnalysisWorker:
         if lines and not job.cancelled.is_set():
             baseline = tuple(lines)
             if job.plan:
+                skip_auto_tactics = False
                 if job.plan == INITIATIVE_PLAN:
                     report = self._run_plan(job, key, baseline, job.plan)
-                    if not job.cancelled.is_set() and needs_defense(board, baseline):
+                    lead = baseline[0].score.pov(board.turn)
+                    if not job.cancelled.is_set() and needs_defense(board, baseline) and lead < chess.engine.Cp(-50):
                         self._run_defense(job, key, baseline)
+                        skip_auto_tactics = (lead.mate() or 0) < 0 or lead.score(mate_score=10000) < -220
                 else:
                     report = self._run_check_pressure(job, key, baseline)
-                if not job.cancelled.is_set() and (job.tactical or not mates):
+                if not job.cancelled.is_set() and (job.tactical or not (mates or skip_auto_tactics)):
                     self._run_tactical_scan(job, baseline=None if job.tactical else baseline,
                                             survey=report.survey if report else ScoutLines(), use_scout=True)
             else:
@@ -442,7 +445,7 @@ class AnalysisWorker:
                                 scout_moves=frozenset(r.move for r in verified))
         return None
 
-    def _continuation(self, board, style):
+    def _continuation(self, board, style, *, lines=None):
         if len(board.move_stack) < 2:
             return None
         parent = board.copy()
@@ -451,7 +454,7 @@ class AnalysisWorker:
         if style == INITIATIVE_PLAN:
             cache = getattr(self, "_cache", {})
             previews = getattr(self, "_preview_cache", {})
-            current = cache.get(self._key(board)) or previews.get(self._key(board))
+            current = lines or cache.get(self._key(board)) or previews.get(self._key(board))
             prior = cache.get(self._key(parent)) or previews.get(self._key(parent))
             if current and (needs_defense(board, current) or prior and
                     prior[0].score.pov(parent.turn).score(mate_score=10000) -
@@ -505,7 +508,7 @@ class AnalysisWorker:
             try:
                 book = tuple(item.move for item in opening_lines(job.board))
                 report = search_plan(self.engine, self.berserk, job.board, lines, style, job.cancelled,
-                                     followup=self._continuation(job.board, style), on_progress=publish,
+                                     followup=self._continuation(job.board, style, lines=lines), on_progress=publish,
                                      book_roots=book, detailed=job.tactical, survey=survey)
             except (OSError, RuntimeError, ValueError, chess.engine.EngineError) as err:
                 self._emit(job, "style_plan_error", str(err))

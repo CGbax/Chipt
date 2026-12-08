@@ -186,8 +186,8 @@ def _structural_sacrificial_setup(board, baseline, book, anchor, refuted=(), con
     keep_trades = all(trade for trade, _ in candidates)
     options = (option for trade, option in candidates if keep_trades or not trade or option.tier == _WINNING_TACTIC)
     behind = _anchor_cp(board, anchor) < -50
-    return tuple(sorted(options, key=lambda x: (x.tier, -max(0, _anchor_cp(board, anchor) -
-                                                x.review.score.pov(board.turn).score(mate_score=10000)) // 25 if behind else 0,
+    return tuple(sorted(options, key=lambda x: (x.tier, -(max(0, _anchor_cp(board, anchor) -
+                                                x.review.score.pov(board.turn).score(mate_score=10000)) // 25) if behind else 0,
                                                 opening_priority(board, x.book_line),
                                                 bool((x.review.score.pov(board.turn).mate() or 0) > 0), x.weight,
                                                 x.review.score.pov(board.turn)), reverse=True)[:8])
@@ -261,15 +261,18 @@ def recovery_options(board, baseline, refuted=()):
     return tuple(result)
 
 
-def _recheck_recovery(engine, board, baseline, anchor, cancelled):
+def _recheck_recovery(engine, board, baseline, anchor, cancelled, *, deadline=None):
     if not board.move_stack or recovery_options(board, baseline):
+        return ()
+    seconds = min(1.2, max(0.0, deadline - monotonic())) if deadline is not None else 1.8
+    if seconds < 0.15:
         return ()
     moves = tuple(dict.fromkeys(line.move for line, _, _ in _recovery_paths(board, baseline)
                                if line.move != anchor.move))[:2]
     if not moves:
         return ()
     roots = (anchor.move, *moves)
-    frame = _searched(engine, board, roots, len(roots), 1.8, cancelled, depth=max(17, min(21, anchor.depth + 2)))
+    frame = _searched(engine, board, roots, len(roots), seconds, cancelled, depth=max(17, min(21, anchor.depth + 2)))
     if complete_frame(frame, minimum=max(12, anchor.depth), roots=roots):
         return recovery_options(board, frame)
     return ()
@@ -638,7 +641,7 @@ def search_plan(engine, scout, board, baseline, plan, cancelled, *, followup=Non
                 if on_progress:
                     on_progress(report())
             break
-    rechecked = _recheck_recovery(engine, board, baseline, anchor, cancelled) if cp >= -120 and time_left() else ()
+    rechecked = _recheck_recovery(engine, board, baseline, anchor, cancelled, deadline=deadline) if time_left() else ()
     if rechecked:
         options.update((option.review.move, option) for option in rechecked)
         if on_progress:
@@ -743,6 +746,8 @@ def search_plan(engine, scout, board, baseline, plan, cancelled, *, followup=Non
             if line.move != anchor.move:
                 refuted.add(line.move)
             continue
+        if not time_left():
+            break
         verified, rejected = verify_sacrifice(engine, board, control, line, intents[line.move].offers, cancelled,
                                              seconds=budget(0.85), rival=rival)
         proven = proven_sacrifice_mate(board, control, line, cancelled)

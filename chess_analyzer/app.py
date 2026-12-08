@@ -58,6 +58,7 @@ class AnalyzerApp(AnalysisSession):
         self.claim_dialog = self.mate_dialog = self.phone_dialog = None
         self.live_pgn_callback = None
         self._rendered_grade = None
+        self._rendered_played_detail = None
         self.key_dialog = None
 
         window.title("Stockfish Studio — تحلیل شطرنج")
@@ -244,8 +245,12 @@ class AnalyzerApp(AnalysisSession):
                                      highlightthickness=0, background=SURFACE, foreground=MUTED,
                                      font=(FONT, 9), state="disabled")
         self.played_reason.tag_configure("right", justify="right")
+        style = ttk.Style(self.window)
+        style.configure("Details.Vertical.TScrollbar", background=BORDER, troughcolor=PANEL, bordercolor=PANEL,
+                        lightcolor=BORDER, darkcolor=BORDER, arrowcolor=MUTED)
         self.played_reason.pack(side="left", fill="x", expand=True)
-        played_scroll = tk.Scrollbar(self.played_reason_box, orient="vertical", command=self.played_reason.yview)
+        played_scroll = ttk.Scrollbar(self.played_reason_box, orient="vertical", command=self.played_reason.yview,
+                                      style="Details.Vertical.TScrollbar")
         played_scroll.pack(side="right", fill="y")
         self.played_reason.configure(yscrollcommand=played_scroll.set)
 
@@ -257,9 +262,6 @@ class AnalyzerApp(AnalysisSession):
         self.detail.tag_configure("lesson", justify="right")
         self.detail.tag_configure("source", justify="right", foreground=GREEN)
         self.detail.tag_configure("variation", justify="left", font=(MONO, 9))
-        style = ttk.Style(self.window)
-        style.configure("Details.Vertical.TScrollbar", background=BORDER, troughcolor=PANEL, bordercolor=PANEL,
-                        lightcolor=BORDER, darkcolor=BORDER, arrowcolor=MUTED)
         scrollbar = ttk.Scrollbar(details, orient="vertical", command=self.detail.yview, style="Details.Vertical.TScrollbar")
         self.detail.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side="right", fill="y")
@@ -707,10 +709,13 @@ class AnalyzerApp(AnalysisSession):
         if self.fair_play_active and self.board.move_stack:
             color = AMBER if self._fair_play_mark().flagged else TEXT
         self.played_grade.configure(text=self.played_caption, fg=color)
-        self.played_reason.configure(state="normal")
-        self.played_reason.delete("1.0", "end")
-        self.played_reason.insert("1.0", self.played_detail, "right")
-        self.played_reason.configure(state="disabled")
+        if self.played_detail != self._rendered_played_detail:
+            self._rendered_played_detail = self.played_detail
+            self.played_reason.configure(state="normal")
+            self.played_reason.delete("1.0", "end")
+            self.played_reason.insert("1.0", self.played_detail, "right")
+            self.played_reason.configure(state="disabled")
+            self.played_reason.yview_moveto(0)
         if position_changed or grade != self._rendered_grade:
             self._rendered_grade = grade
             self.board_view.show_grade(grade)

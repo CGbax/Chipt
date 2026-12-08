@@ -312,21 +312,39 @@ def test_tc16b_scandinavian_pivots_to_defense_without_empty_cards(stockfish, num
     baseline = actual(stockfish, board)
     report = initiative(stockfish, board, baseline)
     defense = analyze_defense(stockfish, board, baseline, Event()) if needs_defense(board, baseline) else None
-    rows, _ = rendered(board, baseline, report, INITIATIVE_PLAN, defense=defense)
+    rows, status = rendered(board, baseline, report, INITIATIVE_PLAN, defense=defense)
     assert rows
+    assert all("دفاع اولیه" not in row["role"] for row in rows)
+    assert "پیدا نشد" not in status
     assert all(row["san"] in {board.san(move) for move in board.legal_moves} for row in rows)
 
 
 def test_tc16c_continuation_resets_when_opponent_refutes_previous_plan():
     board = position("e4 e5 Nf3 Nc6")
     parent = position("e4 e5")
+    parent_line = candidate(parent, "Nf3 Nc6 Bc4", 50)
     worker = AnalysisWorker.__new__(AnalysisWorker)
-    worker._plans = {}
+    worker._plans = {(worker._key(parent), INITIATIVE_PLAN): preview_plan(parent, (parent_line,), INITIATIVE_PLAN, Event())}
     worker._plan_previews = {}
-    worker._cache = {worker._key(parent): (candidate(parent, "Nf3 Nc6", 50),),
-                     worker._key(board): (candidate(board, "Bc4 Bc5", -150),)}
+    worker._cache = {worker._key(parent): (parent_line,)}
     worker._preview_cache = {}
-    assert worker._continuation(board, INITIATIVE_PLAN) is None
+    healthy = (candidate(board, "Bc4 Bc5", 40),)
+    followup = worker._continuation(board, INITIATIVE_PLAN, lines=healthy)
+    assert followup is not None and board.san(followup.exact_move) == "Bc4"
+    refuted = (candidate(board, "Bc4 Bc5", -150),)
+    assert worker._continuation(board, INITIATIVE_PLAN, lines=refuted) is None
+
+
+def test_tc16e_deadline_expiry_in_immediate_does_not_raise():
+    board = position(DAMIANO)
+    offer = replace(candidate(board, "Nxe5 fxe5 Qh5+", 320), depth=14)
+    quiet = replace(candidate(board, "Bc4 Nc6", 120), depth=14)
+    clock = iter([0.0, 0.0, 0.0, 3.0, 3.6, 3.6, 3.6, 3.6, 3.6, 3.6])
+    engine = Mock()
+    engine.analyse.return_value = (replace(offer, depth=17), replace(quiet, depth=17))
+    with patch("chess_analyzer.style_search.monotonic", side_effect=lambda: next(clock, 10.0)):
+        report = search_plan(engine, None, board, (offer, quiet), INITIATIVE_PLAN, Event(), survey=ScoutLines())
+    assert report.plan == INITIATIVE_PLAN
 
 
 def test_tc16d_worker_runs_defense_inside_initiative_plan():
