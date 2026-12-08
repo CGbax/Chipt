@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <g id="pawn" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round">
+      <ellipse cx="32" cy="56.5" rx="18" ry="2.5" fill="#484848" stroke="none"/>
+      <polygon points="26,23 38,23 38,34 44,48 20,48 26,34"/>
+      <ellipse cx="32" cy="18" rx="8" ry="8"/>
+      <polyline points="24,36 31,38 40,36" fill="none" stroke="currentColor" stroke-width="1.1"/>
+      <polygon points="22,46 42,46 45,50 49,52 49,56 15,56 15,52 19,50"/>
+      <polyline points="22,51 42,51" fill="none" stroke="currentColor" stroke-width="1.1"/>
+    </g>
+    <symbol id="chess-pawn-white" viewBox="0 0 64 64" fill="#F4F4F4" stroke="#3F3F3F" color="#818181"><use href="#pawn"/></symbol>
+    <symbol id="chess-pawn-black" viewBox="0 0 64 64" fill="#212121" stroke="#111111" color="#A0A0A0"><use href="#pawn"/></symbol>
+    <g id="knight" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round">
+      <ellipse cx="32" cy="56.5" rx="18" ry="2.5" fill="#484848" stroke="none"/>
+      <polygon points="17,48 20,43 27,39 30,32 24,36 16,36 13,32 20,21 26,18 30,10 34,15 39,17 45,22 49,30 49,37 46,47 44,50"/>
+      <polyline points="35,22 40,27 42,35 39,43" fill="none" stroke="currentColor" stroke-width="1.1"/>
+      <polyline points="18,31 21,31" fill="none" stroke="currentColor" stroke-width="1.1"/>
+      <ellipse cx="25.5" cy="24.5" rx="1.5" ry="1.5" fill="currentColor" stroke="none"/>
+      <polygon points="22,46 42,46 45,50 49,52 49,56 15,56 15,52 19,50"/>
+      <polyline points="22,51 42,51" fill="none" stroke="currentColor" stroke-width="1.1"/>
+    </g>
+    <symbol id="chess-knight-white" viewBox="0 0 64 64" fill="#F4F4F4" stroke="#3F3F3F" color="#818181"><use href="#knight"/></symbol>
+    <symbol id="chess-knight-black" viewBox="0 0 64 64" fill="#212121" stroke="#111111" color="#A0A0A0"><use href="#knight"/></symbol>
+    <g id="bishop" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round">
+      <ellipse cx="32" cy="56.5" rx="18" ry="2.5" fill="#484848" stroke="none"/>
+      <polygon points="32,14 36,18 42,24 46,31 44,37 38,40 42,48 22,48 26,40 20,37 18,31 22,23 28,17"/>
+      <ellipse cx="32" cy="12" rx="3" ry="3"/>
+      <polyline points="34,31 40,24" fill="none" stroke="currentColor" stroke-width="1.1"/>
+      <polyline points="24,38 31,40 40,38" fill="none" stroke="currentColor" stroke-width="1.1"/>
+      <polygon points="22,46 42,46 45,50 49,52 49,56 15,56 15,52 19,50"/>
+      <polyline points="22,51 42,51" fill="none" stroke="currentColor" stroke-width="1.1"/>
+    </g>
+    <symbol id="chess-bishop-white" viewBox="0 0 64 64" fill="#F4F4F4" stroke="#3F3F3F" color="#818181"><use href="#bishop"/></symbol>
+    <symbol id="chess-bishop-black" viewBox="0 0 64 64" fill="#212121" stroke="#111111" color="#A0A0A0"><use href="#bishop"/></symbol>
+    <g id="rook" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round">
+      <ellipse cx="32" cy="56.5" rx="18" ry="2.5" fill="#484848" stroke="none"/>
+      <polygon points="16,13 23,13 23,20 29,20 29,13 35,13 35,20 41,20 41,13 48,13 48,25 42,30 42,40 46,48 18,48 22,40 22,30 16,25"/>
+      <polyline points="19,25 45,25" fill="none" stroke="currentColor" stroke-width="1.1"/>
+      <polyline points="23,41 41,41" fill="none" stroke="currentColor" stroke-width="1.1"/>
+      <polygon points="22,46 42,46 45,50 49,52 49,56 15,56 15,52 19,50"/>
+      <polyline points="22,51 42,51" fill="none" stroke="currentColor" stroke-width="1.1"/>
+    </g>
+    <symbol id="chess-rook-white" viewBox="0 0 64 64" fill="#F4F4F4" stroke="#3F3F3F" color="#818181"><use href="#rook"/></symbol>
+    <symbol id="chess-rook-black" viewBox="0 0 64 64" fill="#212121" stroke="#111111" color="#A0A0A0"><use href="#rook"/></symbol>
+    <g id="queen" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round">
+      <ellipse cx="32" cy="56.5" rx="18" ry="2.5" fill="#484848" stroke="none"/>
+      <polygon points="13,22 24,29 22,16 29,24 32,12 35,24 42,16 40,29 51,22 45,41 43,48 21,48 19,41"/>
+      <ellipse cx="13" cy="21" rx="3" ry="3"/>
+      <ellipse cx="22" cy="14" rx="3" ry="3"/>
+      <ellipse cx="32" cy="10" rx="3" ry="3"/>
+      <ellipse cx="42" cy="14" rx="3" ry="3"/>
+      <ellipse cx="51" cy="21" rx="3" ry="3"/>
+      <polyline points="20,39 32,42 44,39" fill="none" stroke="currentColor" stroke-width="1.1"/>
+      <polygon points="22,46 42,46 45,50 49,52 49,56 15,56 15,52 19,50"/>
+      <polyline points="22,51 42,51" fill="none" stroke="currentColor" stroke-width="1.1"/>
+    </g>
+    <symbol id="chess-queen-white" viewBox="0 0 64 64" fill="#F4F4F4" stroke="#3F3F3F" color="#818181"><use href="#queen"/></symbol>
+    <symbol id="chess-queen-black" viewBox="0 0 64 64" fill="#212121" stroke="#111111" color="#A0A0A0"><use href="#queen"/></symbol>
+    <g id="king" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round">
+      <ellipse cx="32" cy="56.5" rx="18" ry="2.5" fill="#484848" stroke="none"/>
+      <polygon points="29,7 35,7 35,13 41,13 41,19 35,19 35,31 29,31 29,19 23,19 23,13 29,13"/>
+      <polygon points="32,30 36,24 42,22 48,24 50,31 45,39 43,48 21,48 19,39 14,31 16,24 22,22 28,24"/>
+      <polyline points="32,32 32,42" fill="none" stroke="currentColor" stroke-width="1.1"/>
+      <polyline points="20,39 32,42 44,39" fill="none" stroke="currentColor" stroke-width="1.1"/>
+      <polygon points="22,46 42,46 45,50 49,52 49,56 15,56 15,52 19,50"/>
+      <polyline points="22,51 42,51" fill="none" stroke="currentColor" stroke-width="1.1"/>
+    </g>
+    <symbol id="chess-king-white" viewBox="0 0 64 64" fill="#F4F4F4" stroke="#3F3F3F" color="#818181"><use href="#king"/></symbol>
+    <symbol id="chess-king-black" viewBox="0 0 64 64" fill="#212121" stroke="#111111" color="#A0A0A0"><use href="#king"/></symbol>
+  </defs>
+</svg>

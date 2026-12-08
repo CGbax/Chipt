@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#080808">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="no-referrer">
+  <title>Stockfish Studio</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand">
+      <span class="brand-icon" aria-hidden="true"></span>
+      <div><h1 dir="ltr">Stockfish Studio</h1><p id="host-mode">تحلیل روی کامپیوتر</p></div>
+    </div>
+    <span class="connection" id="connection" data-status="loading" role="status">در حال اتصال</span>
+  </header>
+
+  <main class="workspace">
+    <section class="position" aria-labelledby="turn">
+      <div class="position-top">
+        <h2 id="turn">صفحهٔ شطرنج</h2>
+        <span id="move-number"></span>
+      </div>
+      <div class="last-move" id="last-move" aria-live="polite" aria-atomic="true">
+        <span class="grade-icon" id="last-icon" aria-hidden="true">—</span>
+        <div class="last-copy">
+          <span id="last-caption">آخرین حرکت</span>
+          <strong id="last-grade">حرکتی انجام نشده</strong>
+        </div>
+        <bdi id="last-san" class="notation"></bdi>
+        <span id="last-input" hidden></span>
+        <span id="last-reason"></span>
+      </div>
+
+      <div class="board-wrap">
+        <div class="board" id="board" dir="ltr" role="group" aria-label="صفحهٔ شطرنج"></div>
+        <svg class="arrows" id="arrows" viewBox="0 0 800 800" aria-hidden="true"></svg>
+      </div>
+
+      <div class="board-actions">
+        <div class="nav-actions">
+          <button class="quiet-button" id="new-game" type="button" disabled>بازی جدید</button>
+          <button class="quiet-button" id="undo" type="button" disabled>قبلی</button>
+          <button class="quiet-button" id="redo" type="button" disabled>بعدی</button>
+        </div>
+        <button class="quiet-button" id="claim-draw" type="button" hidden disabled>مطالبهٔ مساوی</button>
+        <button class="quiet-button" id="flip" type="button" aria-pressed="false">چرخاندن صفحه</button>
+      </div>
+      <div class="session-actions">
+        <button class="quiet-button" id="load-position" type="button" disabled>ورود FEN / PGN</button>
+        <button class="quiet-button stop-host" id="stop-host" type="button" hidden disabled>توقف میزبان</button>
+      </div>
+      <p id="action-status" class="action-status" role="status" hidden></p>
+    </section>
+
+    <section class="analysis" aria-labelledby="analysis-title">
+      <div class="analysis-top">
+        <h2 id="analysis-title" tabindex="-1">تحلیل موقعیت</h2>
+        <label class="band" id="band-label" hidden>
+          بازهٔ Elo
+          <select id="band" dir="ltr" aria-label="بازهٔ Elo"></select>
+        </label>
+      </div>
+      <div id="preferences" class="preferences" hidden>
+        <label>سبک تحلیل<select id="style" disabled></select></label>
+        <label>گشایش سیاه<select id="opening" disabled></select></label>
+        <label>گشایش سفید<select id="white-opening" disabled></select></label>
+        <label id="creative-plan-label" hidden>شیوهٔ بازی<select id="creative-plan" disabled></select></label>
+        <button class="quiet-button" id="study-library" type="button" hidden>بازی‌های نمونه</button>
+      </div>
+      <div class="analysis-meta">
+        <p id="search-status" role="status">در حال دریافت موقعیت</p>
+        <span id="evaluation" hidden>ارزیابی سفید <bdi id="evaluation-value" class="notation"></bdi></span>
+      </div>
+      <div class="tactics-bar">
+        <button class="quiet-button" id="tactical-scan" type="button" disabled>کاوش تاکتیکی</button>
+        <button class="quiet-button" id="mate-examples" type="button" aria-pressed="false" hidden>مات‌های زودهنگام</button>
+        <p id="tactical-status" role="status"></p>
+      </div>
+      <div class="brilliant-bar" id="brilliant-bar" hidden>
+        <button class="quiet-button brilliant-action" id="search-brilliant" type="button" disabled aria-describedby="brilliant-status"><bdi>Brilliant</bdi> با ChatGPT</button>
+        <p id="brilliant-status" role="status" aria-live="polite"></p>
+      </div>
+      <p id="opening-line" hidden></p>
+      <p id="pressure-status" role="status" hidden></p>
+      <div class="candidates" id="candidates"></div>
+      <div class="explanation" id="explanation">
+        <p id="candidate-provenance" class="candidate-provenance" hidden></p>
+        <p id="candidate-explanation"></p>
+        <p id="candidate-detail-line" class="notation" dir="ltr" hidden></p>
+      </div>
+      <details class="legend">
+        <summary>راهنمای شماره‌ها و ارزیابی</summary>
+        <ul>
+          <li class="best"><i></i>بهترین</li>
+          <li class="great"><i></i>عالی</li>
+          <li class="brilliant"><i></i>درخشان</li>
+          <li class="mate-example"><i></i>ادامهٔ نمونه</li>
+          <li class="good"><i></i>خوب</li>
+          <li class="inaccuracy"><i></i>اشتباه جزئی</li>
+          <li class="mistake"><i></i>اشتباه جدی</li>
+        </ul>
+        <p>شمارهٔ فلش به کارت حرکت وصل است. فلش بنفش ادامهٔ نمونه و فلش نقطه‌چین آخرین حرکت را نشان می‌دهد.</p>
+      </details>
+    </section>
+
+  </main>
+
+  <dialog id="position-import" aria-labelledby="position-import-title">
+    <h2 id="position-import-title">باز کردن موقعیت یا بازی</h2>
+    <form id="position-import-form">
+      <label for="import-format">نوع ورودی</label>
+      <select id="import-format" dir="ltr"><option>FEN</option><option>PGN</option></select>
+      <label for="position-text" id="position-text-label">متن FEN</label>
+      <textarea id="position-text" rows="4" dir="ltr" spellcheck="false" required></textarea>
+      <label for="pgn-file" id="pgn-file-label" hidden>یا انتخاب فایل PGN
+        <input id="pgn-file" type="file" accept=".pgn,.txt,text/plain">
+      </label>
+      <p id="position-error" role="status" hidden></p>
+      <div class="claim-actions">
+        <button class="quiet-button" type="submit" id="confirm-position-import">باز کردن</button>
+        <button class="quiet-button" type="button" id="cancel-position-import">لغو</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="host-stop-dialog" aria-labelledby="host-stop-title">
+    <h2 id="host-stop-title">توقف میزبان شطرنج</h2>
+    <p>با توقف میزبان، این اتصال و نشست تحلیل پایان می‌یابد.</p>
+    <form method="dialog" id="host-stop-form" class="claim-actions">
+      <button class="quiet-button stop-host" type="submit">توقف</button>
+      <button class="quiet-button" type="button" id="cancel-host-stop">لغو</button>
+    </form>
+  </dialog>
+
+  <dialog id="promotion" aria-labelledby="promotion-title">
+    <h2 id="promotion-title">ترفیع پیاده</h2>
+    <div class="promotion-options" id="promotion-options"></div>
+    <form method="dialog"><button class="quiet-button" type="submit">لغو</button></form>
+  </dialog>
+  <dialog id="draw-claim" aria-labelledby="draw-claim-title">
+    <h2 id="draw-claim-title">مطالبهٔ مساوی</h2>
+    <form method="dialog" id="draw-claim-form">
+      <label for="claim-move">حرکتی را که برای مطالبه اعلام می‌کنی انتخاب کن.</label>
+      <select id="claim-move"></select>
+      <div class="claim-actions">
+        <button class="quiet-button" type="submit">ثبت مساوی</button>
+        <button class="quiet-button" type="button" id="cancel-claim">لغو</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="mate-gallery" aria-labelledby="mate-gallery-title">
+    <h2 id="mate-gallery-title">بازی‌های نمونه</h2>
+    <form method="dialog" id="mate-example-form">
+      <select id="mate-example-choice" aria-label="بازی نمونه"></select>
+      <p class="notation" dir="ltr" id="mate-example-line"></p>
+      <p id="mate-example-reason"></p>
+      <div class="claim-actions">
+        <button class="quiet-button" type="submit" value="tactical">از موقعیت تاکتیکی</button>
+        <button class="quiet-button" type="submit" value="start">از حرکت اول</button>
+        <button class="quiet-button" type="button" id="close-mate-gallery">بستن</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

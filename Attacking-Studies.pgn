@@ -1,0 +1,232 @@
+[Event "Submitted line 1 - Albin Countergambit"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "?"]
+[Black "?"]
+[Result "*"]
+[Link "https://www.chess.com/analysis/game/pgn/4FYnedek86/analysis"]
+
+1. d4 d5 2. c4 e5 3. dxe5 d4 4. e3 $6 Bb4+ 5. Bd2 dxe3 6. Bxb4 $4 exf2+ $1 7. Ke2 fxg1=N+ $3 8. Ke1 Qh4+ 9. g3 (9. Kd2 Nc6 10. Bc3 Bg4 11. Qc2 O-O-O+ 12. Kc1 Nd4 13. Bxd4 $2 Qe1+ 14. Qd1 Qxd1#) 9... Qe4+ { پایان خط ثبت‌شده. } *
+
+[Event "Submitted line 2 - Albin Countergambit"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "?"]
+[Black "?"]
+[Result "*"]
+
+1. d4 d5 2. c4 e5 3. dxe5 d4 4. e3 $2 Bb4+ 5. Bd2 dxe3 $1 6. Bxb4 $4 exf2+ 7. Ke2 fxg1=N+ $3 (7... fxg1=Q $2) 8. Rxg1 $2 Bg4+ 9. Ke1 Qxd1+ 10. Kf2 Qd2+ $9 { ادامهٔ ارسالی تا این حرکت ثبت شده است. } *
+
+[Event "Submitted line 3 - Damiano Defense"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "?"]
+[Black "?"]
+[Result "1-0"]
+[ECO "C40"]
+
+1. e4 e5 2. Nf3 f6 3. Nxe5 fxe5 4. Qh5+ Ke7 5. Qxe5+ Kf7 6. Bc4+ d5 7. Bxd5+ Kg6 8. h4 h5 9. Bxb7 Bxb7 10. Qf5+ Kh6 11. d4+ g5 12. Qf7 Qe7 13. hxg5+ Qxg5 14. Rxh5# 1-0
+
+[Event "Stockfish Studio composed study 01"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "Study White"]
+[Black "Study Black"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 f6 3. Nxe5 fxe5 4. Qh5+ Ke7 5. Qxe5+ Kf7 6. Bc4+ d5 7. Bxd5+ Kg6 8. h4 h5 9. Bxb7 Bxb7 10. Qf5+ Kh6 11. d4+ g5 12. Qf7 Bb4+ 13. c3 Bxc3+ 14. bxc3 Bxe4 15. hxg5+ Qxg5 16. Rxh5# { نمونهٔ طراحی‌شده از دامیانو · تعقیب شاه. این ادامه به پاسخ‌های ثبت‌شده وابسته است و با Rxh5# تمام می‌شود. } 1-0
+
+[Event "Stockfish Studio composed study 02"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "Study White"]
+[Black "Study Black"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 f6 3. Nxe5 fxe5 4. Qh5+ Ke7 5. Qxe5+ Kf7 6. Bc4+ d5 7. Bxd5+ Kg6 8. h4 h5 9. Bxb7 Bxb7 10. Qf5+ Kh6 11. d4+ Qg5 12. hxg5# { نمونهٔ طراحی‌شده از دامیانو · تعقیب شاه. این ادامه به پاسخ‌های ثبت‌شده وابسته است و با hxg5# تمام می‌شود. } 1-0
+
+[Event "Stockfish Studio composed study 03"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "Study White"]
+[Black "Study Black"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 f6 3. Nxe5 fxe5 4. Qh5+ Ke7 5. Qxe5+ Kf7 6. Bc4+ d5 7. Bxd5+ Kg6 8. h4 h5 9. Bxb7 Bxb7 10. Qf5+ Kh6 11. d4+ g5 12. Qf7 Bg7 13. hxg5+ Kh7 14. g6# { نمونهٔ طراحی‌شده از دامیانو · تعقیب شاه. این ادامه به پاسخ‌های ثبت‌شده وابسته است و با g6# تمام می‌شود. } 1-0
+
+[Event "Stockfish Studio composed study 04"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "Study White"]
+[Black "Study Black"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 f6 3. Nxe5 fxe5 4. Qh5+ Ke7 5. Qxe5+ Kf7 6. Bc4+ d5 7. Bxd5+ Kg6 8. h4 h5 9. Bxb7 Bxb7 10. Qf5+ Kh6 11. d4+ g5 12. Qf7 Bxe4 13. hxg5+ Qxg5 14. Rxh5# { نمونهٔ طراحی‌شده از دامیانو · تعقیب شاه. این ادامه به پاسخ‌های ثبت‌شده وابسته است و با Rxh5# تمام می‌شود. } 1-0
+
+[Event "Stockfish Studio composed study 05"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "Study White"]
+[Black "Study Black"]
+[Result "0-1"]
+
+1. d4 e5 2. dxe5 Nc6 3. Nf3 Qe7 4. Bf4 Qb4+ 5. Bd2 Qxb2 6. Bc3 Bb4 7. Qd3 Bxc3+ 8. Nfd2 Qc1# { نمونهٔ طراحی‌شده از گامبی انگلوند · میخکوبی. این ادامه به پاسخ‌های ثبت‌شده وابسته است و با Qc1# تمام می‌شود. } 0-1
+
+[Event "Stockfish Studio composed study 06"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "Study White"]
+[Black "Study Black"]
+[Result "0-1"]
+
+1. d4 e5 2. dxe5 Nc6 3. Nf3 Qe7 4. Bf4 Qb4+ 5. Bd2 Qxb2 6. Bc3 Bb4 7. Qd3 Bxc3+ 8. Qd2 Qc1# { نمونهٔ طراحی‌شده از گامبی انگلوند · میخکوبی. این ادامه به پاسخ‌های ثبت‌شده وابسته است و با Qc1# تمام می‌شود. } 0-1
+
+[Event "Stockfish Studio composed study 07"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "Study White"]
+[Black "Study Black"]
+[Result "0-1"]
+
+1. d4 e5 2. dxe5 Nc6 3. Nf3 Qe7 4. Bf4 Qb4+ 5. Bd2 Qxb2 6. Bc3 Bb4 7. Qd3 Bxc3+ 8. Nbd2 Qxa1# { نمونهٔ طراحی‌شده از گامبی انگلوند · میخکوبی. این ادامه به پاسخ‌های ثبت‌شده وابسته است و با Qxa1# تمام می‌شود. } 0-1
+
+[Event "Stockfish Studio composed study 08"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "Study White"]
+[Black "Study Black"]
+[Result "1-0"]
+
+1. e4 e5 2. d4 exd4 3. Nf3 Nc6 4. Bc4 Bc5 5. e5 Nge7 6. Qd3 O-O 7. Ng5 Re8 8. Qxh7+ Kf8 9. Qh8+ Ng8 10. Nh7+ Ke7 11. Bg5+ Nf6 12. Bxf6+ gxf6 13. Qxf6# { نمونهٔ طراحی‌شده از گامبی هاکسو · حمله به h7. این ادامه به پاسخ‌های ثبت‌شده وابسته است و با Qxf6# تمام می‌شود. } 1-0
+
+[Event "Stockfish Studio composed study 09"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "Study White"]
+[Black "Study Black"]
+[Result "1-0"]
+
+1. e4 e5 2. d4 exd4 3. Nf3 Nc6 4. Bc4 Bc5 5. e5 Nge7 6. Qd3 O-O 7. Ng5 h6 8. Qh7# { نمونهٔ طراحی‌شده از گامبی هاکسو · حمله به h7. این ادامه به پاسخ‌های ثبت‌شده وابسته است و با Qh7# تمام می‌شود. } 1-0
+
+[Event "Stockfish Studio composed study 10"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "Study White"]
+[Black "Study Black"]
+[Result "1-0"]
+
+1. e4 e5 2. d4 exd4 3. Nf3 Nc6 4. Bc4 Bc5 5. e5 Nge7 6. Qd3 O-O 7. Ng5 h5 8. Qh7# { نمونهٔ طراحی‌شده از گامبی هاکسو · حمله به h7. این ادامه به پاسخ‌های ثبت‌شده وابسته است و با Qh7# تمام می‌شود. } 1-0
+
+[Event "Stockfish Studio composed study 11"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "Study White"]
+[Black "Study Black"]
+[Result "1-0"]
+
+1. e4 e5 2. d4 exd4 3. Nf3 Nc6 4. Bc4 Bc5 5. e5 Nge7 6. Qd3 O-O 7. Ng5 a6 8. Qxh7# { نمونهٔ طراحی‌شده از گامبی هاکسو · حمله به h7. این ادامه به پاسخ‌های ثبت‌شده وابسته است و با Qxh7# تمام می‌شود. } 1-0
+
+[Event "Stockfish Studio composed study 12"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "Study White"]
+[Black "Study Black"]
+[Result "0-1"]
+
+1. d4 d5 2. c4 e5 3. dxe5 d4 4. e3 Bb4+ 5. Bd2 dxe3 6. Bxb4 exf2+ 7. Ke2 fxg1=N+ 8. Ke1 Qh4+ 9. Kd2 Nc6 10. Bc3 Bg4 11. Qc2 O-O-O+ 12. Kc1 Nd4 13. Qxh7 Nb3+ 14. axb3 Rd1+ 15. Kc2 Qxh7+ 16. Bd3 Qxd3# { کیش Nb3+ اسب را در معرض گرفتن می‌گذارد. رخ با کیش راه شاه را محدود می‌کند و وزیر سیاه از h7 به d3 می‌رسد. } 0-1
+
+[Event "Stockfish Studio composed study 13"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "Study White"]
+[Black "Study Black"]
+[Result "0-1"]
+
+1. d4 d5 2. c4 e5 3. dxe5 d4 4. e3 Bb4+ 5. Bd2 dxe3 6. Bxb4 exf2+ 7. Ke2 fxg1=N+ 8. Rxg1 Bg4+ 9. Ke1 Qxd1+ 10. Kf2 Qd4+ 11. Kg3 Qe3+ 12. Kh4 g5+ 13. Kxg4 Qf4+ 14. Kh3 Qh4# { نمونهٔ طراحی‌شده از آلبین · گرفتن وزیر. این ادامه به پاسخ‌های ثبت‌شده وابسته است و با Qh4# تمام می‌شود. } 0-1
+
+[Event "Stockfish Studio composed study 14"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "Study White"]
+[Black "Study Black"]
+[Result "0-1"]
+
+1. d4 d5 2. c4 e5 3. dxe5 d4 4. e3 Bb4+ 5. Bd2 dxe3 6. Bxb4 exf2+ 7. Ke2 fxg1=N+ 8. Rxg1 Bg4+ 9. Ke1 Qxd1+ 10. Kf2 Qd4+ 11. Kg3 Nh6 12. h3 Qxe5+ 13. Kf2 Qf4+ 14. Ke1 Qe3+ 15. Be2 Qxe2# { نمونهٔ طراحی‌شده از آلبین · گرفتن وزیر. این ادامه به پاسخ‌های ثبت‌شده وابسته است و با Qxe2# تمام می‌شود. } 0-1
+
+[Event "Stockfish Studio composed study 15"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "Study White"]
+[Black "Study Black"]
+[Result "0-1"]
+
+1. d4 d5 2. c4 e5 3. dxe5 d4 4. e3 Bb4+ 5. Bd2 dxe3 6. Bxb4 exf2+ 7. Ke2 fxg1=N+ 8. Rxg1 Bg4+ 9. Ke1 Qxd1+ 10. Kf2 Qd4+ 11. Kg3 h5 12. h3 Qxe5+ 13. Kf2 Qf4+ 14. Ke1 Qe3+ 15. Be2 Qxe2# { نمونهٔ طراحی‌شده از آلبین · گرفتن وزیر. این ادامه به پاسخ‌های ثبت‌شده وابسته است و با Qxe2# تمام می‌شود. } 0-1
+
+[Event "Stockfish Studio composed study 16"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "Study White"]
+[Black "Study Black"]
+[Result "0-1"]
+
+1. d4 d5 2. c4 e5 3. dxe5 d4 4. e3 Bb4+ 5. Bd2 dxe3 6. Bxb4 exf2+ 7. Ke2 fxg1=N+ 8. Rxg1 Bg4+ 9. Ke1 Qxd1+ 10. Kf2 Qd4+ 11. Kg3 Qe3+ 12. Kh4 h5 13. Be7 Nxe7 14. Bd3 g5# { نمونهٔ طراحی‌شده از آلبین · گرفتن وزیر. این ادامه به پاسخ‌های ثبت‌شده وابسته است و با g5# تمام می‌شود. } 0-1
+
+[Event "Stockfish Studio composed study 17"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "Study White"]
+[Black "Study Black"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 f6 3. Nxe5 fxe5 4. Qh5+ Ke7 5. Qxe5+ Kf7 6. Bc4+ d5 7. Bxd5+ Kg6 8. h4 h5 9. Bxb7 Bxb7 10. Qf5+ Kh6 11. d4+ g5 12. Qf7 Na6 13. hxg5+ Qxg5 14. Rxh5# { نمونهٔ طراحی‌شده از دامیانو · بازکردن ستون رخ. این ادامه به پاسخ‌های ثبت‌شده وابسته است و با Rxh5# تمام می‌شود. } 1-0
+
+[Event "Stockfish Studio composed study 18"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "Study White"]
+[Black "Study Black"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 f6 3. Nxe5 fxe5 4. Qh5+ Ke7 5. Qxe5+ Kf7 6. Bc4+ d5 7. Bxd5+ Kg6 8. h4 h5 9. Bxb7 Bxb7 10. Qf5+ Kh6 11. d4+ g5 12. Qf7 Nc6 13. hxg5+ Qxg5 14. Rxh5# { نمونهٔ طراحی‌شده از دامیانو · بازکردن ستون رخ. این ادامه به پاسخ‌های ثبت‌شده وابسته است و با Rxh5# تمام می‌شود. } 1-0
+
+[Event "Stockfish Studio composed study 19"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "Study White"]
+[Black "Study Black"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 f6 3. Nxe5 fxe5 4. Qh5+ Ke7 5. Qxe5+ Kf7 6. Bc4+ d5 7. Bxd5+ Kg6 8. h4 h5 9. Bxb7 Bxb7 10. Qf5+ Kh6 11. d4+ g5 12. Qf7 Nd7 13. hxg5+ Qxg5 14. Rxh5# { نمونهٔ طراحی‌شده از دامیانو · بازکردن ستون رخ. این ادامه به پاسخ‌های ثبت‌شده وابسته است و با Rxh5# تمام می‌شود. } 1-0
+
+[Event "Stockfish Studio composed study 20"]
+[Site "?"]
+[Date "????.??.??"]
+[Round "?"]
+[White "Study White"]
+[Black "Study Black"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 f6 3. Nxe5 fxe5 4. Qh5+ Ke7 5. Qxe5+ Kf7 6. Bc4+ d5 7. Bxd5+ Kg6 8. h4 h5 9. Bxb7 Bxb7 10. Qf5+ Kh6 11. d4+ g5 12. Qf7 Bd5 13. hxg5+ Qxg5 14. Rxh5# { نمونهٔ طراحی‌شده از دامیانو · بازکردن ستون رخ. این ادامه به پاسخ‌های ثبت‌شده وابسته است و با Rxh5# تمام می‌شود. } 1-0
+

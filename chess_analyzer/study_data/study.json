@@ -1,0 +1,90 @@
+[
+  {
+    "id": "barbarusas-1125-passed-pawn",
+    "group": "personal",
+    "title": "بازی ۱ · مهار پیادهٔ ردشده",
+    "fen": "3r2k1/5pp1/7p/8/p1p1q2P/3p2P1/3R1P2/3R2K1 w - - 0 33",
+    "prompt": "پیش از جابه‌جایی رخ، مسیر ترفیع پیادهٔ d3 را حساب کن.",
+    "played_san": "Rc2",
+    "lesson": "سفید از قبل موقعیت دشواری داشت. بعد از Rc2، پیادهٔ سیاه همان رخ را روی c2 گرفت و با وجود کیش‌های رخ سفید به c1 رسید. اول خانهٔ ترفیع و پاسخ حریف به کیش‌ها را پیدا کن.",
+    "line": "Rc2 dxc2 Rxd8+ Kh7 Rh8+ Kxh8 Kh2 c1=Q",
+    "source": "بازی ارسالی Barbarusas با مهره‌های سفید، ۲۵ نوامبر ۲۰۲۶"
+  },
+  {
+    "id": "barbarusas-1119-active-pawn",
+    "group": "personal",
+    "title": "بازی ۲ · فضای جناح شاه",
+    "fen": "r1b2rk1/p1p3pp/2p2q1n/3p4/5P2/P1PB2PP/2P5/R1BQ1RK1 w - - 0 16",
+    "prompt": "اگر پیادهٔ g را جلو ببری، وزیر و اسب سیاه چه پاسخ‌هایی دارند؟",
+    "played_san": "g4",
+    "lesson": "در این موقعیت g4 برای گرفتن فضا و پشتیبانی از پیادهٔ f5 نزدیک به بهترین گزینه‌های Stockfish بود. پاسخ‌های فعال سیاه مثل …Nf7 را هم حساب کن و پیشروی را با فعال‌کردن مهره‌ها ادامه بده.",
+    "line": "g4 Qd6 Qf3 Nf7 f5 Ne5",
+    "source": "بازی ارسالی Barbarusas با مهره‌های سفید، ۱۹ نوامبر ۲۰۲۶"
+  },
+  {
+    "id": "barbarusas-1119-loose-bishop",
+    "group": "personal",
+    "title": "بازی ۳ · فیل زیر ضرب",
+    "fen": "r1b1kb1r/ppB1pppp/2p5/3n4/8/8/PPP1BPPP/R3K2R w KQkq - 1 12",
+    "prompt": "قبل از قلعهٔ بلند، بررسی کن اسب سیاه به کدام فیل حمله کرده است.",
+    "played_san": "O-O-O",
+    "lesson": "اسب سیاه از d5 به c7 حمله کرده بود. در بازی، سفید قلعه رفت و …Nxc7 یک فیل برد. گزینه‌ای مثل Ba5 فیل را بیرون می‌کشد و امکان قلعه‌رفتن در حرکت بعدی را حفظ می‌کند.",
+    "line": "O-O-O Nxc7 g4 e5 Bf3 Be6",
+    "source": "بازی ارسالی Barbarusas با مهره‌های سفید، ۱۹ نوامبر ۲۰۲۶"
+  },
+  {
+    "id": "barbarusas-0824-sicilian-development",
+    "group": "personal",
+    "title": "بازی ۴ · گسترش در سیسیلی",
+    "fen": "rnbqkbnr/pp1ppppp/8/2p5/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2",
+    "prompt": "با سیاه راهی برای کنترل مرکز یا گسترش پیدا کن. اسب f3 به کدام خانه‌ها می‌رسد؟",
+    "played_san": "g5",
+    "lesson": "حرکت …g5 به سفید فرصت Nxg5 می‌دهد. با …e6 راه فیل و نبرد بعدی برای d5 را آماده می‌کنی. …Nc6 نیز اسب را گسترش می‌دهد و d4 را هدف می‌گیرد.",
+    "line": "g5 Nc3 Bh6 d4 b6",
+    "source": "بازی ارسالی Barbarusas با مهره‌های سیاه، ۲۴ اوت ۲۰۲۶"
+  },
+  {
+    "id": "barbarusas-0824-knight-fork",
+    "group": "personal",
+    "title": "بازی ۴ · چنگال شاه و وزیر",
+    "fen": "r2q3r/pb1p1Bkp/1p2pn1N/2p3B1/3n4/4Q3/PPP2PPP/R3K2R b KQ - 1 15",
+    "prompt": "برای سیاه یک کیش پیدا کن که هم‌زمان وزیر سفید را هم تهدید کند.",
+    "played_san": "Nxc2+",
+    "lesson": "اسب از c2 هم به شاه e1 کیش می‌دهد و هم وزیر e3 را می‌زند. این الگوی تاکتیکی را در بازی پیدا کردی. حرکت بعدی …Nxe3 وزیر را در ازای اسب می‌برد.",
+    "line": "Nxc2+ Ke2 Nxe3 fxe3 Ng4",
+    "source": "بازی ارسالی Barbarusas با مهره‌های سیاه، ۲۴ اوت ۲۰۲۶"
+  },
+  {
+    "id": "tal-botvinnik-1960-g6-initiative",
+    "group": "tal",
+    "title": "بوتوینیک–تال · گشودن پوشش شاه",
+    "fen": "2r3k1/pp4bp/3p2p1/3Ppb1n/1qr5/2N1B1PP/PP2QPBK/R1R5 b - - 0 21",
+    "prompt": "تال با سیاه بازی می‌کند. اگر پیادهٔ g از کنار شاه دور شود، چه امکاناتی به دست می‌آید؟",
+    "played_san": "Nf4",
+    "lesson": "تال با …Nf4 پیادهٔ g را از پوشش شاه بیرون کشید. در خط بازی پس از …exf4، پیادهٔ f و وزیر سیاه وارد حمله شدند. هزینهٔ واگذاری اسب را در برابر دفاع دقیق سفید با تحلیل موتور مقایسه کن.",
+    "line": "Nf4 gxf4 exf4 Bd2 Qxb2",
+    "source": "https://uscf1-nyc1.aodhosting.com/CL-AND-CR-ALL/CL-ALL/1960/1960_05_2.pdf#page=5"
+  },
+  {
+    "id": "tal-larsen-1965-g10-central-sacrifice",
+    "group": "tal",
+    "title": "تال–لارسن · قربانی در مرکز سیسیلی",
+    "fen": "rqb2rk1/3nbppp/p2pp3/6P1/1p1BPP2/2NB1Q2/PPP4P/2KR3R w - - 0 16",
+    "prompt": "فعالیت دو فیل سفید و محل وزیر سیاه را ببین. در صورت باز شدن ستون e، حملهٔ سفید از کجا ادامه پیدا می‌کند؟",
+    "played_san": "Nd5",
+    "lesson": "تال با Nd5 یک اسب داد تا ستون e برای رخ باز شود و فشار فیل‌ها ادامه پیدا کند. Stockfish در بررسی کوتاه ادامهٔ آرام‌تری را ترجیح داد. این موقعیت برای مقایسهٔ ابتکار عملی با جبران مادی در برابر دفاع دقیق است.",
+    "line": "Nd5 exd5 exd5 f5 Rde1 Rf7",
+    "source": "https://dgriffinchess.wordpress.com/wp-content/uploads/2019/12/tal-larsen-10th-match-game-candidates-semi-final-bled-1965.pdf"
+  },
+  {
+    "id": "tal-larsen-1965-g10-deflection",
+    "group": "tal",
+    "title": "تال–لارسن · انحراف وزیر",
+    "fen": "6k1/1b4pp/p2q4/3PR1P1/3BQ2P/1PP5/1P1K4/5r2 w - - 1 34",
+    "prompt": "برای رساندن رخ به e8 با کیش، چه‌طور می‌توانی وزیر سیاه را از d6 دور کنی؟",
+    "played_san": "Bc5",
+    "lesson": "تال فیل را روی c5 گذاشت. پس از …Qxc5، حرکت Re8+ و دنبالهٔ کیش‌ها به تهدید مات رسید. سفید پیش از ترکیب هم برتری داشت و می‌توانی این ادامه را با گزینه‌های برندهٔ دیگر مقایسه کنی.",
+    "line": "Bc5 Qxc5 Re8+ Rf8 Qe6+ Kh8 Qf7",
+    "source": "https://dgriffinchess.wordpress.com/wp-content/uploads/2019/12/tal-larsen-10th-match-game-candidates-semi-final-bled-1965.pdf"
+  }
+]
