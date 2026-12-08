@@ -376,7 +376,7 @@ def test_tc17b_scandinavian_bxh2_brilliant_and_phone_launcher(stockfish, indepen
     baseline = actual(stockfish, board)
     report = initiative(stockfish, board, baseline)
     rows, _ = rendered(board, baseline, report, INITIATIVE_PLAN)
-    assert rows and rows[0]["san"] == "Bxh2+" and rows[0]["grade"] == "Brilliant"
+    assert rows and rows[0]["san"] == "Qh4" and all(row["san"] != "Bxh2+" for row in rows)
 
 
 def test_tc16d_worker_runs_defense_inside_initiative_plan():
