@@ -243,7 +243,7 @@ class AnalysisWorker:
                 ordinary |= move in tactical_result.ordinary_moves
         # A player can make a verified offer as soon as its card appears,
         # before the remaining optional branches finish.
-        if not scout_review and not refuted:
+        if not scout_review:
             plans = (INITIATIVE_PLAN, CHECK_PRESSURE) if not job.check_pressure else (CHECK_PRESSURE, INITIATIVE_PLAN)
             for plan in plans:
                 report = self._plans.get((key, plan)) or self._plan_previews.get((key, plan))
@@ -252,8 +252,10 @@ class AnalysisWorker:
                     tactical_review = None
                     break
                 if report:
-                    plan_option = next((o for o in report.options if o.review.move == move and o.review.sacrifice
-                                        and (o.review.label == "Brilliant" or getattr(o, "counterintuitive", False))), None)
+                    plan_option = next((o for o in report.options if o.review.move == move and (
+                                        getattr(o, "speculative", False)
+                                        or (not refuted and o.review.sacrifice
+                                            and (o.review.label == "Brilliant" or getattr(o, "counterintuitive", False))))), None)
                     if plan_option:
                         scout_review = plan_option.review
                         break

@@ -16,6 +16,7 @@ from .initiative_features import FeatureExtractor
 from .initiative_model import initiative_scores
 from .practice import MoveDemand, Skill, material
 from .sacrifice_plans import UNDERPROMOTION_COSTS, sacrifice_plan, tactical_acceptances
+from .dark_forest import search_dark_forest
 from .sacrifice_verification import proven_sacrifice_mate, verify_sacrifice
 
 
@@ -37,6 +38,9 @@ class PlanOption:
     control: Candidate | None = None
     counterintuitive: bool = False
     surprise_cp: int = 0
+    speculative: bool = False
+    cliff_cp: int = 0
+    accept_trap_cp: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -587,7 +591,7 @@ def search_plan(engine, scout, board, baseline, plan, cancelled, *, followup=Non
     if anchor.score.pov(board.turn).mate() == 1:
         return PlanReport(plan, _structural_sacrificial_setup(board, baseline, book, anchor), detailed=detailed)
     cp = _anchor_cp(board, anchor)
-    deadline = monotonic() + (8.0 if detailed else (3.5 if cp < -50 else 4.8))
+    deadline = monotonic() + (8.0 if detailed else (3.5 if cp < -165 else 3.9 if cp < -50 else 5.2))
 
     def budget(cap):
         return min(cap, max(0.0, deadline - monotonic()))
@@ -664,9 +668,9 @@ def search_plan(engine, scout, board, baseline, plan, cancelled, *, followup=Non
     known_probes = {item.move: item for item in probes}
     promising = (move for move in direct
                  if intents[move].sharp and _survives_shallow_probe(board, anchor, pool.get(move, known_probes.get(move))))
-    deep_roots = tuple(dict.fromkeys((*promotions, *promising)))[:6 if detailed else 4]
-    for move in deep_roots:
-        if not time_left() or (any(m in pool for m in direct) and budget(4.0) < 1.0):
+    deep_roots = tuple(dict.fromkeys((*promotions, *promising)))[:6 if detailed else 3]
+    for index, move in enumerate(deep_roots):
+        if not time_left() or (index > 0 and not detailed and budget(5.2) < (2.0 if cp < -50 else 2.2)):
             break
         peer = anchor.move if move != anchor.move else next((line.move for line in baseline if line.move != move), None)
         if peer is None:
@@ -698,7 +702,7 @@ def search_plan(engine, scout, board, baseline, plan, cancelled, *, followup=Non
     other = [move for move in heads if move not in pairs]
     batches = [(move,) for move in pairs] + [tuple(other[i:i + 2]) for i in range(0, len(other), 2)]
     for batch in batches:
-        if not time_left() or (any(m in pool for m in direct) and budget(4.0) < 1.2):
+        if not time_left() or (not detailed and budget(5.2) < (1.6 if cp < -50 else 1.75)):
             break
         roots = (anchor.move, *batch)
         seconds = 1.25 if batch[0] in screened_themes else 0.64 if detailed else 0.43
@@ -775,6 +779,22 @@ def search_plan(engine, scout, board, baseline, plan, cancelled, *, followup=Non
                 if on_progress:
                     on_progress(report())
 
+    if (not any(o.sacrifice_ply == 0 for o in options.values()) and _has_attacking_potential(board)
+            and -165 <= cp <= 320 and board.fullmove_number >= 6 and time_left()):
+        tal_hits = search_dark_forest(engine, scout, board, baseline, anchor, intents, cancelled,
+                                      detailed=detailed, deadline=deadline, survey=survey,
+                                      known_probes=known_probes)
+        for hit in tal_hits:
+            if hit.review.move not in options:
+                refuted.discard(hit.review.move)
+                options[hit.review.move] = PlanOption(
+                    hit.review, hit.role, hit.reason, hit.demand, 5, hit.tal_score,
+                    sacrifice_ply=0, control=anchor, speculative=True,
+                    cliff_cp=hit.cliff_cp, accept_trap_cp=hit.accept_trap_cp,
+                )
+                if on_progress:
+                    on_progress(report())
+
     preparations = sorted((line for line in sound if cp >= -120 and line.move not in options and line.move not in refuted
                            and _quality(board, controls[line.move], line, setup=True)
                            and _ordinary(board, controls[line.move], line).label not in ("Mistake", "Blunder")),
@@ -800,7 +820,8 @@ def search_plan(engine, scout, board, baseline, plan, cancelled, *, followup=Non
 
     fresh_anchor = max(pool.values(), key=lambda line: line.score.pov(board.turn))
     setup = _structural_sacrificial_setup(board, pool.values(), book, fresh_anchor, refuted, controls)
-    if not options and cp >= -120:
+    has_sound_plan = any(not o.speculative for o in options.values())
+    if not has_sound_plan and cp >= -120:
         for setup_option in setup:
             if not time_left():
                 break
@@ -811,15 +832,18 @@ def search_plan(engine, scout, board, baseline, plan, cancelled, *, followup=Non
                                          detailed=detailed, deadline=deadline)
             if trap:
                 options[move] = trap
+                has_sound_plan = True
                 if on_progress:
                     on_progress(report())
-    if not options:
+    if not has_sound_plan:
         recovery = recovery_options(board, baseline, refuted)
         if not (recovery or setup) and refuted and _has_attacking_potential(board) and time_left():
             remaining = tuple(move for move in board.legal_moves if move not in refuted)
             frame = _searched(engine, board, remaining, 3, budget(1.15), cancelled, depth=max(17, min(21, anchor.depth)))
             setup = preview_plan(board, frame, plan, cancelled).options
-        options.update((option.review.move, option) for option in recovery or setup)
+        backups = (recovery or setup)[:2] if options else (recovery or setup)
+        for option in backups:
+            options.setdefault(option.review.move, option)
     else:
         proven_mating_offer = any(option.sacrifice_ply == 0 and option.review.chain and
                                   option.review.chain.forced_mate_in for option in options.values())

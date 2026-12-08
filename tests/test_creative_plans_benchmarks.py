@@ -379,6 +379,67 @@ def test_tc17b_scandinavian_bxh2_brilliant_and_phone_launcher(stockfish, indepen
     assert rows and rows[0]["san"] == "Qh4" and all(row["san"] != "Bxh2+" for row in rows)
 
 
+def test_tc18a_tal_dark_forest_finds_tal_larsen_nd5(stockfish, independent_search):
+    board = chess.Board("rqb2rk1/3nbppp/p2pp3/6P1/1p1BPP2/2NB1Q2/PPP4P/2KR3R w - - 0 16")
+    baseline = actual(stockfish, board)
+    report = initiative(stockfish, board, baseline)
+    rows, _ = rendered(board, baseline, report, INITIATIVE_PLAN)
+    assert rows and any(row["san"] == "Nd5" for row in rows), [(r["san"], r["role"], r["score"]) for r in rows]
+    nd5 = next(row for row in rows if row["san"] == "Nd5")
+    assert nd5["grade"] != "Blunder" and ("تال" in nd5["role"] or nd5["grade"] == "Brilliant")
+
+
+def test_tc18b_tal_dark_forest_finds_botvinnik_tal_nf4(stockfish, independent_search):
+    board = chess.Board("2r3k1/pp4bp/3p2p1/3Ppb1n/1qr5/2N1B1PP/PP2QPBK/R1R5 b - - 0 21")
+    baseline = actual(stockfish, board)
+    report = initiative(stockfish, board, baseline)
+    rows, _ = rendered(board, baseline, report, INITIATIVE_PLAN)
+    assert rows and rows[0]["san"] == "Nf4", [(r["san"], r["role"], r["score"]) for r in rows]
+    assert "تال" in rows[0]["role"] or rows[0]["grade"] == "Brilliant"
+
+
+def test_tc18c_dark_forest_cliff_desperado_and_flat_blunder_rejection():
+    from chess_analyzer.dark_forest import _tal_candidates, search_dark_forest
+    from chess_analyzer.style_search import _intentions
+    # 1. Tal cliff acceptance vs flat blunder rejection
+    board = chess.Board("rqb2rk1/3nbppp/p2pp3/6P1/1p1BPP2/2NB1Q2/PPP4P/2KR3R w - - 0 16")
+    quiet = replace(candidate(board, "Ne2 Nc5", 60), depth=16)
+    nd5 = board.parse_san("Nd5")
+    after = board.copy()
+    after.push(nd5)
+    r1 = replace(candidate(after, "exd5 exd5 f5", 65), depth=14)
+    r2 = replace(candidate(after, "Re8 Qh5", -240), depth=14)
+    r3 = replace(candidate(after, "Bd8 Qh5", -310), depth=14)
+    engine = Mock()
+    engine.analyse.side_effect = [
+        (replace(candidate(board, "Nd5 exd5", -65), depth=11),),
+        (r1, r2, r3),
+        (),
+        (),
+        (),
+        (),
+    ]
+    intents = _intentions(board, Event(), anchor_cp=60)
+    hits = search_dark_forest(engine, None, board, (quiet,), quiet, intents, Event())
+    assert hits and hits[0].review.move == nd5 and hits[0].cliff_cp >= 250
+    bad1 = replace(candidate(after, "exd5 exd5", 150), depth=14)
+    bad2 = replace(candidate(after, "Re8 Qh5", 140), depth=14)
+    bad3 = replace(candidate(after, "Bd8 Qh5", 130), depth=14)
+    engine.analyse.side_effect = [
+        (replace(candidate(board, "Nd5 exd5", -150), depth=10),),
+        (bad1, bad2, bad3),
+        (),
+        (),
+        (),
+    ]
+    assert not search_dark_forest(engine, None, board, (quiet,), quiet, intents, Event())
+    # 2. Bortnyk-style desperado detection (leaving hanging knight on c3 while lunging with Qh5)
+    desp = chess.Board("r1bq1rk1/ppp2ppp/2np4/2b1p3/1p2P3/2NP1N2/PPP2PPP/R1BQ1RK1 w - - 0 9")
+    desp_intents = _intentions(desp, Event(), anchor_cp=0)
+    cands = _tal_candidates(desp, desp_intents, (), Event())
+    assert any(desp.san(m) == "Ng5" and is_desp for _, _, is_desp, _, m in cands)
+
+
 def test_tc16d_worker_runs_defense_inside_initiative_plan():
     worker = AnalysisWorker.__new__(AnalysisWorker)
     board = chess.Board()

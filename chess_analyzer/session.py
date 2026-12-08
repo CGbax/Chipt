@@ -1188,21 +1188,25 @@ class AnalysisSession:
             use_control = (control and not anchor.is_mate()
                            and control.depth + int(current is None) >= live_depth)
             quality_anchor = control.score.pov(board.turn) if use_control else anchor
-            if (review.label in ("Mistake", "Blunder") or move in refuted and not proven
+            speculative = bool(option and option.speculative)
+            if (review.label == "Blunder" or (not speculative and review.label == "Mistake")
+                    or (move in refuted and not proven and not speculative)
                     or openings and move not in openings or not board.is_legal(move)
-                    or not plan_quality(board, quality_anchor, score, offer=is_offer, setup=setup)):
+                    or (not speculative and not plan_quality(board, quality_anchor, score, offer=is_offer, setup=setup))):
                 return
-            if current and not use_control and not review.chain and not plan_quality(
-                    board, quality_anchor, current.score.pov(board.turn), offer=is_offer, setup=setup):
+            if (not speculative and current and not use_control and not review.chain
+                    and not plan_quality(board, quality_anchor, current.score.pov(board.turn), offer=is_offer, setup=setup)):
                 return
             demand = option.demand if option else self.review.demands.get(move)
             mate = score.mate() or 0
             themed = opening_priority(board, option.book_line if option else None)
             activity = option.weight if option and ply == -1 else 0
             safe_bucket = -(max(0, anchor_cp - score.score(mate_score=10000)) // 25) if anchor_cp < -50 and ply == -1 else 0
-            direct_offer = ply == 0 and (review.label == "Brilliant" or proven or bool(option and option.counterintuitive))
+            direct_offer = ply == 0 and not speculative and (
+                review.label == "Brilliant" or proven or bool(option and option.counterintuitive))
+            tal_rank = option.weight if speculative else 0
             rank = ((mate == 1, mate > 0, direct_offer and mate > 0, -mate if mate > 0 else 0), ply != -1, proven, ply == 0,
-                    bool(option and option.counterintuitive),
+                    not speculative, bool(option and option.counterintuitive), tal_rank,
                     not bool(option and option.conditional),
                     bool(option and option.sustained_replies > 1),
                     option.tier if option and ply == -1 else 0, safe_bucket, themed, activity,
@@ -1292,7 +1296,7 @@ class AnalysisSession:
             preview = DefenseOption(best, "بازگشت به دفاع فعال · دفاع اولیه",
                                     "در حال بررسی دفاع‌های مقاوم و راه‌های تساوی است.")
             return (DisplayMove(best.move, best, (ENGINE_SOURCE,), defense=preview),)
-        if any(rank[1] for rank, _ in cards.values()):
+        if any(rank[1] and not (card.plan and card.plan.speculative) for rank, card in cards.values()):
             ordered = tuple(card for card in ordered if not card.plan or card.plan.sacrifice_ply != -1 or card.plan.tier > 1)
         if any(card.review.chain and card.review.chain.forced_mate_in and card.review.chain.steps[0].ply == 0
                for card in ordered):
@@ -1301,7 +1305,7 @@ class AnalysisSession:
         if anchor < chess.engine.Cp(-35):
             def counterattack(card):
                 option = card.plan
-                if option is None or option.counterintuitive:
+                if option is None or option.counterintuitive or option.speculative:
                     return card
                 if option.sacrifice_ply is None:
                     role = "ضدحمله و بازگشت ابتکار"
