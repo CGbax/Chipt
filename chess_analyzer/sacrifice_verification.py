@@ -270,7 +270,8 @@ def verify_sacrifice(engine, board, control, line, offers, cancelled, *, seconds
     pressure = _king_pressure(observed, board.turn) - _king_pressure(board, board.turn)
     sustained_edge = defense.score.pov(board.turn) >= chess.engine.Cp(250)
     winning_mate = (mate or 0) > 0
-    winning_material = bool(evidence and (len(balance) >= 3 or observed.is_checkmate()) and lasting >= 100
+    min_cost = 75 if piece == chess.ROOK else 100
+    winning_material = bool(evidence and (len(balance) >= 3 or observed.is_checkmate()) and lasting >= min_cost
                             and score.pov(board.turn) >= chess.engine.Cp(250) and sustained_edge)
     payoff = (mate is not None and mate > 0) or (len(balance) >= 5 and min(balance[4:]) <= 0)
     active_gambit = piece == chess.PAWN and attacked_retreat and central_turns >= 2
@@ -302,9 +303,9 @@ def verify_sacrifice(engine, board, control, line, offers, cancelled, *, seconds
         and control.score.pov(board.turn) <= chess.engine.Cp(35)
         and root_value.wdl(ply=board.ply()).expectation() >= .48
     )
-    short_combo = (evidence and cost >= 100 and lasting >= 100 and board.legal_moves.count() > 1
-                   and (temporary_combo or not (winning_material and initial >= 300)
-                        and reliable and len(checks) >= 2 and (payoff or sustained_edge)
+    short_combo = (evidence and cost >= min_cost and lasting >= min_cost and board.legal_moves.count() > 1
+                   and (temporary_combo or (not (winning_material and initial >= 300) or winning_mate)
+                        and reliable and (len(checks) >= 2 or winning_mate) and (payoff or sustained_edge)
                         and (root_value >= chess.engine.Cp(0) or balanced_indirect_offer)))
     surprise, reversal = (0, "")
     if measure_reversal and evidence and (brilliant or short_combo or winning_material):

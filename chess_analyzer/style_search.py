@@ -587,7 +587,7 @@ def search_plan(engine, scout, board, baseline, plan, cancelled, *, followup=Non
     if anchor.score.pov(board.turn).mate() == 1:
         return PlanReport(plan, _structural_sacrificial_setup(board, baseline, book, anchor), detailed=detailed)
     cp = _anchor_cp(board, anchor)
-    deadline = monotonic() + (8.0 if detailed else 3.5)
+    deadline = monotonic() + (8.0 if detailed else (3.5 if cp < -50 else 4.8))
 
     def budget(cap):
         return min(cap, max(0.0, deadline - monotonic()))
@@ -666,7 +666,7 @@ def search_plan(engine, scout, board, baseline, plan, cancelled, *, followup=Non
                  if intents[move].sharp and _survives_shallow_probe(board, anchor, pool.get(move, known_probes.get(move))))
     deep_roots = tuple(dict.fromkeys((*promotions, *promising)))[:6 if detailed else 4]
     for move in deep_roots:
-        if not time_left() or direct and budget(4.0) < 1.8:
+        if not time_left() or (any(m in pool for m in direct) and budget(4.0) < 1.0):
             break
         peer = anchor.move if move != anchor.move else next((line.move for line in baseline if line.move != move), None)
         if peer is None:
@@ -698,7 +698,7 @@ def search_plan(engine, scout, board, baseline, plan, cancelled, *, followup=Non
     other = [move for move in heads if move not in pairs]
     batches = [(move,) for move in pairs] + [tuple(other[i:i + 2]) for i in range(0, len(other), 2)]
     for batch in batches:
-        if not time_left() or direct and budget(4.0) < 1.8:
+        if not time_left() or (any(m in pool for m in direct) and budget(4.0) < 1.2):
             break
         roots = (anchor.move, *batch)
         seconds = 1.25 if batch[0] in screened_themes else 0.64 if detailed else 0.43

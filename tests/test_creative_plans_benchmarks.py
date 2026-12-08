@@ -25,7 +25,7 @@ from chess_analyzer.initiative_model import MODEL_PATH, score_setup, score_strik
 from chess_analyzer.opening_forecast import position_key
 from chess_analyzer.practice import material
 from chess_analyzer.sacrifice_chains import describe_chain, prove_mate
-from chess_analyzer.sacrifice_plans import tactical_acceptances
+from chess_analyzer.sacrifice_plans import sacrifice_plan, tactical_acceptances
 from chess_analyzer.sacrifice_verification import verify_sacrifice
 from chess_analyzer.session import AnalysisSession
 from chess_analyzer.style_search import PlanReport, _direct_option, _recheck_recovery, preview_plan, search_plan
@@ -345,6 +345,38 @@ def test_tc16e_deadline_expiry_in_immediate_does_not_raise():
     with patch("chess_analyzer.style_search.monotonic", side_effect=lambda: next(clock, 10.0)):
         report = search_plan(engine, None, board, (offer, quiet), INITIATIVE_PLAN, Event(), survey=ScoutLines())
     assert report.plan == INITIATIVE_PLAN
+
+
+def test_tc17a_exchange_sac_and_brilliant_mate_priority():
+    board = position("Nf3 c5 g4 d5 Bh3 h5 Ne5 f6 Ng6 Rh6 Nxf8 Kxf8 d4 g5 f4 hxg4 Bg2 g3 Qd3 gxh2 fxg5 fxg5 Bxg5 Rh8 Nc3 c4 Qg6 Qc7 Rf1+ Nf6")
+    sac = Candidate(board.parse_san("Rxf6+"), chess.engine.PovScore(chess.engine.Mate(4), chess.WHITE),
+                    play(board.copy(), "Rxf6+ exf6 Qxf6+ Kg8 Bxd5+ Kh7 Qh6#"), 18)
+    plain = Candidate(board.parse_san("Bxd5"), chess.engine.PovScore(chess.engine.Mate(3), chess.WHITE),
+                      play(board.copy(), "Bxd5 Qg3+ Kd2 Nd7 Qf7#"), 18)
+    witness = sacrifice_plan(board, sac.pv, verified_compensation=True, sacrifice_ply=0)
+    assert witness is not None and witness.piece == chess.ROOK and witness.cost == 80
+    after = board.copy()
+    after.push(sac.move)
+    take = Candidate(after.parse_san("exf6"), chess.engine.PovScore(chess.engine.Mate(-3), chess.BLACK),
+                     play(after.copy(), "exf6 Qxf6+ Kg8 Bxd5+ Kh7 Qh6#"), 18)
+    engine = Mock()
+    engine.analyse.side_effect = [(take,), ()]
+    verified, rejected = verify_sacrifice(engine, board, plain, sac, tactical_acceptances(board, sac.move, after), Event())
+    assert verified and not rejected and verified.review.label == "Brilliant"
+    offer_opt = replace(_direct_option(board, verified), control=plain)
+    plain_opt = preview_plan(board, (plain,), INITIATIVE_PLAN, Event()).options[0]
+    rows, _ = rendered(board, (plain, sac), PlanReport(INITIATIVE_PLAN, (plain_opt, offer_opt)), INITIATIVE_PLAN)
+    assert rows[0]["san"] == "Rxf6+" and rows[0]["grade"] == "Brilliant"
+
+
+def test_tc17b_scandinavian_bxh2_brilliant_and_phone_launcher(stockfish, independent_search):
+    launcher = (ROOT / "Start-Phone.cmd").read_text(encoding="utf-8")
+    assert "--phone-only" in launcher
+    board = position("e4 d5 exd5 Nf6 c4 c5 Nc3 e6 Qf3 exd5 Nxd5 Nxd5 cxd5 Bd6 Bc4 O-O Ne2 Nd7 O-O")
+    baseline = actual(stockfish, board)
+    report = initiative(stockfish, board, baseline)
+    rows, _ = rendered(board, baseline, report, INITIATIVE_PLAN)
+    assert rows and rows[0]["san"] == "Bxh2+" and rows[0]["grade"] == "Brilliant"
 
 
 def test_tc16d_worker_runs_defense_inside_initiative_plan():

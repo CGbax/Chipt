@@ -1200,7 +1200,8 @@ class AnalysisSession:
             themed = opening_priority(board, option.book_line if option else None)
             activity = option.weight if option and ply == -1 else 0
             safe_bucket = -(max(0, anchor_cp - score.score(mate_score=10000)) // 25) if anchor_cp < -50 and ply == -1 else 0
-            rank = ((mate > 0, -mate if mate > 0 else 0), ply != -1, proven, ply == 0,
+            direct_offer = ply == 0 and (review.label == "Brilliant" or proven or bool(option and option.counterintuitive))
+            rank = ((mate == 1, mate > 0, direct_offer and mate > 0, -mate if mate > 0 else 0), ply != -1, proven, ply == 0,
                     bool(option and option.counterintuitive),
                     not bool(option and option.conditional),
                     bool(option and option.sustained_replies > 1),

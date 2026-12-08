@@ -268,7 +268,7 @@ def sacrifice_plan(board: chess.Board, pv, verified_compensation=False, *, verif
         # Include the attacker's next move, which may recoup material on
         # a different square from the one measured in the exchange sequence.
         cost = min(costs[take], balances[ply] - max(balances[ply + 2:ply + 4]))
-        if cost < 100:
+        if cost < (75 if piece == chess.ROOK else 100):
             continue
         payoff, plies, outcome, recovery = _payoff(positions, moves, ply, balances, verified_compensation)
         if not payoff:
