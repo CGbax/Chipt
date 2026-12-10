@@ -1,3 +1,4 @@
+import re
 """Shared board session for the desktop and phone-only analysis host."""
 
 from dataclasses import asdict, dataclass, replace
@@ -46,6 +47,17 @@ BRILLIANT_BUSY = frozenset(("requesting", "verifying"))
 BRILLIANT_KEY_HINT = "کلید OpenAI را در بخش «کلید API» روی کامپیوتر تنظیم کن."
 CHATGPT_SOURCE = MoveSource("chatgpt", "ChatGPT", "پیشنهاد ChatGPT با بررسی جداگانهٔ دفاع و پذیرش قربانی در Stockfish تأیید شد.")
 PHONE_MATE_EXAMPLES = mate_examples_for_phone()
+
+
+def _band_target_elo(band) -> int | None:
+    label = getattr(band, "label", "") if band is not None else ""
+    nums = [int(n) for n in re.findall(r"\d+", label)]
+    if len(nums) >= 2:
+        low, high = nums[0], nums[1]
+        return (low + high) // 2 if high < 2400 else None
+    if len(nums) == 1:
+        return nums[0] if nums[0] < 2400 else None
+    return None
 MATE_PROOF_SOURCE = MoveSource("lesson", "مات روی صفحه", "تمام پاسخ‌های قانونی حریف در این ادامه بررسی شدند.")
 
 
@@ -376,7 +388,7 @@ class AnalysisSession:
                                check_pressure=self.analysis_plan == CHECK_PRESSURE,
                                berserk_tactics=self.analysis_plan in (CHECK_PRESSURE, INITIATIVE_PLAN),
                                white_opening=self.white_opening_value.get(), black_opening=self.opening_value.get(),
-                               verified_played=verified_played))
+                               verified_played=verified_played, target_elo=self._target_elo()))
 
     def _set_tactical_status(self, status, text=""):
         self.tactical_status = status
@@ -1153,6 +1165,9 @@ class AnalysisSession:
             cards.append(DisplayMove(move, review, sources, pressure=option))
         return tuple(cards[:CARD_COUNT])
 
+    def _target_elo(self) -> int | None:
+        return _band_target_elo(self._publish_phone_state())
+
     def _initiative_moves(self, moves, band):
         board = self.board
         report = self.plan_result if self.plan_result and self.plan_result.plan == INITIATIVE_PLAN else None
@@ -1189,23 +1204,27 @@ class AnalysisSession:
                            and control.depth + int(current is None) >= live_depth)
             quality_anchor = control.score.pov(board.turn) if use_control else anchor
             speculative = bool(option and option.speculative)
-            if (review.label == "Blunder" or (not speculative and review.label == "Mistake")
+            elo_choice = bool(option and option.elo_matched)
+            conditional_trap = bool(option and option.conditional)
+            if (review.label == "Blunder" or (not speculative and not elo_choice and not conditional_trap and review.label == "Mistake")
                     or (move in refuted and not proven and not speculative)
                     or openings and move not in openings or not board.is_legal(move)
-                    or (not speculative and not plan_quality(board, quality_anchor, score, offer=is_offer, setup=setup))):
+                    or (not speculative and not elo_choice and not plan_quality(board, quality_anchor, score, offer=is_offer, setup=setup))):
                 return
-            if (not speculative and current and not use_control and not review.chain
+            if (not speculative and not elo_choice and current and not use_control and not review.chain
                     and not plan_quality(board, quality_anchor, current.score.pov(board.turn), offer=is_offer, setup=setup)):
                 return
             demand = option.demand if option else self.review.demands.get(move)
             mate = score.mate() or 0
             themed = opening_priority(board, option.book_line if option else None)
             activity = option.weight if option and ply == -1 else 0
-            safe_bucket = -(max(0, anchor_cp - score.score(mate_score=10000)) // 25) if anchor_cp < -50 and ply == -1 else 0
+            diff_cp = max(0, anchor_cp - score.score(mate_score=10000))
+            safe_bucket = (-(diff_cp // 25) if anchor_cp < -50 else -(diff_cp // 50) if anchor_cp >= 350 else 0) if ply == -1 else 0
             direct_offer = ply == 0 and not speculative and (
                 review.label == "Brilliant" or proven or bool(option and option.counterintuitive))
             tal_rank = option.weight if speculative else 0
-            rank = ((mate == 1, mate > 0, direct_offer and mate > 0, -mate if mate > 0 else 0), ply != -1, proven, ply == 0,
+            rank = ((mate == 1, mate > 0, direct_offer and mate > 0, -mate if mate > 0 else 0), proven, ply == 0,
+                    elo_choice, ply != -1,
                     not speculative, bool(option and option.counterintuitive), tal_rank,
                     not bool(option and option.conditional),
                     bool(option and option.sustained_replies > 1),

@@ -431,6 +431,74 @@ class EngineSession:
                     raise AnalysisInterrupted
             return candidates
 
+    def play_at_elo(
+        self,
+        board: chess.Board,
+        target_elo: int,
+        *,
+        time_limit: float = 0.18,
+        cancel_event: Event | None = None,
+    ) -> chess.Move | None:
+        """Ask the engine for one move calibrated to target_elo, then restore full strength."""
+        if board.is_game_over() or not board.is_valid():
+            return None
+        with self._operation_lock:
+            with self._state_lock:
+                generation = self._generation
+                if self._is_interrupted(generation, cancel_event):
+                    raise AnalysisInterrupted
+            self.start()
+            with self._state_lock:
+                engine = self._engine
+                if engine is None or self._is_interrupted(generation, cancel_event):
+                    raise AnalysisInterrupted
+
+            limit_opt = engine.options.get("UCI_LimitStrength")
+            elo_opt = engine.options.get("UCI_Elo")
+            skill_opt = engine.options.get("Skill Level")
+            apply_opts: dict[str, int | bool] = {}
+            restore: dict[str, int | bool] = {}
+            depth_cap: int | None = None
+
+            if limit_opt is not None and elo_opt is not None and target_elo >= elo_opt.min:
+                apply_opts["UCI_LimitStrength"] = True
+                apply_opts["UCI_Elo"] = _bounded_option(elo_opt, target_elo)
+                restore["UCI_LimitStrength"] = False
+            elif skill_opt is not None:
+                if limit_opt is not None:
+                    apply_opts["UCI_LimitStrength"] = False
+                    restore["UCI_LimitStrength"] = False
+                skill = max(0, min(20, round((target_elo - 600) / 95)))
+                apply_opts["Skill Level"] = _bounded_option(skill_opt, skill)
+                restore["Skill Level"] = _bounded_option(skill_opt, 20)
+                depth_cap = max(3, min(10, (target_elo - 400) // 130))
+            else:
+                return None
+
+            try:
+                engine.configure(apply_opts)
+                result = engine.play(
+                    board,
+                    chess.engine.Limit(time=time_limit, depth=depth_cap),
+                    game=object() if self._repeatable else None,
+                )
+                move = result.move
+                with self._state_lock:
+                    if self._is_interrupted(generation, cancel_event):
+                        raise AnalysisInterrupted
+                return move if move is not None and board.is_legal(move) else None
+            except chess.engine.EngineError:
+                with self._state_lock:
+                    if self._is_interrupted(generation, cancel_event):
+                        raise AnalysisInterrupted from None
+                return None
+            finally:
+                try:
+                    if restore:
+                        engine.configure(restore)
+                except chess.engine.EngineError:
+                    pass
+
     def interrupt(self) -> None:
         """Stop the active search. Safe to call from the GUI thread."""
         with self._state_lock:

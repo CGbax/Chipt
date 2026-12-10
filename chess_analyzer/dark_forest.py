@@ -1,9 +1,13 @@
 """Wizard of Riga (Dark Forest) sacrifice hunter for INITIATIVE_PLAN.
 
-Discovers practical, intuitive sacrifices (Tal / Naroditsky / Bortnyk style)
-that may sit outside Stockfish's top lines or carry a slight objective cost
-against perfect computer defense, while creating severe opponent cliffs
-(ply-1 and ply-3 narrow corridors) or devastating acceptance traps.
+Discovers practical, intuitive piece and exchange sacrifices (Tal / Naroditsky /
+Bortnyk style) that may sit outside Stockfish's top lines or carry a slight
+objective cost against cold computer defense, using five human-centered pillars:
+1. Tal king-zone numerical superiority & stranded enemy spectator pieces
+2. Tal counter-intuitive / quiet-move-only computer defense detection
+3. Naroditsky exchange-sacrifice & pawn-shield structural compensation
+4. Bortnyk desperado momentum & defender cliff asymmetry (ply-1 / ply-3)
+5. Independent Berserk arbiter (engine-blindness & dynamic optimism signal)
 """
 
 from dataclasses import dataclass
@@ -14,7 +18,7 @@ import chess.engine
 
 from .coach import MoveReview, SacrificeEvidence, review_played_move
 from .creative_search import complete_frame, searched
-from .engine import AnalysisInterrupted, Candidate
+from .engine import AnalysisInterrupted, Candidate, EngineUnavailable
 from .practice import PIECE_VALUES, MoveDemand, Skill, king_flights
 from .sacrifice_plans import UNDERPROMOTION_COSTS, tactical_acceptances
 
@@ -38,6 +42,9 @@ class DarkForestOption:
     accept_trap_cp: int
     king_heat: float
     desperado: bool = False
+    berserk_fooled: bool = False
+    quiet_defense: bool = False
+    structural_score: float = 0.0
 
 
 def _remaining(deadline):
@@ -49,103 +56,206 @@ def _cp(score, color):
 
 
 def _king_wing_files(king_sq):
-    file = chess.square_file(king_sq)
-    if file <= 2:
-        return (0, 1, 2)
-    if file >= 5:
-        return (5, 6, 7)
-    return (2, 3, 4, 5)
+    kf = chess.square_file(king_sq)
+    mask = 0
+    for f in range(max(0, kf - 1), min(7, kf + 1) + 1):
+        mask |= chess.BB_FILES[f]
+    return mask
 
 
 def _attacks_mask(board, square, color):
-    return board.attacks_mask(square) & board.pin_mask(color, square)
+    return board.attackers_mask(color, square)
 
 
 def _hanging_own_pieces(board):
-    """Find own non-pawn pieces currently under profitable enemy attack."""
     mover = board.turn
     enemy = not mover
-    hanging = []
-    targets = board.occupied_co[mover] & ~(board.pawns | board.kings)
-    for sq in chess.scan_forward(targets):
-        piece = board.piece_type_at(sq)
-        attackers = board.attackers(enemy, sq)
-        if not attackers:
+    hanging = set()
+    for ptype in _HEAVY_OR_MINOR:
+        val = PIECE_VALUES[ptype]
+        for sq in board.pieces(ptype, mover):
+            attackers = _attacks_mask(board, sq, enemy)
+            if not attackers:
+                continue
+            defenders = _attacks_mask(board, sq, mover)
+            if not defenders:
+                hanging.add(sq)
+                continue
+            min_att = min(PIECE_VALUES.get(board.piece_type_at(a), 1000) for a in chess.SquareSet(attackers))
+            if min_att < val:
+                hanging.add(sq)
+    return hanging
+
+
+def _desperado_offers(board, after, hanging_before, move):
+    """Capture replies against a piece left hanging before `move` (Bortnyk desperado)."""
+    if not hanging_before or move.from_square in hanging_before:
+        return {}
+    mover = board.turn
+    offers = {}
+    for cap in after.generate_legal_captures():
+        sq = cap.to_square
+        if sq not in hanging_before:
             continue
-        cheapest = min(PIECE_VALUES.get(board.piece_type_at(a), 1000) for a in attackers)
-        defended = bool(board.attackers(mover, sq))
-        if cheapest < PIECE_VALUES[piece] or not defended:
-            hanging.append((sq, PIECE_VALUES[piece]))
-    return tuple(hanging)
+        victim = after.piece_at(sq)
+        if not victim or victim.color != mover or victim.piece_type not in _HEAVY_OR_MINOR:
+            continue
+        victim_val = PIECE_VALUES[victim.piece_type]
+        attacker_type = after.piece_type_at(cap.from_square)
+        attacker_val = PIECE_VALUES.get(attacker_type, 1000)
+        defended = bool(_attacks_mask(after, sq, mover))
+        net = victim_val - attacker_val if defended else victim_val
+        if net >= 135:
+            offers[cap] = net
+    return offers
+
+
+def _king_zone_balance(board, after, mover):
+    """Pillar 1 (Tal): local king-zone superiority and stranded enemy spectators."""
+    enemy = not mover
+    ek = after.king(enemy)
+    if ek is None:
+        return 0, 0, 0, 0.0
+    ring1 = chess.BB_KING_ATTACKS[ek] | chess.BB_SQUARES[ek]
+    ring2 = ring1 | _RING_TWO[ek]
+    wing = _king_wing_files(ek)
+
+    attackers = 0
+    for ptype in _HEAVY_OR_MINOR:
+        for sq in after.pieces(ptype, mover):
+            if (after.attacks_mask(sq) & ring2) or chess.square_distance(sq, ek) <= 3:
+                attackers += 2 if ptype == chess.QUEEN else 1
+
+    defenders = 0
+    spectators = 0
+    for ptype in _HEAVY_OR_MINOR:
+        for sq in after.pieces(ptype, enemy):
+            if (after.attacks_mask(sq) & ring2) or chess.square_distance(sq, ek) <= 2:
+                defenders += 2 if ptype == chess.QUEEN else 1
+            elif chess.square_distance(sq, ek) >= 4:
+                spectators += 1
+
+    shield_rank = chess.square_rank(ek) + (-1 if enemy == chess.BLACK else 1)
+    shield_pawns = 0
+    if 0 <= shield_rank <= 7:
+        for sq in chess.SquareSet(after.pawns & after.occupied_co[enemy] & wing):
+            if abs(chess.square_rank(sq) - shield_rank) <= 1:
+                shield_pawns += 1
+    exposure = max(0.0, 2.5 - shield_pawns) * 0.55
+    if chess.BB_SQUARES[ek] & _CENTRAL_FILES:
+        exposure += 0.9
+    if not after.has_castling_rights(enemy) and chess.square_file(ek) in (3, 4):
+        exposure += 0.5
+    return attackers, defenders, spectators, exposure
+
+
+def _naroditsky_structure(board, move, after, offers, mover):
+    """Pillar 3 (Naroditsky): exchange-sac compensation, shield shattering & outposts."""
+    enemy = not mover
+    ek = after.king(enemy)
+    is_exchange = any(
+        after.piece_type_at(cap.to_square) == chess.ROOK
+        and after.piece_type_at(cap.from_square) in (chess.KNIGHT, chess.BISHOP)
+        for cap in offers
+    )
+    score = 0.0
+    if ek is None:
+        return is_exchange, score
+
+    wing = _king_wing_files(ek)
+    before_shield = bin(board.pawns & board.occupied_co[enemy] & wing).count("1")
+    after_shield = bin(after.pawns & after.occupied_co[enemy] & wing).count("1")
+    if after_shield < before_shield:
+        score += 1.35 * (before_shield - after_shield)
+
+    heavy_sq = after.pieces(chess.ROOK, mover) | after.pieces(chess.QUEEN, mover)
+    enemy_pawns = after.pawns & after.occupied_co[enemy]
+    own_pawns = after.pawns & after.occupied_co[mover]
+    open_king_files = 0
+    for f in range(max(0, chess.square_file(ek) - 1), min(7, chess.square_file(ek) + 1) + 1):
+        fmask = chess.BB_FILES[f]
+        if not (own_pawns & fmask) and (heavy_sq & fmask):
+            open_king_files += 1
+        elif not (enemy_pawns & fmask) and not (own_pawns & fmask):
+            open_king_files += 0.5
+    score += min(2.0, open_king_files * 0.7)
+
+    moved_type = after.piece_type_at(move.to_square)
+    to_rank = chess.square_rank(move.to_square)
+    deep = (to_rank >= 4) if mover == chess.WHITE else (to_rank <= 3)
+    if moved_type in (chess.KNIGHT, chess.BISHOP) and deep:
+        if chess.square_distance(move.to_square, ek) <= 3:
+            score += 0.9
+        if not (board.pawns & board.occupied_co[enemy] & chess.BB_KING_ATTACKS[move.to_square]):
+            score += 0.45
+
+    if is_exchange:
+        score += 0.65
+    return is_exchange, round(score, 2)
+
+
+def _is_quiet_computer_defense(position, reply_move, offers=None):
+    """Pillar 2 (Tal): detect cold, non-capture, non-check engine-only defenses."""
+    if reply_move is None or not position.is_legal(reply_move):
+        return False
+    if position.is_capture(reply_move) or position.gives_check(reply_move):
+        return False
+    if offers and reply_move in offers:
+        return False
+    return True
 
 
 def _king_heat(board, move, after, offers, desperado):
-    """Color-symmetric measure of attacking chaos around enemy king/queen."""
     mover = board.turn
     enemy = not mover
-    enemy_king = after.king(enemy)
-    if enemy_king is None:
+    ek = after.king(enemy)
+    if ek is None:
         return 0.0
-    ring1 = chess.BB_KING_ATTACKS[enemy_king]
-    ring2 = _RING_TWO[enemy_king]
-    wing_mask = sum(chess.BB_FILES[f] for f in _king_wing_files(enemy_king))
-
+    ring1 = chess.BB_KING_ATTACKS[ek]
+    ring2 = _RING_TWO[ek]
+    wing = _king_wing_files(ek)
     heat = 0.0
+
     if after.is_check():
-        replies = after.legal_moves.count()
-        heat += 1.4 if replies <= 3 else 0.7
-
-    to_mask = chess.BB_SQUARES[move.to_square]
-    moved_piece = board.piece_type_at(move.from_square)
-    new_attacks = _attacks_mask(after, move.to_square, mover)
-    old_attacks = _attacks_mask(board, move.from_square, mover)
-
-    # Direct landing or attack into king rings
-    if to_mask & (ring1 | ring2):
+        heat += 1.65
+    dist = chess.square_distance(move.to_square, ek)
+    if dist <= 1:
+        heat += 1.5
+    elif dist == 2:
         heat += 1.0
-    r1_gain = (new_attacks & ring1).bit_count() - (old_attacks & ring1).bit_count()
-    r2_gain = (new_attacks & ring2).bit_count() - (old_attacks & ring2).bit_count()
-    if r1_gain > 0:
-        heat += min(1.8, 0.8 * r1_gain)
-    if r2_gain > 0:
-        heat += min(1.0, 0.45 * r2_gain)
+    elif dist == 3:
+        heat += 0.45
 
-    # Opened slider lines toward enemy king zone
-    sliders = after.occupied_co[mover] & (after.bishops | after.rooks | after.queens) & ~to_mask
-    opened = 0
-    for sq in chess.scan_forward(sliders & board.occupied_co[mover]):
-        before_zone = _attacks_mask(board, sq, mover) & (ring1 | ring2)
-        after_zone = _attacks_mask(after, sq, mover) & (ring1 | ring2)
-        if after_zone & ~before_zone:
-            opened += 1
-    heat += min(2.0, 0.85 * opened)
+    moved_attacks = after.attacks_mask(move.to_square)
+    if moved_attacks & ring1:
+        heat += 1.15
+    elif moved_attacks & ring2:
+        heat += 0.55
 
-    # Shield pawn disruption (capturing a wing pawn or forcing a wing/central pawn to take)
-    if board.is_capture(move) and board.piece_type_at(move.to_square) == chess.PAWN and (to_mask & wing_mask):
-        heat += 1.2
-    for take in offers:
-        if after.piece_type_at(take.from_square) == chess.PAWN:
-            pawn_file = chess.square_file(take.from_square)
-            if pawn_file in _king_wing_files(enemy_king):
-                heat += 1.3
-                break
-            if chess.BB_SQUARES[take.from_square] & _CENTRAL_FILES:
-                heat += 0.75
-                break
+    if board.is_capture(move):
+        cap_sq = move.to_square
+        if board.piece_type_at(cap_sq) == chess.PAWN and (chess.BB_SQUARES[cap_sq] & wing):
+            heat += 1.35
+        elif chess.square_distance(cap_sq, ek) <= 2:
+            heat += 0.9
 
-    # Queen harassment & central outpost sacrifice (e.g. Nd5 / Nf5 / Nf4)
-    enemy_queens = after.pieces_mask(chess.QUEEN, enemy)
-    if new_attacks & enemy_queens & ~old_attacks:
-        heat += 0.9
-    rel_rank = chess.square_rank(move.to_square) if mover else 7 - chess.square_rank(move.to_square)
-    if moved_piece in (chess.KNIGHT, chess.BISHOP) and 3 <= rel_rank <= 5 and (to_mask & (_CENTRAL_FILES | wing_mask)):
-        heat += 0.65
+    attackers, defenders, spectators, exposure = _king_zone_balance(board, after, mover)
+    heat += min(2.4, attackers * 0.45)
+    if attackers > defenders:
+        heat += min(1.3, (attackers - defenders) * 0.4)
+    if spectators >= 2:
+        heat += 0.55
+    heat += min(1.2, exposure * 0.6)
 
-    # King flight restriction
-    if king_flights(after, enemy).bit_count() < king_flights(board, enemy).bit_count():
-        heat += 0.6
+    flights_before = king_flights(board, enemy)
+    flights_after = king_flights(after, enemy)
+    if flights_after < flights_before:
+        heat += 0.55
 
-    # Bortnyk-style desperado counter-lunge
+    if chess.BB_SQUARES[move.to_square] & (_CENTRAL_FILES | wing):
+        if board.piece_type_at(move.from_square) in (chess.KNIGHT, chess.BISHOP, chess.QUEEN):
+            heat += 0.35
+
     if desperado:
         heat += 0.45
 
@@ -153,108 +263,199 @@ def _king_heat(board, move, after, offers, desperado):
 
 
 def _tal_candidates(board, intents, baseline, cancelled):
-    """Nominate piece/exchange sacrifices and Bortnyk desperado counter-lunges."""
-    hanging = _hanging_own_pieces(board)
-    baseline_moves = {line.move for line in baseline}
-    enemy_king = board.king(not board.turn)
-    if enemy_king is None:
+    """Strictly genuine piece and exchange sacrifices (plus desperado counter-lunges)."""
+    if board.is_game_over():
         return ()
-    ring_zone = chess.BB_KING_ATTACKS[enemy_king] | _RING_TWO[enemy_king]
-    enemy_queens = board.pieces_mask(chess.QUEEN, not board.turn)
-
+    baseline_moves = {line.move for line in baseline}
+    hanging_before = _hanging_own_pieces(board)
     candidates = []
-    after = board.copy(stack=False)
+
     for move, intent in intents.items():
         if cancelled.is_set():
             raise AnalysisInterrupted
-        if intent.trade or move.promotion in UNDERPROMOTION_COSTS:
+        if not board.is_legal(move):
             continue
+        piece = board.piece_type_at(move.from_square)
+        if piece == chess.KING:
+            continue
+
+        after = board.copy(stack=False)
         after.push(move)
-        offers = dict(intent.offers) if intent.offers else tactical_acceptances(board, move, after)
-        desperado = False
-        if hanging:
-            for sq, val in hanging:
-                if sq == move.from_square or after.piece_at(sq) is None:
-                    continue
-                takes = tuple(after.generate_legal_captures(to_mask=chess.BB_SQUARES[sq]))
-                if takes:
-                    moved_to = chess.BB_SQUARES[move.to_square]
-                    attacks = _attacks_mask(after, move.to_square, board.turn)
-                    aggressive = (after.is_check() or bool(moved_to & ring_zone)
-                                  or bool(attacks & (ring_zone | enemy_queens)))
-                    if aggressive:
-                        desperado = True
-                        for reply in takes:
-                            offers.setdefault(reply, val)
+        offers = dict(intent.offers or tactical_acceptances(board, move, after))
+        desp_offers = _desperado_offers(board, after, hanging_before, move)
+        desperado = bool(desp_offers)
+        if desp_offers:
+            for k, v in desp_offers.items():
+                offers.setdefault(k, v)
         if not offers:
-            after.pop()
             continue
+        if max(offers.values()) < 135:
+            continue
+
         heat = _king_heat(board, move, after, offers, desperado)
-        after.pop()
-        if heat < 1.4:
+        is_exchange, struct_score = _naroditsky_structure(board, move, after, offers, board.turn)
+        if desperado:
+            if heat < 1.75:
+                continue
+        elif heat < 1.85 and not (is_exchange and struct_score >= 1.8):
             continue
-        priority = (heat + 0.45 * intent.strike + (0.25 if desperado else 0.0)
-                    + (0.3 if move not in baseline_moves else 0.0))
+
+        priority = (
+            heat
+            + 0.45 * intent.strike
+            + 0.35 * struct_score
+            + (0.25 if desperado else 0.0)
+            + (0.3 if move not in baseline_moves else 0.0)
+        )
         candidates.append((priority, heat, desperado, offers, move))
 
     candidates.sort(key=lambda item: (item[0], item[4].uci()), reverse=True)
-    return tuple(candidates[:18])
+    return tuple(candidates[:14])
 
 
-def _format_score(score, mover):
-    pov = score.pov(mover)
-    mate = pov.mate()
-    if mate is not None:
-        return f"مات در {abs(mate)}" if mate > 0 else f"مات حریف در {abs(mate)}"
-    val = (pov.score() or 0) / 100
-    return f"{val:+.2f}"
+def _berserk_arbiter(scout, after, mover, sf_replies, offers, eval_deep, accept_trap_cp, remaining, cancelled):
+    """Pillar 5: Ask Berserk independently if it misses Stockfish's defense or sees compensation."""
+    if scout is None or remaining < 0.25 or after.is_game_over():
+        return False, 0, "", None
+    legal_count = after.legal_moves.count()
+    if legal_count == 0:
+        return False, 0, "", None
+    try:
+        b_lines = scout.analyse(
+            after,
+            depth=11,
+            multipv=min(2, legal_count),
+            time_limit=min(0.22, remaining),
+            cancel_event=cancelled,
+        )
+    except (OSError, EngineUnavailable, chess.engine.EngineError, AttributeError):
+        return False, 0, "", None
+    if not b_lines:
+        return False, 0, "", None
+
+    b_best = b_lines[0]
+    b_cp = _cp(b_best.score, mover)
+    optimism = b_cp - eval_deep
+    b_san = after.san(b_best.move) if after.is_legal(b_best.move) else ""
+
+    sf_best = sf_replies[0].move
+    sf_eval_1 = _cp(sf_replies[0].score, mover)
+    sf_by_move = {r.move: _cp(r.score, mover) for r in sf_replies}
+    fooled = False
+    if b_best.move != sf_best:
+        if b_best.move in sf_by_move and sf_by_move[b_best.move] - sf_eval_1 >= 85:
+            fooled = True
+        elif b_best.move in offers and accept_trap_cp >= 85:
+            fooled = True
+        elif len(sf_replies) >= 2 and (_cp(sf_replies[1].score, mover) - sf_eval_1) >= 115:
+            fooled = True
+
+    return fooled, optimism, b_san, b_cp
 
 
-def _build_reason(board, after, replies, eval_deep_score, cliff_1, cliff_3, wide_cliff,
-                  accept_reply, accept_score, accept_trap, desperado):
+def _format_pov_persian(cp_val):
+    if abs(cp_val) >= 9000:
+        return "مات به سود شما" if cp_val > 0 else "مات به سود حریف"
+    if cp_val >= 30:
+        return f"+{cp_val / 100:.2f} به سود شما"
+    if cp_val <= -30:
+        return f"{abs(cp_val) / 100:.2f} پیاده به سود حریف"
+    return f"برابر ({cp_val / 100:+.2f})"
+
+
+def _build_reason(
+    board,
+    after,
+    replies,
+    eval_deep_cp,
+    cliff_1,
+    cliff_3,
+    wide_cliff,
+    accept_trap_cp,
+    accept_move,
+    desperado,
+    quiet_1,
+    quiet_3,
+    is_exchange,
+    berserk_fooled,
+    berserk_optimism,
+    berserk_reply_san,
+    berserk_nominated,
+    spectators,
+):
     mover = board.turn
     best_def = replies[0]
-    best_def_san = after.san(best_def.move)
+    best_san = after.san(best_def.move)
     parts = []
+
     if desperado:
-        parts.append("حرکت یورشی با رها کردن مهرهٔ زیر حمله برای ایجاد آشوب در حریم شاه.")
-    parts.append(
-        f"با دفاعِ دقیقِ کامپیوتری ({best_def_san}) ارزیابی {_format_score(eval_deep_score, mover)} است."
-    )
-    if cliff_1 >= 140 and len(replies) >= 2:
-        alt_san = after.san(replies[1].move)
-        alt_text = _format_score(replies[1].score, mover)
+        parts.append("یورش بی‌محابا (بورتنیک): مهرهٔ زیر ضرب رها می‌شود تا حریم شاه حریف در آشوب بیفتد.")
+    elif is_exchange:
+        parts.append("قربانی کیفیت (نارودیتسکی): تخریب ساختار و گشودن خطوط حیاتی علیه شاه حریف.")
+    elif spectators >= 2:
+        parts.append("برتری عددی تال در جناح شاه در حالی که مهره‌های حریف در جناح مقابل جا مانده‌اند.")
+
+    if quiet_1:
+        parts.append(f"تنها دفاعِ نجات‌بخش یک حرکت آرام و غیرشهودی کامپیوتری ({best_san}) است ({_format_pov_persian(eval_deep_cp)}).")
+    else:
+        parts.append(f"با دفاعِ دقیقِ کامپیوتری ({best_san}) ارزیابی {_format_pov_persian(eval_deep_cp)} است.")
+
+    if accept_trap_cp >= 115 and accept_move is not None and accept_move != best_def.move:
+        acc_san = after.san(accept_move)
+        parts.append(f"اگر حریف قربانی را بپذیرد ({acc_san})، افت {accept_trap_cp / 100:.1f} پیاده‌ای می‌خورد و حمله کوبنده می‌شود.")
+    elif len(replies) >= 2 and cliff_1 >= 100:
+        second = replies[1]
+        sec_san = after.san(second.move)
+        sec_cp = _cp(second.score, mover)
         parts.append(
-            f"اما اگر حریف این تک‌حرکت را نبیند و مثلاً {alt_san} بازی کند، ارزیابی به {alt_text} می‌پرد (پرتگاه {cliff_1 / 100:.1f} پیاده)."
+            f"اگر حریف این تک‌دفاع را نبیند و مثلاً {sec_san} بازی کند، وضعیت به {_format_pov_persian(sec_cp)} می‌پرد (پرتگاه {cliff_1 / 100:.1f} پیاده)."
         )
-    elif cliff_3 >= 140:
-        parts.append(
-            f"حتی پس از {best_def_san}، در ادامهٔ حمله حریف دوباره روی پرتگاه دفاعیِ حدود {cliff_3 / 100:.1f} پیاده قرار می‌گیرد."
-        )
-    elif wide_cliff >= 120:
-        parts.append(
-            f"حریف در این حمله فقط مسیر دفاعی باریکی دارد و انحراف به شاخه‌های طبیعی حدود {wide_cliff / 100:.1f} پیاده افت دارد."
-        )
-    if accept_trap >= 170 and accept_reply is not None and accept_score is not None:
-        acc_san = after.san(accept_reply)
-        acc_text = _format_score(accept_score, mover)
-        parts.append(f"پذیرش قربانی با {acc_san} در دام می‌افتد ({acc_text}).")
+    elif cliff_3 >= 110:
+        suffix = " با یک دفاع آرام غیرشهودی" if quiet_3 else ""
+        parts.append(f"در ادامهٔ خط (پلای ۳) حریف دوباره روی پرتگاه دفاعی {cliff_3 / 100:.1f} پیاده‌ای{suffix} گیر می‌افتد.")
+    elif wide_cliff >= 150:
+        parts.append(f"فقط یک راه دفاعی باریک وجود دارد و کوچک‌ترین لغزش حریف را در پرتگاه {wide_cliff / 100:.1f} پیاده‌ای می‌اندازد.")
+
+    if berserk_fooled and berserk_reply_san:
+        parts.append(f"تأیید برزرک: حتی موتور برزرک هم فریب خورد و {berserk_reply_san} بازی کرد.")
+    elif berserk_optimism >= 65:
+        parts.append(f"موتور برزرک جبران پویا را +{berserk_optimism / 100:.2f} پیاده بهتر از استاک‌فیش می‌بیند.")
+    elif berserk_nominated:
+        parts.append("موتور برزرک نیز این قربانی را در میان خط‌های برتر موقعیت پیشنهاد کرده است.")
+
     return " ".join(parts)
 
 
-def search_dark_forest(engine, scout, board, baseline, anchor, intents, cancelled, *,
-                       detailed=False, deadline=None, survey=None, known_probes=None):
-    """Hunt for Tal/Naroditsky/Bortnyk practical dark-forest sacrifices."""
+def search_dark_forest(
+    engine,
+    scout,
+    board,
+    baseline,
+    anchor,
+    intents,
+    cancelled,
+    *,
+    detailed=False,
+    deadline=None,
+    survey=None,
+    known_probes=None,
+):
+    """Search for practical Tal/Naroditsky/Bortnyk piece & exchange sacrifices."""
+    if cancelled.is_set():
+        raise AnalysisInterrupted
+    if board.is_game_over() or not baseline:
+        return ()
+
     mover = board.turn
     anchor_pov = anchor.score.pov(mover)
-    if (anchor_pov.mate() or 0) > 0:
+    if anchor_pov.is_mate():
         return ()
     anchor_cp = anchor_pov.score(mate_score=10000)
     if board.fullmove_number < 6 or not (-165 <= anchor_cp <= 320):
         return ()
 
     behind = anchor_cp < -50
-    sub_deadline = monotonic() + (2.8 if detailed else 1.85)
+    sub_deadline = monotonic() + (3.0 if detailed else 1.75)
     if deadline is not None:
         sub_deadline = min(deadline, sub_deadline)
     if _remaining(sub_deadline) < 0.35:
@@ -270,23 +471,32 @@ def search_dark_forest(engine, scout, board, baseline, anchor, intents, cancelle
     missing = tuple(move for _, _, _, _, move in raw_candidates if move not in pool and move not in probed)
     probed_missing = set()
     probe_ok = False
+    has_berserk = bool(scout is not None and survey and survey.name)
+    survey_moves = {line.move for line in survey.lines} if survey and survey.name else set()
 
     if missing and _remaining(sub_deadline) >= 0.30:
-        probe_batch = missing[:14]
-        probe_engine = scout if (survey and survey.name and scout is not None) else engine
+        probe_batch = missing
+        probe_engine = scout if has_berserk else engine
         try:
-            probe_lines = searched(probe_engine, board, probe_batch, min(10, len(probe_batch)),
-                                   min(0.34, _remaining(sub_deadline)), cancelled, depth=10)
+            probe_lines = searched(
+                probe_engine,
+                board,
+                probe_batch,
+                min(10, len(probe_batch)),
+                min(0.36, _remaining(sub_deadline)),
+                cancelled,
+                depth=10,
+            )
             if probe_lines:
                 probe_ok = True
                 probed_missing.update(probe_batch)
                 probed.update((line.move, line) for line in probe_lines)
-        except (OSError, chess.engine.EngineError):
+        except (OSError, EngineUnavailable, chess.engine.EngineError):
             pass
 
     finalists = []
-    min_hint = max(-290, anchor_cp - 160) if behind else -240
-    max_hint_gap = 160 if behind else 280
+    min_hint = max(-290, anchor_cp - 165) if behind else -265
+    max_hint_gap = 165 if behind else 305
     for priority, heat, desperado, offers, move in raw_candidates:
         hint_line = pool.get(move) or probed.get(move)
         if hint_line is None:
@@ -301,167 +511,236 @@ def search_dark_forest(engine, scout, board, baseline, anchor, intents, cancelle
         finalists.append((rank_score, move))
     finalists.sort(key=lambda x: (x[0], x[1].uci()), reverse=True)
 
-    discovered = []
+    results = []
     max_checks = 5 if detailed else 4
     for _, move in finalists[:max_checks]:
-        if _remaining(sub_deadline) < 0.25:
+        if cancelled.is_set():
+            raise AnalysisInterrupted
+        if _remaining(sub_deadline) < 0.28:
             break
+
         heat, desperado, offers = meta[move]
         after = board.copy(stack=False)
         after.push(move)
         if after.is_game_over():
             continue
 
-        # Ply-1 MultiPV=3 for opponent to detect narrow defensive corridor
-        replies = searched(engine, after, None, 3, min(0.32 if detailed else 0.26, _remaining(sub_deadline)),
-                           cancelled, depth=15 if detailed else 14)
-        if not complete_frame(replies, minimum=11):
-            continue
-        reply1 = replies[0]
-        eval_1_pov = reply1.score.pov(mover)
-        if (eval_1_pov.mate() or 0) < 0:
-            continue
-        eval_1 = eval_1_pov.score(mate_score=10000)
-        min_eval_1 = max(-250, anchor_cp - 100) if behind else -180
-        max_gap_1 = 100 if behind else 230
-        if eval_1 < min_eval_1 or (anchor_cp - eval_1 > max_gap_1):
-            continue
-        if anchor_cp >= 220 and eval_1 < 110:
+        legal_replies = after.legal_moves.count()
+        if legal_replies == 0:
             continue
 
-        # Reject giving opponent a free capturing check that leaves us worse
-        taken_check = False
-        if reply1.move in offers:
-            after_take = after.copy(stack=False)
-            after_take.push(reply1.move)
-            taken_check = after_take.is_check()
-        if taken_check and eval_1 < -40:
+        try:
+            replies = engine.analyse(
+                after,
+                depth=15 if detailed else 14,
+                multipv=min(3, legal_replies),
+                time_limit=min(0.55 if detailed else 0.42, _remaining(sub_deadline)),
+                cancel_event=cancelled,
+            )
+        except (OSError, EngineUnavailable, chess.engine.EngineError):
+            continue
+        if not replies:
+            continue
+
+        eval_1_pov = replies[0].score.pov(mover)
+        if eval_1_pov.is_mate() and (eval_1_pov.mate() or 0) < 0:
+            continue
+        eval_1 = eval_1_pov.score(mate_score=10000)
+        min_eval_1 = max(-250, anchor_cp - 105) if behind else -220
+        max_gap_1 = 105 if behind else 265
+        if eval_1 < min_eval_1 or (anchor_cp - eval_1 > max_gap_1):
             continue
 
         eval_2 = _cp(replies[1].score, mover) if len(replies) >= 2 else eval_1
         eval_3 = _cp(replies[2].score, mover) if len(replies) >= 3 else eval_2
         cliff_1 = max(0, eval_2 - eval_1)
-        wide_1 = max(0, eval_3 - eval_1)
+        wide_cliff = max(0, eval_3 - eval_1)
 
-        # Check acceptance trap if opponent's best defense declined the sacrifice
-        accept_trap = 0
-        accept_reply = None
-        accept_score = None
-        if reply1.move not in offers and offers and _remaining(sub_deadline) >= 0.20:
-            acc_lines = searched(engine, after, tuple(offers), 1,
-                                 min(0.20, _remaining(sub_deadline)), cancelled, depth=14)
-            if acc_lines and acc_lines[0].depth >= 11:
-                accept_reply = acc_lines[0].move
-                accept_score = acc_lines[0].score
-                accept_trap = max(0, _cp(accept_score, mover) - eval_1)
+        accept_trap_cp = 0
+        accept_move = None
+        for r in replies:
+            if r.move in offers:
+                diff = _cp(r.score, mover) - eval_1
+                if diff > accept_trap_cp:
+                    accept_trap_cp = diff
+                    accept_move = r.move
 
-        # Ply-3 Dark Forest Check (2-ply narrow corridor after forced reply)
+        attackers, defenders, spectators, exposure = _king_zone_balance(board, after, mover)
+        king_superiority = max(0.0, float(attackers - defenders)) + (0.75 if spectators >= 2 else 0.0)
+        is_exchange, struct_score = _naroditsky_structure(board, move, after, offers, mover)
+
+        quiet_1 = _is_quiet_computer_defense(after, replies[0].move, offers) and (cliff_1 >= 95 or wide_cliff >= 140)
+        quiet_3 = False
+
         cliff_3 = 0
-        wide_3 = 0
         eval_deep = eval_1
-        eval_deep_score = reply1.score
-        pv = (move, *reply1.pv)
-        if len(reply1.pv) >= 2 and _remaining(sub_deadline) >= 0.22:
-            after_r1 = after.copy(stack=False)
-            if after_r1.is_legal(reply1.move):
-                after_r1.push(reply1.move)
-                followup = reply1.pv[1]
-                if not after_r1.is_game_over() and after_r1.is_legal(followup):
-                    after_f = after_r1.copy(stack=False)
-                    after_f.push(followup)
-                    if not after_f.is_game_over():
-                        r3 = searched(engine, after_f, None, 3,
-                                      min(0.24 if detailed else 0.20, _remaining(sub_deadline)),
-                                      cancelled, depth=14 if detailed else 13)
-                        if complete_frame(r3, minimum=10):
-                            e3_1 = _cp(r3[0].score, mover)
-                            e3_2 = _cp(r3[1].score, mover) if len(r3) >= 2 else e3_1
-                            e3_3 = _cp(r3[2].score, mover) if len(r3) >= 3 else e3_2
-                            cliff_3 = max(0, e3_2 - e3_1)
-                            wide_3 = max(0, e3_3 - e3_1)
-                            if e3_1 < eval_deep:
-                                eval_deep = e3_1
-                                eval_deep_score = r3[0].score
-                            pv = (move, reply1.move, followup, *r3[0].pv)
+        eval_deep_score = replies[0].score
+        pv_tail = replies[0].pv
+        if len(pv_tail) >= 2 and _remaining(sub_deadline) >= 0.25:
+            after_def = after.copy(stack=False)
+            if after_def.is_legal(pv_tail[0]):
+                after_def.push(pv_tail[0])
+                if after_def.is_legal(pv_tail[1]):
+                    after_def.push(pv_tail[1])
+                    if not after_def.is_game_over() and after_def.legal_moves.count() >= 2:
+                        try:
+                            r3 = engine.analyse(
+                                after_def,
+                                depth=14 if detailed else 13,
+                                multipv=min(3, after_def.legal_moves.count()),
+                                time_limit=min(0.42 if detailed else 0.30, _remaining(sub_deadline)),
+                                cancel_event=cancelled,
+                            )
+                            if r3:
+                                e3_1 = _cp(r3[0].score, mover)
+                                e3_2 = _cp(r3[1].score, mover) if len(r3) >= 2 else e3_1
+                                cliff_3 = max(0, e3_2 - e3_1)
+                                eval_deep = min(eval_1, e3_1) if e3_1 < eval_1 else e3_1
+                                if e3_1 < eval_1:
+                                    eval_deep_score = r3[0].score
+                                if _is_quiet_computer_defense(after_def, r3[0].move) and cliff_3 >= 95:
+                                    quiet_3 = True
+                        except (OSError, EngineUnavailable, chess.engine.EngineError):
+                            pass
 
-        # Dynamic cliff-backed Dark Forest qualification gates
-        effective_cliff = max(cliff_1, cliff_3)
-        wide_cliff = max(wide_1, wide_3)
-        two_ply_hell = cliff_1 >= 75 and cliff_3 >= 75
-        extreme_forest = effective_cliff >= 220 or two_ply_hell
-        sound_storm = eval_deep >= -45 and (anchor_cp - eval_deep) <= 75 and heat >= 3.0 and (
-            effective_cliff >= 80 or wide_cliff >= 120
-        )
+        quiet_defense = quiet_1 or quiet_3
 
-        if behind:
-            min_eval = max(-240, anchor_cp - 70)
-            max_gap = 70
-        else:
-            min_eval = -170 if extreme_forest else -135
-            max_gap = 220 if extreme_forest else 180
-        gap = anchor_cp - eval_deep
-        if eval_deep < min_eval or gap > max_gap:
-            continue
-        if anchor_cp >= 220 and eval_deep < 120:
+        berserk_fooled, berserk_optimism, berserk_reply_san, berserk_cp = (False, 0, "", None)
+        if has_berserk and _remaining(sub_deadline) >= 0.25:
+            berserk_fooled, berserk_optimism, berserk_reply_san, berserk_cp = _berserk_arbiter(
+                scout, after, mover, replies, offers, eval_deep, accept_trap_cp, _remaining(sub_deadline), cancelled
+            )
+
+        if (
+            berserk_cp is not None
+            and not berserk_fooled
+            and berserk_cp <= -210
+            and cliff_1 < 110
+            and cliff_3 < 110
+            and accept_trap_cp < 110
+        ):
             continue
 
         poisonous = (
-            effective_cliff >= 140
-            or accept_trap >= 170
-            or two_ply_hell
-            or (wide_cliff >= 200 and heat >= 2.2)
-            or sound_storm
+            cliff_1 >= 125
+            or (cliff_3 >= 115 and cliff_1 >= 75)
+            or accept_trap_cp >= 115
+            or (wide_cliff >= 165 and (quiet_defense or king_superiority >= 1.5))
+            or (berserk_fooled and (cliff_1 >= 85 or accept_trap_cp >= 80))
+            or (is_exchange and struct_score >= 2.0 and (cliff_1 >= 85 or wide_cliff >= 120 or berserk_optimism >= 60))
         )
         if not poisonous:
             continue
 
-        tal_score = (
-            eval_deep
-            + 0.55 * min(450, effective_cliff)
-            + 0.35 * min(400, accept_trap)
-            + 60.0 * heat
-            + (120.0 if two_ply_hell else 0.0)
+        extreme_forest = (
+            cliff_1 >= 220
+            or accept_trap_cp >= 220
+            or (cliff_1 >= 140 and cliff_3 >= 120)
+            or berserk_fooled
         )
-
-        shown_acc = accept_reply if accept_reply is not None else (
-            reply1.move if reply1.move in offers else next(iter(offers))
-        )
-        victim = after.piece_type_at(shown_acc.to_square)
-        evidence = (SacrificeEvidence(victim, after.san(shown_acc), offers.get(shown_acc, 150))
-                    if victim in _HEAVY_OR_MINOR else None)
-
-        cand = chess.engine.PovScore(eval_deep_score.pov(mover), mover)
-        measured = Candidate(move, cand, pv, max(13, reply1.depth + 1))
-        base_review = review_played_move(board, anchor, measured)
-        if eval_deep >= -30 and gap <= 70 and evidence is not None:
-            label = "Brilliant"
-        elif base_review.label in ("Mistake", "Blunder"):
-            label = "Inaccuracy"
+        deep_tal_magic = berserk_fooled or (quiet_defense and cliff_1 >= 180 and king_superiority >= 1.5)
+        if behind:
+            max_gap = 95 if berserk_fooled else 75
+            min_eval = max(-240, anchor_cp - max_gap)
         else:
-            label = base_review.label
+            min_eval = -210 if deep_tal_magic else (-175 if extreme_forest else -140)
+            max_gap = 255 if deep_tal_magic else (225 if extreme_forest else 185)
+        gap = anchor_cp - eval_deep
+        if eval_deep < min_eval or gap > max_gap:
+            continue
 
-        if desperado:
+        berserk_nominated = move in survey_moves
+        tal_score = (
+            0.85 * cliff_1
+            + (35.0 if berserk_nominated else 0.0)
+            + 0.55 * cliff_3
+            + 0.45 * wide_cliff
+            + 0.85 * accept_trap_cp
+            + 28.0 * heat
+            + 22.0 * king_superiority
+            + 24.0 * struct_score
+            + (65.0 if quiet_defense else 0.0)
+            + (45.0 if desperado else 0.0)
+            + (115.0 if berserk_fooled else 0.0)
+            + (min(90.0, berserk_optimism * 0.65) if berserk_optimism >= 50 else 0.0)
+            - 0.70 * max(0, gap)
+        )
+
+        full_pv = (move, *pv_tail)
+        cand = Candidate(move, eval_deep_score, full_pv, max(14, replies[0].depth + 1))
+        base_review = review_played_move(board, anchor, cand)
+        if base_review.label == "Blunder" and not (extreme_forest or deep_tal_magic):
+            continue
+
+        best_offer_move = max(offers, key=lambda m: offers[m])
+        material_cost = offers[best_offer_move]
+        piece_type = board.piece_type_at(move.from_square) or chess.KNIGHT
+        evidence = SacrificeEvidence(piece_type, after.san(best_offer_move), material_cost)
+
+        if berserk_fooled:
+            role = "جادوی تال · برزرک هم فریب خورد"
+        elif desperado:
             role = "جادوی تال · یورش بی‌محابا"
-        elif accept_trap >= 170 and accept_trap > effective_cliff:
-            role = "جادوی تال · دام پذیرش"
+        elif is_exchange and struct_score >= 1.8:
+            role = "جادوی تال · قربانی کیفیت پوزیسیونی"
+        elif accept_trap_cp >= 150:
+            role = "جادوی تال · تلهٔ پذیرش قربانی"
         else:
             role = "جادوی تال · پرتگاه دفاعی"
 
         reason = _build_reason(
-            board, after, replies, eval_deep_score, cliff_1, cliff_3, wide_cliff,
-            accept_reply, accept_score, accept_trap, desperado,
+            board,
+            after,
+            replies,
+            eval_deep,
+            cliff_1,
+            cliff_3,
+            wide_cliff,
+            accept_trap_cp,
+            accept_move,
+            desperado,
+            quiet_1,
+            quiet_3,
+            is_exchange,
+            berserk_fooled,
+            berserk_optimism,
+            berserk_reply_san,
+            berserk_nominated,
+            spectators,
         )
+        label = "Inaccuracy" if base_review.label in ("Blunder", "Mistake", "Inaccuracy") else base_review.label
         review = MoveReview(
-            move=move, san=board.san(move), label=label, reason=reason,
-            score=cand, pv=pv, depth=measured.depth, loss=base_review.loss,
-            is_best=move == anchor.move, sacrifice=evidence,
+            move=move,
+            san=board.san(move),
+            label=label,
+            reason=reason,
+            score=eval_deep_score,
+            pv=full_pv,
+            depth=cand.depth,
+            loss=base_review.loss,
+            is_best=move == anchor.move,
+            is_practical=False,
+            practical_reason="",
+            sacrifice=evidence,
+            chain=None,
         )
-        demand = MoveDemand(role, reason, Skill.ADVANCED, min(9, max(5, len(pv))))
-        discovered.append(DarkForestOption(
-            review=review, role=role, reason=reason, demand=demand,
-            tal_score=round(tal_score, 1), cliff_cp=effective_cliff,
-            accept_trap_cp=accept_trap, king_heat=heat, desperado=desperado,
-        ))
+        demand = MoveDemand(role, reason, Skill.ADVANCED, 5, True)
+        results.append(
+            DarkForestOption(
+                review=review,
+                role=role,
+                reason=reason,
+                demand=demand,
+                tal_score=round(tal_score, 1),
+                cliff_cp=max(cliff_1, cliff_3),
+                accept_trap_cp=accept_trap_cp,
+                king_heat=heat,
+                desperado=desperado,
+                berserk_fooled=berserk_fooled,
+                quiet_defense=quiet_defense,
+                structural_score=struct_score,
+            )
+        )
 
-    discovered.sort(key=lambda opt: (opt.tal_score, opt.cliff_cp, opt.accept_trap_cp), reverse=True)
-    return tuple(discovered[:2])
+    results.sort(key=lambda item: item.tal_score, reverse=True)
+    return tuple(results[:2])

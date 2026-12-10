@@ -39,6 +39,7 @@ class Job:
     verified_played: MoveReview | None = None
     white_opening: str = FREE_OPENING
     black_opening: str = FREE_OPENING
+    target_elo: int | None = None
 
     @property
     def plan(self):
@@ -496,7 +497,7 @@ class AnalysisWorker:
             self._plan_previews.popitem(last=False)
 
     def _run_plan(self, job, position, lines, style):
-        key = position, style
+        key = position, style, job.target_elo
         def publish(result, *, partial=True):
             self._remember_plan_preview(key, result)
             self._emit(job, "style_plan_partial" if partial else "style_plan", result)
@@ -511,7 +512,7 @@ class AnalysisWorker:
                 book = tuple(item.move for item in opening_lines(job.board))
                 report = search_plan(self.engine, self.berserk, job.board, lines, style, job.cancelled,
                                      followup=self._continuation(job.board, style, lines=lines), on_progress=publish,
-                                     book_roots=book, detailed=job.tactical, survey=survey)
+                                     book_roots=book, detailed=job.tactical, survey=survey, target_elo=job.target_elo)
             except (OSError, RuntimeError, ValueError, chess.engine.EngineError) as err:
                 self._emit(job, "style_plan_error", str(err))
                 return self._plan_previews.get(key)

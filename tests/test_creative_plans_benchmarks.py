@@ -963,3 +963,69 @@ def test_stockfish_only_plan_cache_is_used_until_a_scout_can_upgrade_it():
         with patch("chess_analyzer.worker.scout_lines", return_value=surveyed.survey):
             assert worker._run_plan(job, key, lines, INITIATIVE_PLAN) is surveyed
         assert search.call_count == 2 and surveyed.has_scout
+
+
+def test_tc18d_berserk_arbiter_winning_conversion_and_elo_priority():
+    from chess_analyzer.coach import review_played_move
+    from chess_analyzer.dark_forest import search_dark_forest
+    from chess_analyzer.engine import ScoutLines
+    from chess_analyzer.style_search import PlanOption, PlanReport, _intentions, _structural_sacrificial_setup
+
+    # 1. Berserk fooled by sacrifice trap boosts tal_score and notes Berserk in reason
+    board = chess.Board("rqb2rk1/3nbppp/p2pp3/6P1/1p1BPP2/2NB1Q2/PPP4P/2KR3R w - - 0 16")
+    quiet = replace(candidate(board, "Ne2 Nc5", 60), depth=16)
+    nd5 = board.parse_san("Nd5")
+    after = board.copy()
+    after.push(nd5)
+    r1 = replace(candidate(after, "exd5 exd5 f5", 130), depth=14)
+    r2 = replace(candidate(after, "Re8 Qh5", -210), depth=14)
+    r3 = replace(candidate(after, "Bd8 Qh5", -280), depth=14)
+    engine = Mock()
+    engine.analyse.side_effect = [
+        (r1, r2, r3),
+        (),
+        (),
+        (),
+        (),
+    ]
+    scout = Mock()
+    scout.analyse.side_effect = [
+        (replace(candidate(board, "Nd5 exd5", -130), depth=10),),
+        (r2, r1),
+    ]
+    survey = ScoutLines("Berserk-Test", (quiet,))
+    intents = _intentions(board, Event(), anchor_cp=60)
+    hits = search_dark_forest(engine, scout, board, (quiet,), quiet, intents, Event(), survey=survey)
+    assert hits and hits[0].review.move == nd5 and hits[0].berserk_fooled
+    assert "برزرک" in hits[0].reason
+
+    # 2. Winning-position ranking (>= 350cp) prevents sloppy Inaccuracy outranking Best
+    win_board = chess.Board("8/3n4/p2pk1p1/Nb2p3/8/2P2PP1/PP5P/3R2K1 w - - 0 28")
+    best_line = replace(candidate(win_board, "Nb7", 900), depth=18)
+    sloppy_line = replace(candidate(win_board, "Nc6", 760), depth=18)
+    setup = _structural_sacrificial_setup(win_board, (best_line, sloppy_line), {}, best_line)
+    assert setup and setup[0].review.move == best_line.move
+
+    # 3. Elo-matched move takes #1 on ordinary position, but real sacrifice still overrides it
+    elo_opt = PlanOption(
+        review=review_played_move(board, quiet, candidate(board, "Na4", 10)),
+        role="حرکت هم‌سطح · Elo 1500",
+        reason="انتخاب هم‌سطح",
+        demand=hits[0].demand,
+        tier=2,
+        weight=0.0,
+        sacrifice_ply=-1,
+        control=quiet,
+        elo_matched=True,
+    )
+    rep_ordinary = PlanReport(INITIATIVE_PLAN, (elo_opt,))
+    rows_ord, _ = rendered(board, (quiet, candidate(board, "Na4", 10)), rep_ordinary, INITIATIVE_PLAN)
+    assert rows_ord and rows_ord[0]["san"] == "Na4"
+
+    tal_opt = PlanOption(
+        hits[0].review, hits[0].role, hits[0].reason, hits[0].demand, 5, hits[0].tal_score,
+        sacrifice_ply=0, control=quiet, speculative=True, cliff_cp=hits[0].cliff_cp,
+    )
+    rep_sac = PlanReport(INITIATIVE_PLAN, (elo_opt, tal_opt))
+    rows_sac, _ = rendered(board, (quiet, candidate(board, "Na4", 10)), rep_sac, INITIATIVE_PLAN)
+    assert rows_sac and rows_sac[0]["san"] == "Nd5"

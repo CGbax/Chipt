@@ -41,6 +41,8 @@ class PlanOption:
     speculative: bool = False
     cliff_cp: int = 0
     accept_trap_cp: int = 0
+    berserk_fooled: bool = False
+    elo_matched: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +52,7 @@ class PlanReport:
     survey: ScoutLines = ScoutLines()
     refuted: frozenset[chess.Move] = frozenset()
     detailed: bool = False
+    target_elo: int | None = None
 
     @property
     def has_scout(self):
@@ -132,9 +135,11 @@ def _tactical_conversion(board, line, after, defended):
     return None
 
 
-def _structural_sacrificial_setup(board, baseline, book, anchor, refuted=(), controls=None):
+def _structural_sacrificial_setup(board, baseline, book, anchor, refuted=(), controls=None, survey=None):
     attacking = _has_attacking_potential(board)
     controls = controls or {}
+    scout_ranks = {item.move: idx for idx, item in enumerate(survey.lines[:4])} if survey and survey.name else {}
+    scout_cp = {item.move: item.score.pov(board.turn).score(mate_score=10000) for item in survey.lines} if survey and survey.name else {}
     extractor = FeatureExtractor(board)
     candidates = []
     for line in baseline:
@@ -175,23 +180,33 @@ def _structural_sacrificial_setup(board, baseline, book, anchor, refuted=(), con
             first, last = entry.target_window
             window = str(first) if first == last else f"{first} تا {last}"
             reason += f" ایدهٔ رپرتوار «{entry.target_motif}» در حوالی حرکت {window} دنبال می‌شود."
+        simplifying = bool(features["anti_queen_trade"] or features["anti_sterile_trade"])
+        if move in scout_ranks and not simplifying:
+            s_rank = scout_ranks[move]
+            if s_rank == 0:
+                weight += 0.55
+                if anchor.move in scout_cp and scout_cp[move] - scout_cp[anchor.move] >= 25:
+                    weight += 0.30
+                reason += " موتور برزرک هم این ادامه را انتخاب اول تهاجمی می‌داند."
+            elif s_rank == 1:
+                weight += 0.25
         review = _ordinary(board, control, line)
         if review.label in ("Mistake", "Blunder"):
             continue
         demand = MoveDemand(role, reason, Skill.PATTERNS, 3)
         option = PlanOption(review, role, reason, demand, tier, weight, sacrifice_ply=-1, book_line=entry,
                             control=control)
-        simplifying = bool(features["anti_queen_trade"] or features["anti_sterile_trade"])
         candidates.append((simplifying, option))
 
-    if _anchor_cp(board, anchor) < -50 and any(
+    anchor_cp = _anchor_cp(board, anchor)
+    if (anchor_cp < -50 or anchor_cp >= 350) and any(
             option.review.label in ("Best", "Great", "Good") for _, option in candidates):
         candidates = [(trade, option) for trade, option in candidates if option.review.label != "Inaccuracy"]
     keep_trades = all(trade for trade, _ in candidates)
     options = (option for trade, option in candidates if keep_trades or not trade or option.tier == _WINNING_TACTIC)
-    behind = _anchor_cp(board, anchor) < -50
-    return tuple(sorted(options, key=lambda x: (x.tier, -(max(0, _anchor_cp(board, anchor) -
-                                                x.review.score.pov(board.turn).score(mate_score=10000)) // 25) if behind else 0,
+    step = 25 if anchor_cp < -50 else 50 if anchor_cp >= 350 else 0
+    return tuple(sorted(options, key=lambda x: (x.tier, -(max(0, anchor_cp -
+                                                x.review.score.pov(board.turn).score(mate_score=10000)) // step) if step else 0,
                                                 opening_priority(board, x.book_line),
                                                 bool((x.review.score.pov(board.turn).mate() or 0) > 0), x.weight,
                                                 x.review.score.pov(board.turn)), reverse=True)[:8])
@@ -580,16 +595,100 @@ def _survives_shallow_probe(board, control, candidate):
     return score.score() >= -180 or _anchor_cp(board, control) - score.score() <= 220
 
 
+def _elo_calibrated_option(engine, board, pool, fresh_anchor, refuted, target_elo, cancelled, *, deadline):
+    """Select a realistic Elo-calibrated move for ordinary positions, with anti-blunder guard."""
+    if target_elo is None or target_elo >= 2350 or board.fullmove_number < 4 or board.is_game_over():
+        return None
+    anchor_pov = fresh_anchor.score.pov(board.turn)
+    if anchor_pov.is_mate():
+        return None
+    if cancelled.is_set() or not hasattr(engine, "play_at_elo"):
+        return None
+    remaining = max(0.38, deadline - monotonic())
+
+    anchor_cp = anchor_pov.score(mate_score=10000)
+    max_drop = (
+        300 if target_elo <= 1050 else
+        235 if target_elo <= 1350 else
+        185 if target_elo <= 1650 else
+        125 if target_elo <= 1950 else
+        75
+    )
+
+    try:
+        elo_move = engine.play_at_elo(board, target_elo, time_limit=min(0.18, remaining * 0.55), cancel_event=cancelled)
+    except (OSError, EngineUnavailable, chess.engine.EngineError):
+        elo_move = None
+
+    chosen_line = None
+    if elo_move is not None and elo_move not in refuted and board.is_legal(elo_move):
+        chosen_line = pool.get(elo_move)
+        if chosen_line is None:
+            if not cancelled.is_set():
+                try:
+                    checked = _searched(engine, board, (elo_move,), 1, 0.22, cancelled, depth=13)
+                    if checked:
+                        chosen_line = checked[0]
+                except (OSError, EngineUnavailable, chess.engine.EngineError):
+                    chosen_line = None
+
+    def _safe_for_elo(line):
+        if line is None or line.move in refuted or not board.is_legal(line.move):
+            return False
+        pov = line.score.pov(board.turn)
+        if pov.is_mate():
+            return (pov.mate() or 0) > 0
+        cp_val = pov.score(mate_score=10000)
+        drop = anchor_cp - cp_val
+        if drop > max_drop:
+            return False
+        if anchor_cp >= 350 and cp_val < 200:
+            return False
+        return True
+
+    if not _safe_for_elo(chosen_line):
+        human_pool = [
+            line for line in pool.values()
+            if _safe_for_elo(line) and 20 <= (anchor_cp - line.score.pov(board.turn).score(mate_score=10000)) <= max_drop
+        ]
+        if human_pool:
+            target_drop = min(max_drop // 2, 70 if target_elo <= 1650 else 40)
+            chosen_line = min(
+                human_pool,
+                key=lambda l: abs((anchor_cp - l.score.pov(board.turn).score(mate_score=10000)) - target_drop),
+            )
+        else:
+            return None
+
+    review = _ordinary(board, fresh_anchor, chosen_line)
+    if review.label == "Blunder":
+        return None
+    drop = max(0, anchor_cp - chosen_line.score.pov(board.turn).score(mate_score=10000))
+    role = f"حرکت هم‌سطح · Elo {target_elo}"
+    if drop <= 25:
+        reason = f"انتخاب طبیعی و هم‌سطح ریتینگ {target_elo}؛ در این موقعیت ساده با بهترین حرکت موتور هم‌راستاست."
+    else:
+        reason = (
+            f"انتخاب انسانیِ هم‌سطح ریتینگ {target_elo} (تفاوت {drop / 100:.2f} پیاده با استاک‌فیش کامل) "
+            "برای حفظ ریتم طبیعی بازی بدون بلاندر سنگین."
+        )
+    demand = MoveDemand(role, reason, Skill.PATTERNS, 3)
+    return PlanOption(
+        review, role, reason, demand, 2, 0.0,
+        sacrifice_ply=-1, control=fresh_anchor, elo_matched=True,
+    )
+
+
 def search_plan(engine, scout, board, baseline, plan, cancelled, *, followup=None, on_progress=None,
-                book_roots=(), detailed=False, survey=None):
+                book_roots=(), detailed=False, survey=None, target_elo=None):
     if cancelled.is_set():
         raise AnalysisInterrupted
     if plan != INITIATIVE_PLAN or not complete_frame(baseline) or board.is_game_over():
-        return PlanReport(plan, (), detailed=detailed)
+        return PlanReport(plan, (), detailed=detailed, target_elo=target_elo)
     anchor = max(baseline, key=lambda item: item.score.pov(board.turn))
     book = {entry.move: entry for entry in opening_lines(board)}
     if anchor.score.pov(board.turn).mate() == 1:
-        return PlanReport(plan, _structural_sacrificial_setup(board, baseline, book, anchor), detailed=detailed)
+        return PlanReport(plan, _structural_sacrificial_setup(board, baseline, book, anchor), detailed=detailed, target_elo=target_elo)
     cp = _anchor_cp(board, anchor)
     deadline = monotonic() + (8.0 if detailed else (3.5 if cp < -165 else 3.9 if cp < -50 else 5.2))
 
@@ -611,7 +710,7 @@ def search_plan(engine, scout, board, baseline, plan, cancelled, *, followup=Non
     def report():
         marked = (replace(option, nominated=move in nominated, continuation=option.continuation or bool(hint.rank(board, move)))
                   for move, option in options.items())
-        return PlanReport(plan, tuple(marked), survey, frozenset(refuted), detailed)
+        return PlanReport(plan, tuple(marked), survey, frozenset(refuted), detailed, target_elo=target_elo)
 
     pool = {line.move: line for line in baseline}
     controls = dict.fromkeys(pool, anchor)
@@ -665,6 +764,15 @@ def search_plan(engine, scout, board, baseline, plan, cancelled, *, followup=Non
             pass
     if survey.name:
         nominated.update(item.move for item in probes)
+        berserk_new = tuple(item.move for item in survey.lines[:2] if item.move not in pool and board.is_legal(item.move))
+        if berserk_new and budget(1.0) >= 0.55:
+            try:
+                b_checked = _searched(engine, board, berserk_new, len(berserk_new), budget(0.28), cancelled, depth=13)
+                for item in b_checked:
+                    if _quality(board, anchor, item, setup=True):
+                        pool[item.move], controls[item.move] = item, anchor
+            except (OSError, EngineUnavailable, chess.engine.EngineError):
+                pass
     known_probes = {item.move: item for item in probes}
     promising = (move for move in direct
                  if intents[move].sharp and _survives_shallow_probe(board, anchor, pool.get(move, known_probes.get(move))))
@@ -791,6 +899,7 @@ def search_plan(engine, scout, board, baseline, plan, cancelled, *, followup=Non
                     hit.review, hit.role, hit.reason, hit.demand, 5, hit.tal_score,
                     sacrifice_ply=0, control=anchor, speculative=True,
                     cliff_cp=hit.cliff_cp, accept_trap_cp=hit.accept_trap_cp,
+                    berserk_fooled=hit.berserk_fooled,
                 )
                 if on_progress:
                     on_progress(report())
@@ -804,7 +913,7 @@ def search_plan(engine, scout, board, baseline, plan, cancelled, *, followup=Non
                                             line.score.pov(board.turn)), reverse=True)
     intent_cache = {}
     for line in preparations[:8 if detailed else 5]:
-        if not time_left():
+        if not time_left() or (target_elo is not None and budget(1.0) < 0.55):
             break
         option, comparison, rejected = _prepare_sacrifice(engine, board, controls[line.move], line, cancelled,
                                                           detailed=detailed, intent_cache=intent_cache,
@@ -819,8 +928,8 @@ def search_plan(engine, scout, board, baseline, plan, cancelled, *, followup=Non
                 on_progress(report())
 
     fresh_anchor = max(pool.values(), key=lambda line: line.score.pov(board.turn))
-    setup = _structural_sacrificial_setup(board, pool.values(), book, fresh_anchor, refuted, controls)
-    has_sound_plan = any(not o.speculative for o in options.values())
+    setup = _structural_sacrificial_setup(board, pool.values(), book, fresh_anchor, refuted, controls, survey=survey)
+    has_sound_plan = any(not o.speculative and not o.elo_matched for o in options.values())
     if not has_sound_plan and cp >= -120:
         for setup_option in setup:
             if not time_left():
@@ -851,5 +960,13 @@ def search_plan(engine, scout, board, baseline, plan, cancelled, *, followup=Non
             if option.tier == _WINNING_TACTIC and not (proven_mating_offer and
                     (option.review.score.pov(board.turn).mate() or 0) > 1):
                 options.setdefault(option.review.move, option)
+    if target_elo is not None and not any(o.sacrifice_ply == 0 for o in options.values()):
+        elo_opt = _elo_calibrated_option(engine, board, pool, fresh_anchor, refuted, target_elo, cancelled, deadline=deadline)
+        if elo_opt is not None:
+            existing = options.get(elo_opt.review.move)
+            if existing is not None and existing.sacrifice_ply != 0:
+                options[elo_opt.review.move] = replace(existing, elo_matched=True, role=elo_opt.role, reason=elo_opt.reason)
+            elif existing is None:
+                options[elo_opt.review.move] = elo_opt
     return report()
 
