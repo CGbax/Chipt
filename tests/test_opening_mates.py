@@ -230,5 +230,102 @@ class OpeningMateTests(unittest.TestCase):
         self.assertTrue(board.is_checkmate())
 
 
+    def test_at_least_40_classic_traps_exist_and_show_purple_arrow_when_sound(self):
+        from chess_analyzer.check_pressure import INITIATIVE_PLAN
+        from chess_analyzer.style_search import preview_plan
+
+        classic = [item for item in ATTACK_EXAMPLES.values() if item.group == "classic"]
+        self.assertGreaterEqual(len(classic), 40)
+        for item in classic:
+            with self.subTest(trap=item.key):
+                board = chess.Board()
+                for move in item.moves:
+                    self.assertTrue(board.is_legal(move))
+                    board.push(move)
+
+        # In a sound trap position (Petrov Nc6+), FREE_PLAN and INITIATIVE_PLAN both show the purple arrow
+        board = chess.Board()
+        for tok in ("e4", "e5", "Nf3", "Nf6", "Nxe5", "Nxe4", "Qe2", "Nf6"):
+            board.push_san(tok)
+        nc6 = board.parse_san("Nc6+")
+        alt = board.parse_san("d4")
+        lines = (
+            Candidate(nc6, chess.engine.PovScore(chess.engine.Cp(780), chess.WHITE), (nc6,), 17),
+            Candidate(alt, chess.engine.PovScore(chess.engine.Cp(20), chess.WHITE), (alt,), 17),
+        )
+        with patch("chess_analyzer.session.AnalysisWorker"):
+            session = AnalysisSession(Path("."))
+            session.worker.forecast.lookup.return_value = None
+            for plan in (FREE_PLAN, INITIATIVE_PLAN):
+                session._install_main_line(chess.Board(), tuple(board.move_stack), "test", cursor=len(board.move_stack))
+                session.creative_plan_value.set(plan)
+                session._preferences_changed(None)
+                session.lines = lines
+                session.analysis_status = "ready"
+                if plan == INITIATIVE_PLAN:
+                    session.plan_result = preview_plan(board, lines, INITIATIVE_PLAN, Event())
+                session._draw_lines()
+                row = next(r for r in session.card_rows if r["san"] == "Nc6+")
+                self.assertEqual(row["arrow"]["color"], MATE_EXAMPLE_COLOR)
+                self.assertEqual(row["mate_example"], "petrov-nc6")
+            session.close()
+
+    def test_zero_eval_stalemate_save_works_in_all_plans_and_elo_labels_stay_clean(self):
+        from chess_analyzer.check_pressure import CHECK_PRESSURE, INITIATIVE_PLAN
+        from chess_analyzer.defense import analyze_defense
+        from chess_analyzer.style_search import _elo_calibrated_option, PlanReport
+        from unittest.mock import Mock
+
+        # 1. Exact 0.00 stalemate save (7k/5Kq1/8/8/8/8/8/6R1) must display Rxg7 in FREE, INITIATIVE, CHECK_PRESSURE
+        board = chess.Board("7k/5Kq1/8/8/8/8/8/6R1 w - - 0 1")
+        rxg7 = board.parse_san("Rxg7")
+        ke6 = board.parse_san("Ke6")
+        lines = (
+            Candidate(rxg7, chess.engine.PovScore(chess.engine.Cp(0), chess.WHITE), (rxg7,), 17),
+            Candidate(ke6, chess.engine.PovScore(chess.engine.Cp(-800), chess.WHITE), (ke6,), 17),
+        )
+        defense = analyze_defense(Mock(), board, lines, Event())
+        with patch("chess_analyzer.session.AnalysisWorker"):
+            session = AnalysisSession(Path("."))
+            session.worker.forecast.lookup.return_value = None
+            for plan in (FREE_PLAN, INITIATIVE_PLAN, CHECK_PRESSURE):
+                session._install_main_line(board, (), "test", cursor=0)
+                session.creative_plan_value.set(plan)
+                session._preferences_changed(None)
+                session.lines = lines
+                session.analysis_status = "ready"
+                session.defense_result = defense
+                session._draw_lines()
+                self.assertTrue(session.card_rows, f"Empty cards in {plan}")
+                self.assertEqual(session.card_rows[0]["san"], "Rxg7")
+                self.assertIn("مساوی قطعی", session.card_rows[0]["role"])
+
+            # 2. Elo 900 card must NOT simultaneously display "فراتر از Elo" and must clear on band switch
+            mid = chess.Board("r1bq1rk1/ppp2ppp/2np1n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQ1RK1 w - - 2 7")
+            m1, m2 = mid.parse_san("Bg5"), mid.parse_san("h3")
+            mid_lines = (
+                Candidate(m1, chess.engine.PovScore(chess.engine.Cp(25), chess.WHITE), (m1,), 17),
+                Candidate(m2, chess.engine.PovScore(chess.engine.Cp(15), chess.WHITE), (m2,), 17),
+            )
+            fake_eng = Mock()
+            fake_eng.play_at_elo.return_value = m2
+            opt900 = _elo_calibrated_option(fake_eng, mid, {m1: mid_lines[0], m2: mid_lines[1]}, mid_lines[0], set(), 900, Event(), deadline=9e9)
+            self.assertIsNotNone(opt900)
+            session._install_main_line(mid, (), "test", cursor=0)
+            session.creative_plan_value.set(INITIATIVE_PLAN)
+            session._preferences_changed(None)
+            session.band_value.set("800–1000")
+            session.lines = mid_lines
+            session.analysis_status = "ready"
+            session.plan_result = PlanReport(INITIATIVE_PLAN, (opt900,), target_elo=900)
+            session._draw_lines()
+            self.assertIn("Elo 900", session.card_rows[0]["role"])
+            self.assertNotIn("فراتر از Elo", session.card_rows[0]["role"])
+            session.band_value.set("1800–2000")
+            session._band_changed(None)
+            self.assertFalse(any("Elo 900" in r["role"] for r in session.card_rows))
+            session.close()
+
+
 if __name__ == "__main__":
     unittest.main()

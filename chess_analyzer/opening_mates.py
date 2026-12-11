@@ -24,7 +24,11 @@ class MateExample:
 
     @property
     def outcome_label(self) -> str:
-        return f"مات در حرکت {self.finish}" if self.ends_in_mate else f"پایان ثبت در حرکت {self.finish}"
+        if self.ends_in_mate:
+            return f"مات در حرکت {self.finish}"
+        if self.group == "classic":
+            return f"دام گشایشی · حرکت {self.finish}"
+        return f"پایان ثبت در حرکت {self.finish}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +88,44 @@ _EXAMPLES = (
      "d4 e5 dxe5 Nc6 Nf3 Qe7 Bf4 Qb4+ Bd2 Qxb2 Bc3 Bb4 Qd3 Bxc3+ Qxc3 Qc1#", 11,
      "سیاه با …Bb4 فیل c3 را به شاه میخکوب می‌کند. در ادامهٔ بازی، پس از تعویض در c3، وزیر از b2 به c1 می‌رسد و در عرض اول مات می‌کند.",
      "https://lichess.org/SmxToguG"),
+    ('budapest-smothered', 'گامبی بوداپست · خفه\u200cمات کینینگر', 'd4 Nf6 c4 e5 dxe5 Ng4 Bf4 Nc6 Nf3 Bb4+ Nbd2 Qe7 a3 Ngxe5 axb4 Nd3#', 13, 'سیاه با …Ngxe5 فیل b4 را طعمه می\u200cگذارد. چون وزیر e7 پیادهٔ e2 را میخکوب کرده، گرفتن فیل با axb4 بلافاصله به خفه\u200cمات …Nd3# می\u200cرسد.', 'دام گشایشی'),
+    ('from-bg3', 'گامبی فروم · مات فیل در g3', 'f4 e5 fxe5 d6 exd6 Bxd6 Nf3 g5 h3 Bg3#', 7, 'ضعف قطر h4–e1 در گشایش برد به سیاه اجازه می\u200cدهد پس از …Bxd6 و …g5، با حرکت اشتباه h3 حریف را فوری با …Bg3# مات کند.', 'دام گشایشی'),
+    ('from-qxg3', 'گامبی فروم · قربانی وزیر روی g3', 'f4 e5 fxe5 d6 exd6 Bxd6 Nc3 Qh4+ g3 Qxg3+ hxg3 Bxg3#', 7, 'پس از 4.Nc3، کیش …Qh4+ و قربانی وزیر در g3 سپر پیاده\u200cای شاه سفید را از میان می\u200cبرد تا فیل در g3 مات بدهد.', 'دام گشایشی'),
+    ('halosar', 'دام هالوسار · قربانی وزیر در بلکمار–دیمر', 'd4 d5 e4 dxe4 Nc3 Nf6 f3 exf3 Qxf3 Qxd4 Be3 Qb4 O-O-O Bg4 Nb5 Bxf3 Nxc7#', 14, 'سفید با 8.Nb5 وزیر میخکوب\u200cشدهٔ خود را رها می\u200cکند. اگر سیاه با …Bxf3 وزیر را بگیرد، رخ d1 راه فرار را می\u200cبندد و Nxc7# مات می\u200cکند.', 'دام گشایشی'),
+    ('opera-mate', 'بازی اپرا (مورفی) · قربانی وزیر و مات d8', 'e4 e5 Nf3 d6 d4 Bg4 dxe5 Bxf3 Qxf3 dxe5 Bc4 Nf6 Qb3 Qe7 Nc3 c6 Bg5 b5 Nxb5 cxb5 Bxb5+ Nbd7 O-O-O Rd8 Rxd7 Rxd7 Rd1 Qe6 Bxd7+ Nxd7 Qb8+ Nxb8 Rd8#', 24, 'قربانی رخ در d7 و سپس قربانی وزیر در b8 ستون d را برای مات رخ در عرض هشتم کاملاً خالی می\u200cکند.', 'دام گشایشی'),
+    ('reti-caro', 'دام رتی در کاروکان · قربانی وزیر در d8', 'e4 c6 d4 d5 Nc3 dxe4 Nxe4 Nf6 Qd3 e5 dxe5 Qa5+ Bd2 Qxe5 O-O-O Nxe4 Qd8+ Kxd8 Bg5+ Kc7 Bd8#', 16, 'پس از گرفتن طمع\u200cکارانهٔ …Nxe4، سفید با Qd8+ وزیر را قربانی می\u200cدهد و با کیش دوگانهٔ Bg5+ و Bd8# مات می\u200cکند.', 'دام گشایشی'),
+    ('scholars', 'مات چوپانی · حملهٔ مستقیم به f7', 'e4 e5 Qh5 Nc6 Bc4 Nf6 Qxf7#', 4, 'وزیر h5 و فیل c4 هم\u200cزمان روی خانهٔ ضعیف f7 فشار می\u200cآورند؛ بی\u200cتوجهی سیاه با …Nf6 به مات فوری Qxf7# می\u200cانجامد.', 'دام گشایشی'),
+    ('fools', 'مات احمق · ضعف قطر e1–h4', 'f3 e5 g4 Qh4#', 3, 'پیشروی هم\u200cزمان پیاده\u200cهای f و g قطر شاه سفید را کاملاً بی\u200cدفاع می\u200cگذارد و وزیر سیاه در حرکت دوم مات می\u200cدهد.', 'دام گشایشی'),
+    ('dutch-qxh5', 'دام دفاع هلندی · قربانی وزیر در h5', 'd4 f5 Bg5 h6 Bh4 g5 Bg3 f4 e3 h5 Bd3 Rh6 Qxh5+ Rxh5 Bg6#', 10, 'وقتی سیاه برای شکار فیل g3 جناح شاه را باز می\u200cکند، 6.Bd3 و قربانی وزیر Qxh5+ رخ مدافع h6 را منحرف می\u200cکند تا Bg6# مات بدهد.', 'دام گشایشی'),
+    ('dutch-fools-mate', 'دام دفاع هلندی · مات سریع وزیر روی h5', 'd4 f5 Bg5 h6 Bh4 g5 e4 gxh4 Qh5#', 6, 'پس از تعقیب فیل با …h6 و …g5، سفید با 4.e4 قطر وزیر را باز می\u200cکند و پذیرش فیل با …gxh4 به مات فوری Qh5# می\u200cرسد.', 'دام گشایشی'),
+    ('caro-d4-smothered', 'کاروکان شاخهٔ اصلی · خفه\u200cمات d6', 'e4 c6 d4 d5 Nc3 dxe4 Nxe4 Nd7 Qe2 Ngf6 Nd6#', 8, 'وزیر روی e2 پیادهٔ e7 را میخکوب می\u200cکند؛ اگر سیاه با …Ngf6 اسب دیگر را گسترش دهد، Nd6# فوراً خفه\u200cمات می\u200cکند.', 'دام گشایشی'),
+    ('sicilian-nb5-smothered', 'سیسیلی · خفه\u200cمات اسب در d6', 'e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 e5 Nb5 Nge7 Nd6#', 8, 'حفرهٔ d6 پس از …e5 آسیب\u200cپذیر می\u200cشود؛ گسترش اشتباه …Nge7 راه فرار شاه را می\u200cبندد و Nd6# در حرکت ششم مات می\u200cدهد.', 'دام گشایشی'),
+    ('smith-morra-smothered', 'گامبی اسمیت–مورا · خفه\u200cمات d6', 'e4 c5 d4 cxd4 c3 dxc3 Nxc3 Nc6 Nf3 e6 Bc4 Nge7 Bg5 h6 Nb5 hxg5 Nd6#', 14, 'سفید فیل g5 را با 8.Nb5 رها می\u200cکند؛ پذیرش فیل با …hxg5 به خفه\u200cمات فوری Nd6# ختم می\u200cشود.', 'دام گشایشی'),
+    ('fishing-pole', 'دام چوب ماهی\u200cگیری · اسپانیایی', 'e4 e5 Nf3 Nc6 Bb5 Nf6 O-O Ng4 h3 h5 hxg4 hxg4 Ne1 Qh4 f3 g3 Rf2 Qh1#', 9, 'سیاه با …Ng4 و …h5 اسب را طعمه می\u200cگذارد تا پس از hxg4 ستون h را برای رخ و وزیر بگشاید و شبکهٔ مات بسازد.', 'دام گشایشی'),
+    ('siberian', 'دام سیبری · گامبی اسمیت–مورا', 'e4 c5 d4 cxd4 c3 dxc3 Nxc3 Nc6 Nf3 e6 Bc4 Qc7 O-O Nf6 Qe2 Ng4 h3 Nd4 Nxd4 Qh2#', 15, 'اسب سیاه روی g4 و وزیر c7 به h2 چشم دارند؛ حرکت …Nd4 مدافع اصلی (Nf3) را منحرف می\u200cکند تا …Qh2# مات دهد.', 'دام گشایشی'),
+    ('bodens-mate', 'مات بودن · قربانی وزیر و جفت فیل ضربدری', 'e4 e5 Nf3 d6 c3 f5 Bc4 Nf6 d4 fxe4 dxe5 exf3 exf6 Qxf6 gxf3 Nc6 f4 Bd7 Be3 O-O-O Nd2 Re8 Qf3 Bf5 O-O-O d5 Bxd5 Qxc3+ bxc3 Ba3#', 27, 'سیاه با …Qxc3+ وزیر را قربانی می\u200cدهد تا قطر a3–c1 باز شود و دو فیل در a3 و f5 شاه سفید را به شیوهٔ بودن مات کنند.', 'دام گشایشی'),
+)
+
+_MATERIAL_TRAPS = (
+    ('fried-liver', 'حملهٔ جگر سرخ · شکار وزیر سیاه', 'e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5 exd5 Nxd5 Nxf7 Kxf7 Qf3+ Kg8 Bxd5+ Qxd5 Qxd5+', 10, 'قربانی اسب در f7 شاه سیاه را بیرون می\u200cکشد. عقب\u200cنشینی اشتباه …Kg8 به سفید اجازه می\u200cدهد با Bxd5+ وزیر سیاه را شکار کند.', 'دام گشایشی'),
+    ('stafford-queen-trap', 'گامبی استافورد · شکار وزیر با Bxf2+', 'e4 e5 Nf3 Nf6 Nxe5 Nc6 Nxc6 dxc6 e5 Ne4 d3 Bc5 dxe4 Bxf2+ Ke2 Bg4+ Kxf2 Qxd1', 11, 'سیاه اسب e4 را رها می\u200cکند تا پس از dxe4 با …Bxf2+ و …Bg4+ وزیر سفید را روی d1 شکار کند.', 'دام گشایشی'),
+    ('french-advance-trap', 'دفاع فرانسوی پیشروی · دام Bb5+', 'e4 e6 d4 d5 e5 c5 c3 Nc6 Nf3 Qb6 Bd3 cxd4 cxd4 Nxd4 Nxd4 Qxd4 Bb5+', 12, 'پیادهٔ d4 مسموم است؛ اگر سیاه آن را با …Nxd4 و …Qxd4 بزند، کیش کشفی Bb5+ وزیر سیاه را می\u200cگیرد.', 'دام گشایشی'),
+    ('noahs-ark', 'دام کشتی نوح · به دام انداختن فیل در اسپانیایی', 'e4 e5 Nf3 Nc6 Bb5 a6 Ba4 d6 d4 b5 Bb3 Nxd4 Nxd4 exd4 Qxd4 c5 Qd5 Be6 Qc6+ Bd7 Qd5 c4', 15, 'پس از گرفتن پیاده با 8.Qxd4، پیشروی\u200cهای …c5 و …c4 فیل سفید را روی b3 کاملاً در محاصره می\u200cاندازند.', 'دام گشایشی'),
+    ('tarrasch-ruy', 'دام تاراش در اسپانیایی · میخکوبی ستون d', 'e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Nxe4 d4 b5 Bb3 d5 dxe5 Be6 c3 Be7 Re1 O-O Nd4 Qd7 Nxe6 fxe6 Rxe4', 22, 'پس از 11…Qd7، سفید با تعویض در e6 و سپس Rxe4 یک سوار کامل می\u200cبرد چون پیادهٔ d5 به وزیر میخکوب است.', 'دام گشایشی'),
+    ('mortimer', 'دام مورتیمر · چنگال وزیر در اسپانیایی', 'e4 e5 Nf3 Nc6 Bb5 Nf6 d3 Ne7 Nxe5 c6 Ba4 Qa5+ Nc3 Qxe5', 9, 'پیادهٔ e5 در حرکت پنجم مسموم است؛ …c6 و سپس …Qa5+ هم\u200cزمان به شاه و اسب e5 حمله کرده و سوار می\u200cبرد.', 'دام گشایشی'),
+    ('petrov-nc6', 'دفاع پتروف · کیش کشفی Nc6+', 'e4 e5 Nf3 Nf6 Nxe5 Nxe4 Qe2 Nf6 Nc6+', 6, 'کپی\u200cکاری سیاه با 3…Nxe4 پس از 4.Qe2 به دام می\u200cافتد؛ عقب\u200cنشینی …Nf6 با کیش کشفی Nc6+ وزیر سیاه را از دست می\u200cدهد.', 'دام گشایشی'),
+    ('elephant-qgd', 'دام فیل · گامبی وزیر ردشده', 'd4 d5 c4 e6 Nc3 Nf6 Bg5 Nbd7 cxd5 exd5 Nxd5 Nxd5 Bxd8 Bb4+ Qd2 Bxd2+ Kxd2 Kxd8', 11, 'سیاه با …Nxd5 میخکوبی را نادیده می\u200cگیرد؛ پس از Bxd8، کیش …Bb4+ وزیر را پس می\u200cگیرد و سیاه یک سوار جلو می\u200cافتد.', 'دام گشایشی'),
+    ('cambridge-springs', 'دام کمبریج اسپرینگز · شکار فیل g5', 'd4 d5 c4 e6 Nc3 Nf6 Bg5 Nbd7 e3 c6 Nf3 Qa5 Nd2 Bb4 Qc2 O-O Bd3 dxc4 Nxc4 Qxg5', 17, 'وزیر سیاه روی a5 با پیادهٔ d5 خطی پنهان به سوی فیل g5 دارد؛ …dxc4 هم به فیل d3 حمله می\u200cکند و هم فیل g5 را می\u200cگیرد.', 'دام گشایشی'),
+    ('tennison-icbm', 'دام تنیسون (ICBM) · شکار وزیر سیاه', 'Nf3 d5 e4 dxe4 Ng5 Nf6 d3 exd3 Bxd3 h6 Nxf7 Kxf7 Bg6+ Kxg6 Qxd8', 10, 'قربانی اسب در f7 و سپس کیش فیل در g6 شاه سیاه را از دفاع وزیر d8 جدا می\u200cکند و وزیر را می\u200cبرد.', 'دام گشایشی'),
+    ('vienna-rook-trap', 'گشایش وین · شکار رخ در a8', 'e4 e5 Nc3 Nf6 Bc4 Nxe4 Qh5 Nd6 Bb3 Nc6 Nb5 g6 Qf3 f5 Qd5 Qe7 Nxc7+ Kd8 Nxa8', 10, 'فشار هماهنگ وزیر و اسب روی c7 و f7 دفاع سیاه را می\u200cشکند و سفید با Nxc7+ رخ گوشه را تصاحب می\u200cکند.', 'دام گشایشی'),
+    ('scandinavian-bishop-trap', 'دفاع اسکاندیناوی · محاصرهٔ فیل g6', 'e4 d5 exd5 Qxd5 Nc3 Qa5 d4 c6 Nf3 Bg4 h3 Bh5 g4 Bg6 Ne5 e6 h4 Bb4 Bd2 Nd7 Nc4 Qc7 h5', 16, 'پس از عقب\u200cراندن فیل سیاه به g6، پیشروی h4 و h5 همراه با کنترل خانه\u200cهای فرار، فیل سیاه را به دام می\u200cاندازد.', 'دام گشایشی'),
+    ('qga-rook-trap', 'گامبی وزیر پذیرفته\u200cشده · شکار رخ روی قطر بلند', 'd4 d5 c4 dxc4 e3 b5 a4 c6 axb5 cxb5 Qf3', 8, 'اصرار سیاه بر نگه داشتن پیادهٔ c4 با …b5 و …c6 قطر h1–a8 را باز می\u200cکند تا 6.Qf3 رخ یا سوار ببرد.', 'دام گشایشی'),
+    ('sicilian-dragon-bb5', 'سیسیلی اژدها · دام کیش Bb5+', 'e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 g6 Be3 Ng4 Bb5+ Bd7 Qxg4', 12, 'حملهٔ زودهنگام …Ng4 به فیل e3 با کیش میانجی Bb5+ پاسخ داده می\u200cشود و سفید اسب بی\u200cدفاع g4 را می\u200cبرد.', 'دام گشایشی'),
+    ('sicilian-kan-bh6', 'سیسیلی · دام Bh6 پس از قلعه', 'e4 c5 Nf3 e6 d4 cxd4 Nxd4 Nf6 Nc3 Bb4 e5 Nd5 Qg4 O-O Bh6 g6 Bxf8', 12, 'وقتی سیاه زیر فشار Qg4 قلعه می\u200cرود، 8.Bh6 با تهدید مات در g7 سیاه را مجبور به …g6 کرده و رخ f8 را می\u200cبرد.', 'دام گشایشی'),
+    ('pirc-queen-trap', 'دفاع پیرک · شکار وزیر سیاه با Ne6', 'e4 d6 d4 Nf6 Nc3 Nbd7 Bc4 g6 Nf3 Bg7 Bxf7+ Kxf7 Ng5+ Ke8 Ne6', 10, 'ترکیب کلاسیک Bxf7+ و Ng5+ شاه سیاه را به e8 برمی\u200cگرداند تا اسب در e6 وزیر سیاه را کاملاً به دام بیندازد.', 'دام گشایشی'),
+    ('stafford-rook-trap', 'گامبی استافورد · شکار رخ h1', 'e4 e5 Nf3 Nf6 Nxe5 Nc6 Nxc6 dxc6 f3 Bc5 c3 Nxe4 fxe4 Qh4+ g3 Qxe4+ Be2 Qxh1', 11, 'سیاه با …Nxe4 پیادهٔ f3 را می\u200cشکند؛ پس از fxe4 کیش\u200cهای …Qh4+ و …Qxe4+ رخ سفید در h1 را می\u200cبرند.', 'دام گشایشی'),
+    ('two-knights-qf3', 'دفاع دو اسب · دام Qf3 روی قطر بلند', 'e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5 exd5 Na5 Bb5+ c6 dxc6 bxc6 Qf3 cxb5 Qxa8', 14, 'سفید با 8.Qf3 فیل b5 را طعمه می\u200cگذارد؛ اگر سیاه با …cxb5 فیل را بزند، رخ a8 را از دست می\u200cدهد.', 'دام گشایشی'),
+    ('fajarowicz-queen', 'گامبی فاجاروویچ · شکار وزیر سفید', 'd4 Nf6 c4 e5 dxe5 Ne4 a3 d6 exd6 Bxd6 g3 Nxf2 Kxf2 Bxg3+ hxg3 Qxd1', 11, 'قربانی دوتایی …Nxf2 و …Bxg3+ شاه سفید را از دفاع وزیر d1 منحرف می\u200cکند و وزیر سفید را شکار می\u200cکند.', 'دام گشایشی'),
 )
 
 
@@ -137,15 +179,17 @@ _PARTIAL = frozenset(("albin-supplied-1", "albin-supplied-2"))
 
 def _build_examples():
     examples, index = {}, {}
-    catalog = (("reference", _REFERENCES, True), ("study", _STUDIES, True),
-               ("classic", _EXAMPLES, True), ("reference", _REFERENCE_VARIATIONS, False))
-    for group, records, listed in catalog:
+    catalog = (("reference", _REFERENCES, True, False), ("study", _STUDIES, True, False),
+               ("classic", _EXAMPLES, True, False), ("classic", _MATERIAL_TRAPS, True, True),
+               ("reference", _REFERENCE_VARIATIONS, False, False))
+    for group, records, listed, material_trap in catalog:
         for key, title, sequence, setup, explanation, source in records:
             board = chess.Board()
             san = sequence.split()
             moves = tuple(board.push_san(token) for token in san)
             ends_in_mate = board.is_checkmate()
-            if ends_in_mate != (not listed or key not in _PARTIAL) or not 1 <= setup < len(moves):
+            expected_mate = False if material_trap else (not listed or key not in _PARTIAL)
+            if ends_in_mate != expected_mate or not 1 <= setup < len(moves):
                 raise ValueError(f"Invalid opening mate example: {key}")
             finish = (len(moves) + 1) // 2
             notation = "   ".join(f"{ply // 2 + 1}. {' '.join(san[ply:ply + 2])}" for ply in range(0, len(san), 2))

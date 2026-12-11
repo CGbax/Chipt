@@ -884,6 +884,9 @@ class AnalysisSession:
                 and not self.fair_play_active and not self._outcome()):
             current_elo = self._target_elo()
             if self.plan_result is None or self.plan_result.target_elo != current_elo:
+                if self.plan_result is not None:
+                    kept = tuple(opt for opt in self.plan_result.options if not opt.elo_matched)
+                    self.plan_result = replace(self.plan_result, options=kept, target_elo=None)
                 self._submit_analysis(tactical=self.tactical_status == "running")
         self._draw_lines()
         self._draw_played()
@@ -1249,6 +1252,8 @@ class AnalysisSession:
 
         if report:
             for option in report.options:
+                if option.elo_matched and report.target_elo is not None and report.target_elo != _band_target_elo(band):
+                    continue
                 if option.sacrifice_ply is None and not option.control:
                     continue
                 review = option.review
@@ -1307,7 +1312,7 @@ class AnalysisSession:
         if self.defense_result:
             defenses = tuple(option for option in ordered_defenses(board, self.defense_result, band)
                              if board.is_legal(option.review.move) and (not openings or option.review.move in openings))
-            has_exact_save = anchor_cp < -50 and any(option.priority >= 4 for option in defenses)
+            has_exact_save = anchor_cp <= 35 and any(option.priority >= 4 for option in defenses)
             deep_pressure = (anchor.mate() or 0) < 0 or anchor_cp <= -220
             has_forcing_attack = any(
                 (card.review.score.pov(board.turn).mate() or 0) > 0
@@ -1404,6 +1409,76 @@ class AnalysisSession:
             if cards[index].move not in protected:
                 del cards[index]
         return (*cards, *extras)
+
+    def _with_sound_traps(self, moves, local, *, initiative=False):
+        """Highlight sound or winning opening traps with the purple arrow in FREE and INITIATIVE modes."""
+        if self.quick_mates or not self.attack_lines or self.board_mates or self.defense_result:
+            return moves
+        if not self.lines or max(line.depth for line in self.lines) < MIN_REVIEW_DEPTH:
+            return moves
+        allowed = None
+        if self.opening_options and self._chosen_opening() != FREE_OPENING:
+            allowed = {option.move for option in self.opening_options}
+        board = self.board
+        anchor = max(line.score.pov(board.turn) for line in self.lines)
+        refuted = self.tactical_result.refuted_offers if self.tactical_result else frozenset()
+        if initiative and self.plan_result and self.plan_result.plan == INITIATIVE_PLAN:
+            refuted = refuted | self.plan_result.refuted
+        reviews = {review.move: review for review in self.review.moves if review.depth >= MIN_REVIEW_DEPTH}
+        cards = {card.move: card for card in moves}
+        matched = {}
+        for line in self.attack_lines:
+            if line.example.group != "classic":
+                continue
+            move = line.moves[0]
+            if move in matched or not board.is_legal(move):
+                continue
+            if allowed is not None and move not in allowed:
+                continue
+            if move in self.review.rejections or move in refuted:
+                continue
+            card = cards.get(move)
+            if card is not None:
+                if (card.mate_in or card.mate_example or card.scout_brilliant
+                        or (card.review and (card.review.chain or card.review.label == "Brilliant"))):
+                    continue
+                if initiative and card.plan and (
+                        card.plan.sacrifice_ply in (0, 1, 2)
+                        or card.plan.speculative or card.plan.conditional or card.plan.counterintuitive):
+                    continue
+                review = card.review
+            else:
+                item = local.get(move)
+                review = reviews.get(move) or (item.review if item else None)
+                if review is None or review.depth < MIN_REVIEW_DEPTH:
+                    continue
+            if review is None or review.label in ("Mistake", "Blunder"):
+                continue
+            score_pov = review.score.pov(board.turn)
+            if not (move in self.review.demands or plan_quality(board, anchor, score_pov, setup=True)):
+                continue
+            source = MoveSource("lesson", line.example.title, line.example.explanation)
+            if card is None:
+                item = local.get(move)
+                sources = item.sources if item else ()
+                if ENGINE_SOURCE not in sources:
+                    sources = (*sources, ENGINE_SOURCE)
+                card = DisplayMove(move, review, sources)
+            matched[move] = replace(card, mate_example=line, sources=tuple(dict.fromkeys((*card.sources, source))))
+        if not matched:
+            return moves
+        result = [matched.get(card.move, card) for card in moves]
+        extras = [card for move, card in matched.items() if move not in cards]
+        if extras:
+            protected = {c.move for c in result if (c.mate_in or c.mate_example or c.scout_brilliant
+                                                    or (c.review and (c.review.chain or c.review.label == "Brilliant")))}
+            for idx in reversed(range(len(result))):
+                if len(result) + len(extras) <= CARD_COUNT:
+                    break
+                if result[idx].move not in protected:
+                    del result[idx]
+            result.extend(extras[:max(0, CARD_COUNT - len(result))])
+        return tuple(result[:CARD_COUNT])
 
     def _with_attack_examples(self, moves, local):
         if not self.attack_lines or not (self.quick_mates or self.study_library_visible):
@@ -1531,6 +1606,8 @@ class AnalysisSession:
         tactical = card.move in self.tactical_moves
         if card.mate_in:
             at_level = band.learning_level.calculation_plies >= 2 * card.mate_in - 1
+        elif card.plan and card.plan.elo_matched:
+            at_level = True
         elif pressure or card.defense or chain or card.plan:
             at_level = bool(demand and demand.clear_idea and band.learning_level.fits(demand))
         else:
@@ -1573,6 +1650,10 @@ class AnalysisSession:
             if example.example.ends_in_mate:
                 role = f"دام مات · حرکت {example.finish}"
                 reason = f"اگر حریف {example.reply} بزند و خط نمونه ادامه پیدا کند، مات در حرکت {example.finish} رخ می‌دهد."
+            elif example.example.group == "classic":
+                role = f"دام گشایشی · حرکت {example.finish}"
+                reason = (f"اگر حریف {example.reply} بزند و خط دام ادامه پیدا کند، تا حرکت {example.finish} برتری قاطع به دست می‌آید."
+                          if example.reply else f"این حرکت وارد خط دام گشایشی تا حرکت {example.finish} می‌شود.")
             else:
                 role = "ادامهٔ ثبت‌شده"
                 reason = f"این شاخه تا حرکت {example.finish} ثبت شده است."
@@ -1739,7 +1820,7 @@ class AnalysisSession:
         anchor = max((line.score.pov(board.turn) for line in self.lines),
                      default=self.defense_result.score.pov(board.turn))
         anchor_cp = anchor.score(mate_score=10000)
-        has_exact_save = anchor_cp < -50 and any(option.priority >= 4 for option in defenses)
+        has_exact_save = anchor_cp <= 35 and any(option.priority >= 4 for option in defenses)
         deep_pressure = (anchor.mate() or 0) < 0 or anchor_cp <= -220
         has_recovery = any(card.review and card.review.score.pov(board.turn).score(mate_score=10000) >= -120 for card in moves)
         if not moves or has_exact_save or (deep_pressure and not has_recovery):
@@ -1757,14 +1838,14 @@ class AnalysisSession:
         if plan == INITIATIVE_PLAN:
             self.tactical_moves = set()
             mates = self._mate_candidates() if self.board_mates else ()
-            moves = self._with_brilliant(self._with_style_plan(mates, band))
+            moves = self._with_brilliant(self._with_sound_traps(self._with_style_plan(mates, band), local, initiative=True))
         elif plan == CHECK_PRESSURE:
             self.tactical_moves = set()
             moves = self._with_brilliant(self._survival_override_for_pressure(self._check_pressure_moves(band), band))
         else:
             moves = self._candidate_moves(local)
             if not self.quick_mates:
-                moves = self._with_mating_examples(moves, local)
+                moves = self._with_sound_traps(self._with_mating_examples(moves, local), local)
             moves = self._with_attack_examples(self._with_brilliant(moves), local)
         self.display_moves = moves
         preferred = moves[0].move if moves else None

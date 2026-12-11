@@ -419,7 +419,7 @@ class AnalysisWorker:
                 else:
                     report = self._run_check_pressure(job, key, baseline)
                 if (not job.cancelled.is_set() and defense_report is None
-                        and needs_defense(board, baseline) and lead < chess.engine.Cp(-50)):
+                        and needs_defense(board, baseline)):
                     self._run_defense(job, key, baseline)
                 if not job.cancelled.is_set() and (job.tactical or not (mates or skip_auto_tactics)):
                     self._run_tactical_scan(job, baseline=None if job.tactical else baseline,
@@ -534,7 +534,7 @@ class AnalysisWorker:
             self._plans.move_to_end(key)
         else:
             try:
-                book = tuple(item.move for item in opening_lines(job.board))
+                book = tuple(dict.fromkeys((*(item.move for item in opening_lines(job.board)), *guide_roots(job.board))))
                 report = search_plan(self.engine, self.berserk, job.board, lines, style, job.cancelled,
                                      followup=self._continuation(job.board, style, lines=lines, target_elo=job.target_elo), on_progress=publish,
                                      book_roots=book, detailed=job.tactical, survey=survey, target_elo=job.target_elo)

@@ -14,7 +14,7 @@ from .engine import AnalysisInterrupted, Candidate, EngineUnavailable, ScoutLine
 from .initiative_book import BookLine, opening_lines, opening_priority
 from .initiative_features import FeatureExtractor
 from .initiative_model import initiative_scores
-from .practice import MoveDemand, Skill, material
+from .practice import MoveDemand, Skill, material, practice_level
 from .sacrifice_plans import UNDERPROMOTION_COSTS, sacrifice_plan, tactical_acceptances
 from .dark_forest import search_dark_forest
 from .sacrifice_verification import proven_sacrifice_mate, verify_sacrifice
@@ -674,7 +674,8 @@ def _elo_calibrated_option(engine, board, pool, fresh_anchor, refuted, target_el
             f"انتخاب انسانیِ هم‌سطح ریتینگ {target_elo} (تفاوت {drop / 100:.2f} پیاده با استاک‌فیش کامل) "
             "برای حفظ ریتم طبیعی بازی بدون بلاندر سنگین."
         )
-    demand = MoveDemand(role, reason, Skill.PATTERNS, 3)
+    level = practice_level(target_elo)
+    demand = MoveDemand(role, reason, min(Skill.PATTERNS, level.skill), min(3, level.calculation_plies))
     return PlanOption(
         review, role, reason, demand, 2, 0.0,
         sacrifice_ply=-1, control=fresh_anchor, elo_matched=True,

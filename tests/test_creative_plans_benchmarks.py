@@ -1081,10 +1081,15 @@ def test_tc18e_elo_wiring_plan_cache_and_berserk_direct_verification():
     assert verdict_no_engine[0] is False
 
     sf_mock = Mock()
-    sf_mock.analyse.return_value = (replace(candidate(after, "c6", -15), depth=13),)
+    # Depth-3 probe must NEVER be compared against depth-17 reference
+    sf_mock.analyse.return_value = (replace(candidate(after, "c6", -200), depth=3),)
+    verdict_shallow = _berserk_arbiter(scout, after, chess.WHITE, sf_replies, {}, 0, 0, 1.0, Event(), engine=sf_mock)
+    assert verdict_shallow[0] is False
+
+    sf_mock.analyse.return_value = (replace(candidate(after, "c6", -15), depth=17),)
     verdict_sound = _berserk_arbiter(scout, after, chess.WHITE, sf_replies, {}, 0, 0, 1.0, Event(), engine=sf_mock)
     assert verdict_sound[0] is False
 
-    sf_mock.analyse.return_value = (replace(candidate(after, "c6", -120), depth=13),)
+    sf_mock.analyse.return_value = (replace(candidate(after, "c6", -120), depth=17),)
     verdict_refuted = _berserk_arbiter(scout, after, chess.WHITE, sf_replies, {}, 0, 0, 1.0, Event(), engine=sf_mock)
     assert verdict_refuted[0] is True

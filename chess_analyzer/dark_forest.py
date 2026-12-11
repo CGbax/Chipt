@@ -16,7 +16,7 @@ from time import monotonic
 import chess
 import chess.engine
 
-from .coach import MoveReview, SacrificeEvidence, review_played_move
+from .coach import MIN_REVIEW_DEPTH, MoveReview, SacrificeEvidence, review_played_move
 from .creative_search import complete_frame, searched
 from .engine import AnalysisInterrupted, Candidate, EngineUnavailable
 from .practice import PIECE_VALUES, MoveDemand, Skill, king_flights
@@ -352,15 +352,18 @@ def _berserk_arbiter(scout, after, mover, sf_replies, offers, eval_deep, accept_
         if b_best.move in sf_by_move:
             fooled = (sf_by_move[b_best.move] - sf_eval_1) >= 85
         elif engine is not None and remaining >= 0.35:
-            try:
-                checked = searched(
-                    engine, after, (b_best.move,), 1,
-                    min(0.18, remaining - 0.12), cancelled, depth=13,
-                )
-                if checked:
-                    fooled = (_cp(checked[0].score, mover) - sf_eval_1) >= 85
-            except (OSError, EngineUnavailable, chess.engine.EngineError):
-                fooled = False
+            sf_depth = sf_replies[0].depth
+            if sf_depth >= MIN_REVIEW_DEPTH:
+                try:
+                    checked = searched(
+                        engine, after, (b_best.move,), 1,
+                        min(0.24, remaining - 0.10), cancelled, depth=sf_depth,
+                    )
+                    if (checked and checked[0].depth >= MIN_REVIEW_DEPTH
+                            and abs(checked[0].depth - sf_depth) <= 1):
+                        fooled = (_cp(checked[0].score, mover) - sf_eval_1) >= 85
+                except (OSError, EngineUnavailable, chess.engine.EngineError):
+                    fooled = False
 
     return fooled, optimism, b_san, b_cp
 
