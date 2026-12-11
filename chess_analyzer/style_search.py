@@ -607,6 +607,8 @@ def _elo_calibrated_option(engine, board, pool, fresh_anchor, refuted, target_el
     remaining = max(0.38, deadline - monotonic())
 
     anchor_cp = anchor_pov.score(mate_score=10000)
+    if anchor_cp <= -180:
+        return None
     max_drop = (
         300 if target_elo <= 1050 else
         235 if target_elo <= 1350 else

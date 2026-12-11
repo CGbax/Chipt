@@ -22,6 +22,12 @@ _DRAW_NAMES = {
 }
 _CLAIMS = {chess.Termination.THREEFOLD_REPETITION, chess.Termination.FIFTY_MOVES}
 _REPETITIONS = {chess.Termination.THREEFOLD_REPETITION, chess.Termination.FIVEFOLD_REPETITION}
+_OTHER_DRAWS = {
+    chess.Termination.STALEMATE,
+    chess.Termination.INSUFFICIENT_MATERIAL,
+    chess.Termination.FIFTY_MOVES,
+    chess.Termination.SEVENTYFIVE_MOVES,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +80,24 @@ def needs_defense(board, lines) -> bool:
     return material(board, board.turn) <= -150 or next_score <= chess.engine.Cp(-110)
 
 
+def is_hopeless(board, lines) -> bool:
+    """True when the position has no realistic play left and must pivot to draw/stalemate survival."""
+    if not lines or lines[0].depth < MIN_REVIEW_DEPTH:
+        return False
+    score = lines[0].score.pov(board.turn)
+    mate = score.mate()
+    if mate is not None:
+        return mate < 0
+    return score.score() <= -220
+
+
+def _clears_last_enemy_pawn(board, after) -> bool:
+    enemy = not board.turn
+    before_pawns = board.pieces_mask(chess.PAWN, enemy).bit_count()
+    after_pawns = after.pieces_mask(chess.PAWN, enemy).bit_count()
+    return before_pawns > 0 and after_pawns == 0
+
+
 def _draw_rule(board):
     # A current claim can be made by the player to move or by the previous
     # player having announced the move that produces this position.
@@ -116,7 +140,8 @@ def _longest_witness(witnesses):
     return max(witnesses, key=lambda witness: (witness.rule in _CLAIMS, len(witness.moves)))
 
 
-def prove_perpetual_checks(board, checks, cancelled, *, time_budget=0.28, node_budget=800) -> dict[chess.Move, DrawLine]:
+def prove_perpetual_checks(board, checks, cancelled, *, time_budget=0.28, node_budget=800,
+                           allow_other_draws=False) -> dict[chess.Move, DrawLine]:
     """Prove a repetition by checking on each turn against every legal reply."""
     position = board.copy()
     attacker = board.turn
@@ -172,6 +197,8 @@ def prove_perpetual_checks(board, checks, cancelled, *, time_budget=0.28, node_b
         if rule is not None:
             if rule in _REPETITIONS and max_checks - checks_left >= 2:
                 return DrawLine(rule, perpetual=True)
+            if allow_other_draws and rule in _OTHER_DRAWS:
+                return DrawLine(rule, perpetual=False)
             return None
         key = epd, checks_left, counts[epd] >= 2
         # A future repetition can depend on another position visited on the
@@ -285,8 +312,10 @@ def _search_roots(board, baseline, cancelled, *, detailed):
     passers = [square for square in board.pieces(chess.PAWN, not mover)
                if (chess.square_rank(square) <= 3 if mover else chess.square_rank(square) >= 4)
                and passed_pawn(board, square, not mover)]
-    possible_stalemate = board.occupied_co[mover].bit_count() <= 5 or len(legal) <= 12
-    exact, traps, ranked, checks = {}, {}, [], []
+    own_pieces = board.occupied_co[mover].bit_count()
+    own_non_pawns = (board.occupied_co[mover] & ~board.pawns).bit_count()
+    possible_stalemate = own_pieces <= 6 or own_non_pawns <= 3 or len(legal) <= 14
+    exact, traps, ranked, checks, all_checks, pawn_clears = {}, {}, [], [], [], set()
     position = board.copy()
     for move in legal:
         if cancelled.is_set():
@@ -294,32 +323,41 @@ def _search_roots(board, baseline, cancelled, *, detailed):
         capture = position.is_capture(move)
         block = _stops_passer(board, move, passers)
         position.push(move)
+        clears_pawn = capture and _clears_last_enemy_pawn(board, position)
+        if clears_pawn:
+            pawn_clears.add(move)
         rule = _draw_rule(position)
         if rule:
             exact[move] = DrawLine(rule, (move,))
         replies = tuple(position.legal_moves)
         check = position.is_check()
-        if check and len(replies) == 1:
-            checks.append(move)
-        if not rule and (possible_stalemate or capture or check and len(replies) <= 3):
-            draws, avoid = [], []
+        if check:
+            all_checks.append((len(replies), move.uci(), move))
+            if len(replies) == 1:
+                checks.append(move)
+        if not rule and (possible_stalemate or capture or check and len(replies) <= 4):
+            draws, capture_draws, avoid = [], [], []
             for reply in replies:
+                is_cap_reply = position.is_capture(reply)
                 position.push(reply)
                 condition = _draw_rule(position)
                 position.pop()
                 if condition:
-                    draws.append(DrawLine(condition, (move, reply)))
+                    line_draw = DrawLine(condition, (move, reply))
+                    draws.append(line_draw)
+                    if is_cap_reply:
+                        capture_draws.append(line_draw)
                 else:
                     avoid.append(reply)
             if draws:
-                witness = _longest_witness(draws)
+                witness = _longest_witness(capture_draws or draws)
                 if not avoid:
                     exact[move] = witness
                 else:
                     traps[move] = witness, avoid[0]
         position.pop()
-        if move in traps or check or capture or block or move.promotion:
-            priority = (move in traps, check and len(replies) <= 2, bool(move.promotion), check, block, capture)
+        if move in traps or clears_pawn or check or capture or block or move.promotion:
+            priority = (move in traps, clears_pawn, check and len(replies) <= 2, bool(move.promotion), check, block, capture)
             ranked.append((priority, move))
 
     ranked.sort(key=lambda item: (item[0], item[1].uci()), reverse=True)
@@ -327,6 +365,17 @@ def _search_roots(board, baseline, cancelled, *, detailed):
     if not exact and checks:
         priority = dict.fromkeys((*(line.move for line in baseline if line.move in checks), *checks))
         exact = _forced_checks(board, priority, cancelled, detailed=detailed)
+    if not exact and all_checks and baseline and baseline[0].score.pov(mover) <= chess.engine.Cp(50):
+        ordered_checks = tuple(dict.fromkeys((
+            *(line.move for line in baseline if any(m == line.move for _, _, m in all_checks)),
+            *(m for _, _, m in sorted(all_checks)),
+        )))
+        exact = prove_perpetual_checks(
+            board, ordered_checks[:10 if detailed else 6], cancelled,
+            time_budget=0.45 if detailed else 0.24,
+            node_budget=1400 if detailed else 700,
+            allow_other_draws=True,
+        )
     if not exact and (possible_stalemate or board.halfmove_clock >= 90):
         # At our turns a single drawing continuation suffices. At the
         # opponent's turns every legal reply must be covered by the proof.
@@ -366,14 +415,14 @@ def _search_roots(board, baseline, cancelled, *, detailed):
                     return None
             return _longest_witness(proof) if proof else None
 
-        candidates = dict.fromkeys((*traps, *(line.move for line in baseline), *shortlist))
+        candidates = dict.fromkeys((*traps, *pawn_clears, *(line.move for line in baseline), *shortlist))
         for move in tuple(candidates)[:8 if detailed else 5]:
             position.push(move)
             proof = prove(4 if detailed else 3)
             position.pop()
             if proof:
                 exact[move] = _prepend(move, proof)
-    return exact, traps, shortlist, passers
+    return exact, traps, shortlist, passers, frozenset(pawn_clears)
 
 
 def _line_draw(board, line):
@@ -406,18 +455,31 @@ def _same_depth(lines, controls, minimum_depth):
     return peers
 
 
-def _safe(board, best, line):
+def _safe(board, best, line, *, is_trap=False, clears_last_pawn=False):
     anchor = best.score.pov(board.turn)
     score = line.score.pov(board.turn)
     if score >= anchor:
         return True
-    if score.is_mate() or anchor.is_mate():
+    anchor_mate, score_mate = anchor.mate(), score.mate()
+    if anchor_mate is not None or score_mate is not None:
+        # In a forced-mate endgame, allow a genuine stalemate/draw trap unless it walks into mate-in-3.
+        if is_trap and anchor_mate is not None and score_mate is not None:
+            if anchor_mate <= -5 and score_mate <= -4 and (score_mate - anchor_mate) <= 3:
+                return True
         return False
+    anchor_cp, score_cp = anchor.score(), score.score()
+    # In hopeless positions (<= -350cp), prefer active stalemate traps or clearing the last enemy pawn
+    # instead of passively losing without counter-chances.
+    if anchor_cp <= -350:
+        if is_trap and anchor_cp - score_cp <= 200:
+            return True
+        if clears_last_pawn and anchor_cp - score_cp <= 120:
+            return True
     # Don't turn the only drawing resource into a loss for the sake of a trap.
-    return anchor.score() - score.score() <= 30 and (anchor.score() < -25 or score.score() >= -25)
+    return anchor_cp - score_cp <= 30 and (anchor_cp < -25 or score_cp >= -25)
 
 
-def _compared_defenses(engine, board, baseline, traps, shortlisted, cancelled, *, detailed):
+def _compared_defenses(engine, board, baseline, traps, shortlisted, cancelled, *, detailed, pawn_clears=frozenset()):
     controls = tuple(line.move for line in baseline[:2])
     known = {line.move for line in baseline}
     new = tuple(move for move in shortlisted if move not in known)[:12 if detailed else 8]
@@ -426,9 +488,12 @@ def _compared_defenses(engine, board, baseline, traps, shortlisted, cancelled, *
     scout = engine.analyse(board, depth=17, multipv=min(3, len(new)), root_moves=new,
                            time_limit=0.9 if detailed else 0.5, cancel_event=cancelled)
     trap = next((move for move in new if move in traps), None)
+    pawn_clear = next((move for move in new if move in pawn_clears and move != trap), None)
     nominees = [line.move for line in scout]
     if trap is not None and trap not in nominees[:1]:
         nominees.insert(1, trap)
+    if pawn_clear is not None and pawn_clear not in nominees[:2]:
+        nominees.insert(min(2, len(nominees)), pawn_clear)
     finalists = (*controls, *tuple(dict.fromkeys(nominees))[:3 if detailed else 2])
     if len(finalists) == len(controls):
         return baseline
@@ -438,7 +503,8 @@ def _compared_defenses(engine, board, baseline, traps, shortlisted, cancelled, *
     peers = _same_depth(compared, controls, minimum_depth)
     if peers:
         leader = max(peers, key=lambda line: line.score.pov(board.turn))
-        if any(line.move not in known and _safe(board, leader, line) for line in peers):
+        if any(line.move not in known and _safe(board, leader, line, is_trap=line.move in traps,
+                                                clears_last_pawn=line.move in pawn_clears) for line in peers):
             return peers
     return baseline
 
@@ -453,6 +519,11 @@ def _trap_description(board, line, trap):
         detail = f"پس از {reply}، با {draw} می‌شود مطالبهٔ مساوی کرد."
     else:
         detail = f"اگر حریف {reply} بزند، {draw} رخ می‌دهد."
+    if len(line.pv) > 1 and line.pv[1] != proof.moves[1] and after.is_legal(line.pv[1]):
+        after.push(line.pv[1])
+        if _draw_rule(after) is None:
+            escape = line.pv[1]
+        after.pop()
     return f"{detail} پاسخ {after.san(escape)} از تساوی فوری می‌گریزد."
 
 
@@ -491,11 +562,12 @@ def ordered_defenses(board, report, band):
 
 def analyze_defense(engine, board, baseline, cancelled, *, detailed=False):
     current_claim = _draw_rule(board)
-    exact, traps, shortlisted, passers = _search_roots(board, baseline, cancelled, detailed=detailed)
+    exact, traps, shortlisted, passers, pawn_clears = _search_roots(board, baseline, cancelled, detailed=detailed)
     lines = baseline
     if not exact and current_claim not in _CLAIMS:
         try:
-            lines = _compared_defenses(engine, board, baseline, traps, shortlisted, cancelled, detailed=detailed)
+            lines = _compared_defenses(engine, board, baseline, traps, shortlisted, cancelled,
+                                       detailed=detailed, pawn_clears=pawn_clears)
         except (OSError, EngineUnavailable, chess.engine.EngineError):
             # Keep the reliable broad search and any board-level evidence.
             pass
@@ -525,7 +597,8 @@ def analyze_defense(engine, board, baseline, cancelled, *, detailed=False):
         option = DefenseOption(review, role, reason, 4, _draw_demand(proof, role, reason))
         options.append((option.priority, -len(proof.moves), option))
     for line in lines:
-        if line.move in exact or not _safe(board, best, line):
+        if line.move in exact or not _safe(board, best, line, is_trap=line.move in traps,
+                                           clears_last_pawn=line.move in pawn_clears):
             continue
         score = line.score.pov(board.turn)
         review = review_played_move(board, best, line, runner_up=runner)
@@ -562,6 +635,10 @@ def analyze_defense(engine, board, baseline, cancelled, *, detailed=False):
             # Show the actual trapping continuation. The number is still
             # the evaluation against the opponent's strongest tested play.
             review = replace(review, pv=proof.moves)
+            priority = 2
+        elif line.move in pawn_clears:
+            role = "پاک‌کردن آخرین پیادهٔ حریف"
+            reason = "حذف آخرین پیادهٔ حریف شانس ساخت دژ، پات یا مساوی با کمبود مهره را به حداکثر می‌رساند."
             priority = 2
         else:
             role = "مهار پیادهٔ رونده" if _stops_passer(board, line.move, passers) else "دفاع مقاوم"

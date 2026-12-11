@@ -153,7 +153,12 @@ def _naroditsky_structure(board, move, after, offers, mover):
     """Pillar 3 (Naroditsky): exchange-sac compensation, shield shattering & outposts."""
     enemy = not mover
     ek = after.king(enemy)
-    is_exchange = any(
+    rook_for_minor = (
+        board.piece_type_at(move.from_square) == chess.ROOK
+        and board.piece_type_at(move.to_square) in (chess.KNIGHT, chess.BISHOP)
+        and any(cap.to_square == move.to_square for cap in offers)
+    )
+    is_exchange = rook_for_minor or any(
         after.piece_type_at(cap.to_square) == chess.ROOK
         and after.piece_type_at(cap.from_square) in (chess.KNIGHT, chess.BISHOP)
         for cap in offers
@@ -313,8 +318,9 @@ def _tal_candidates(board, intents, baseline, cancelled):
     return tuple(candidates[:14])
 
 
-def _berserk_arbiter(scout, after, mover, sf_replies, offers, eval_deep, accept_trap_cp, remaining, cancelled):
-    """Pillar 5: Ask Berserk independently if it misses Stockfish's defense or sees compensation."""
+def _berserk_arbiter(scout, after, mover, sf_replies, offers, eval_deep, accept_trap_cp, remaining, cancelled,
+                     *, engine=None):
+    """Pillar 5: Ask Berserk independently and verify its reply directly against Stockfish."""
     if scout is None or remaining < 0.25 or after.is_game_over():
         return False, 0, "", None
     legal_count = after.legal_moves.count()
@@ -342,13 +348,19 @@ def _berserk_arbiter(scout, after, mover, sf_replies, offers, eval_deep, accept_
     sf_eval_1 = _cp(sf_replies[0].score, mover)
     sf_by_move = {r.move: _cp(r.score, mover) for r in sf_replies}
     fooled = False
-    if b_best.move != sf_best:
-        if b_best.move in sf_by_move and sf_by_move[b_best.move] - sf_eval_1 >= 85:
-            fooled = True
-        elif b_best.move in offers and accept_trap_cp >= 85:
-            fooled = True
-        elif len(sf_replies) >= 2 and (_cp(sf_replies[1].score, mover) - sf_eval_1) >= 115:
-            fooled = True
+    if b_best.move != sf_best and after.is_legal(b_best.move):
+        if b_best.move in sf_by_move:
+            fooled = (sf_by_move[b_best.move] - sf_eval_1) >= 85
+        elif engine is not None and remaining >= 0.35:
+            try:
+                checked = searched(
+                    engine, after, (b_best.move,), 1,
+                    min(0.18, remaining - 0.12), cancelled, depth=13,
+                )
+                if checked:
+                    fooled = (_cp(checked[0].score, mover) - sf_eval_1) >= 85
+            except (OSError, EngineUnavailable, chess.engine.EngineError):
+                fooled = False
 
     return fooled, optimism, b_san, b_cp
 
@@ -396,9 +408,9 @@ def _build_reason(
         parts.append("برتری عددی تال در جناح شاه در حالی که مهره‌های حریف در جناح مقابل جا مانده‌اند.")
 
     if quiet_1:
-        parts.append(f"تنها دفاعِ نجات‌بخش یک حرکت آرام و غیرشهودی کامپیوتری ({best_san}) است ({_format_pov_persian(eval_deep_cp)}).")
+        parts.append(f"ارزیابی عینی موتور (وابسته به تک‌دفاعِ آرامِ {best_san}): {_format_pov_persian(eval_deep_cp)}.")
     else:
-        parts.append(f"با دفاعِ دقیقِ کامپیوتری ({best_san}) ارزیابی {_format_pov_persian(eval_deep_cp)} است.")
+        parts.append(f"ارزیابی عینی موتور با دفاعِ دقیق ({best_san}): {_format_pov_persian(eval_deep_cp)}.")
 
     if accept_trap_cp >= 115 and accept_move is not None and accept_move != best_def.move:
         acc_san = after.san(accept_move)
@@ -608,7 +620,8 @@ def search_dark_forest(
         berserk_fooled, berserk_optimism, berserk_reply_san, berserk_cp = (False, 0, "", None)
         if has_berserk and _remaining(sub_deadline) >= 0.25:
             berserk_fooled, berserk_optimism, berserk_reply_san, berserk_cp = _berserk_arbiter(
-                scout, after, mover, replies, offers, eval_deep, accept_trap_cp, _remaining(sub_deadline), cancelled
+                scout, after, mover, replies, offers, eval_deep, accept_trap_cp, _remaining(sub_deadline), cancelled,
+                engine=engine,
             )
 
         if (
@@ -669,7 +682,7 @@ def search_dark_forest(
         full_pv = (move, *pv_tail)
         cand = Candidate(move, eval_deep_score, full_pv, max(14, replies[0].depth + 1))
         base_review = review_played_move(board, anchor, cand)
-        if base_review.label == "Blunder" and not (extreme_forest or deep_tal_magic):
+        if base_review.label == "Blunder":
             continue
 
         best_offer_move = max(offers, key=lambda m: offers[m])
@@ -708,7 +721,8 @@ def search_dark_forest(
             berserk_nominated,
             spectators,
         )
-        label = "Inaccuracy" if base_review.label in ("Blunder", "Mistake", "Inaccuracy") else base_review.label
+        # Preserve Stockfish's honest objective grade alongside the practical trap role.
+        label = base_review.label
         review = MoveReview(
             move=move,
             san=board.san(move),

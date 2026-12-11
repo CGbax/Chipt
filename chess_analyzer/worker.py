@@ -15,7 +15,7 @@ from .creative_search import continuation_hint
 from .engine import AnalysisInterrupted, Candidate, EngineSession, ScoutLines, scout_lines
 from .coach import (BRILLIANT_DEPTH, MIN_REVIEW_DEPTH, MIN_SUGGESTIONS, MoveReview, drop_special_grade, needs_tactical_confirmation,
                     review_played_move)
-from .defense import DefenseReport, analyze_defense, needs_defense
+from .defense import DefenseReport, analyze_defense, is_hopeless, needs_defense
 from .fair_play import GameContext, ReplaySearchCache, review_game
 from .mixed import LocalCandidate, compare_local, from_archive
 from .move_database import MoveDatabase
@@ -159,7 +159,7 @@ class AnalysisWorker:
 
     def _publish_lines(self, job, board, lines):
         if job.plan == INITIATIVE_PLAN:
-            key = self._key(board), job.plan
+            key = self._plan_key(self._key(board), job.plan, job.target_elo)
             report = self._plans.get(key)
             if report is None:
                 report = preview_plan(board, lines, job.plan, job.cancelled)
@@ -247,7 +247,7 @@ class AnalysisWorker:
         if not scout_review:
             plans = (INITIATIVE_PLAN, CHECK_PRESSURE) if not job.check_pressure else (CHECK_PRESSURE, INITIATIVE_PLAN)
             for plan in plans:
-                report = self._plans.get((key, plan)) or self._plan_previews.get((key, plan))
+                report = self._cached_plan(key, plan, job.target_elo, any_elo=True)
                 if report and move in report.refuted:
                     ordinary = True
                     tactical_review = None
@@ -405,14 +405,22 @@ class AnalysisWorker:
             baseline = tuple(lines)
             if job.plan:
                 skip_auto_tactics = False
-                if job.plan == INITIATIVE_PLAN:
+                lead = baseline[0].score.pov(board.turn)
+                hopeless = is_hopeless(board, baseline)
+                defense_report = None
+                if hopeless and not job.cancelled.is_set():
+                    defense_report = self._run_defense(job, key, baseline)
+                    skip_auto_tactics = True
+                has_proven_draw = isinstance(defense_report, DefenseReport) and any(o.priority >= 4 for o in defense_report.options)
+                if has_proven_draw:
+                    report = None
+                elif job.plan == INITIATIVE_PLAN:
                     report = self._run_plan(job, key, baseline, job.plan)
-                    lead = baseline[0].score.pov(board.turn)
-                    if not job.cancelled.is_set() and needs_defense(board, baseline) and lead < chess.engine.Cp(-50):
-                        self._run_defense(job, key, baseline)
-                        skip_auto_tactics = (lead.mate() or 0) < 0 or lead.score(mate_score=10000) < -220
                 else:
                     report = self._run_check_pressure(job, key, baseline)
+                if (not job.cancelled.is_set() and defense_report is None
+                        and needs_defense(board, baseline) and lead < chess.engine.Cp(-50)):
+                    self._run_defense(job, key, baseline)
                 if not job.cancelled.is_set() and (job.tactical or not (mates or skip_auto_tactics)):
                     self._run_tactical_scan(job, baseline=None if job.tactical else baseline,
                                             survey=report.survey if report else ScoutLines(), use_scout=True)
@@ -436,9 +444,26 @@ class AnalysisWorker:
             if not graded and not preview:
                 self._emit(job, "played", None)
 
-    def _plan_evidence(self, position):
-        key = position, INITIATIVE_PLAN
-        report = self._plans.get(key) or self._plan_previews.get(key)
+    @staticmethod
+    def _plan_key(position, style, target_elo=None):
+        return position, style, target_elo
+
+    def _cached_plan(self, position, style, target_elo=None, *, any_elo=False):
+        key = self._plan_key(position, style, target_elo)
+        legacy = position, style
+        for store in (getattr(self, "_plans", {}), getattr(self, "_plan_previews", {})):
+            if key in store:
+                return store[key]
+            if target_elo is None and legacy in store:
+                return store[legacy]
+            if any_elo:
+                for entry_key in reversed(store):
+                    if len(entry_key) >= 2 and entry_key[0] == position and entry_key[1] == style:
+                        return store[entry_key]
+        return None
+
+    def _plan_evidence(self, position, target_elo=None):
+        report = self._cached_plan(position, INITIATIVE_PLAN, target_elo, any_elo=True)
         if not report or not report.survey.name:
             return None
         verified = tuple(option.review for option in report.options if option.nominated
@@ -448,7 +473,7 @@ class AnalysisWorker:
                                 scout_moves=frozenset(r.move for r in verified))
         return None
 
-    def _continuation(self, board, style, *, lines=None):
+    def _continuation(self, board, style, *, lines=None, target_elo=None):
         if len(board.move_stack) < 2:
             return None
         parent = board.copy()
@@ -465,7 +490,7 @@ class AnalysisWorker:
                 return None
         key = self._key(parent), style
         if style == INITIATIVE_PLAN:
-            report = self._plans.get(key) or self._plan_previews.get(key)
+            report = self._cached_plan(key[0], style, target_elo, any_elo=True)
             options = (opt for opt in report.options if opt.sacrifice_ply is not None or opt.control) if report else ()
         elif style == CHECK_PRESSURE:
             report = self._pressure_cache.get(key[0])
@@ -497,7 +522,7 @@ class AnalysisWorker:
             self._plan_previews.popitem(last=False)
 
     def _run_plan(self, job, position, lines, style):
-        key = position, style, job.target_elo
+        key = self._plan_key(position, style, job.target_elo)
         def publish(result, *, partial=True):
             self._remember_plan_preview(key, result)
             self._emit(job, "style_plan_partial" if partial else "style_plan", result)
@@ -511,7 +536,7 @@ class AnalysisWorker:
             try:
                 book = tuple(item.move for item in opening_lines(job.board))
                 report = search_plan(self.engine, self.berserk, job.board, lines, style, job.cancelled,
-                                     followup=self._continuation(job.board, style, lines=lines), on_progress=publish,
+                                     followup=self._continuation(job.board, style, lines=lines, target_elo=job.target_elo), on_progress=publish,
                                      book_roots=book, detailed=job.tactical, survey=survey, target_elo=job.target_elo)
             except (OSError, RuntimeError, ValueError, chess.engine.EngineError) as err:
                 self._emit(job, "style_plan_error", str(err))
@@ -562,13 +587,14 @@ class AnalysisWorker:
         if report is None:
             report = analyze_defense(self.engine, job.board, lines, job.cancelled, detailed=job.tactical)
             if job.cancelled.is_set():
-                return
+                return None
             self._defense_cache[cache_key] = report
             if len(self._defense_cache) > 16:
                 self._defense_cache.popitem(last=False)
         else:
             self._defense_cache.move_to_end(cache_key)
         self._emit(job, "defense", report)
+        return report
 
     def _archive(self, board):
         examples = tuple(LocalCandidate(move, ()) for move in guide_roots(board))

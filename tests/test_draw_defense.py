@@ -156,5 +156,77 @@ class DrawDefenseTests(unittest.TestCase):
         self.assertFalse(needs_defense(board, (candidate(board, "e4", -190, depth=5),)))
 
 
+    def test_multi_reply_perpetual_check_is_proven_automatically(self):
+        # 1. Qg5+ forces Black between Kf8 and Kh8 (2 replies), then 2. Qd8+ Kg7 3. Qg5+ proves perpetual.
+        board = chess.Board("8/5pkp/8/3Q4/8/1q6/2r5/K7 w - - 0 1")
+        losing = (candidate(board, "Qd1", -700),)
+        stockfish = Mock()
+        report = analyze_defense(stockfish, board, losing, Event())
+        first = report.options[0]
+        self.assertEqual(first.review.san, "Qg5+")
+        self.assertGreaterEqual(first.priority, 4)
+        self.assertIn("کیش دائم", first.role)
+        self.assertEqual(report.score.pov(board.turn).score(), 0)
+        stockfish.analyse.assert_not_called()
+
+    def test_mad_rook_forced_stalemate_sequence_overrides_losing_line(self):
+        # 1. Re8+ Kh7 2. Rh8+ Kxh8 is an unavoidable stalemate even when baseline only lists a losing move.
+        board = chess.Board("7k/5p2/5Pp1/8/8/7p/5q1P/4R2K w - - 0 1")
+        losing = (candidate(board, "Rg1", engine.Mate(-1)),)
+        stockfish = Mock()
+        report = analyze_defense(stockfish, board, losing, Event())
+        first = report.options[0]
+        self.assertEqual(first.review.san, "Re8+")
+        self.assertEqual(first.priority, 4)
+        self.assertEqual(first.role, "مساوی قطعی")
+        self.assertIn("پات", first.reason)
+        stockfish.analyse.assert_not_called()
+
+    def test_hopeless_position_prefers_stalemate_trap_and_last_pawn_clear(self):
+        # Down -600, a stalemate trap (-710 if avoided) is practically superior to passively losing (-600).
+        board = chess.Board(TRAP)
+        controls = (candidate(board, "Re2", -600), candidate(board, "Rb1", -620))
+        trap = candidate(board, "Re3+ Kh4", -710)
+        stockfish = Mock()
+        stockfish.analyse.side_effect = [(trap,), (controls[0], controls[1], trap)]
+        report = analyze_defense(stockfish, board, controls, Event())
+        self.assertEqual(report.options[0].review.san, "Re3+")
+        self.assertEqual(report.options[0].role, "دام پات")
+
+        # Clearing the opponent's last pawn in a hopeless endgame gets promoted over passive waiting.
+        endgame = chess.Board("8/8/4k3/4p3/8/3N4/2r5/4K3 w - - 0 1")
+        passive = (candidate(endgame, "Kd1", -460), candidate(endgame, "Nb4", -480))
+        clear = candidate(endgame, "Nxe5", -520)
+        stockfish = Mock()
+        stockfish.analyse.side_effect = [(clear,), (passive[0], passive[1], clear)]
+        report = analyze_defense(stockfish, endgame, passive, Event())
+        self.assertEqual(report.options[0].review.san, "Nxe5")
+        self.assertEqual(report.options[0].role, "پاک‌کردن آخرین پیادهٔ حریف")
+
+    def test_check_pressure_and_initiative_both_pivot_to_draw_survival_when_hopeless(self):
+        from pathlib import Path
+        from unittest.mock import patch as mock_patch
+        from chess_analyzer.check_pressure import CHECK_PRESSURE, INITIATIVE_PLAN
+        from chess_analyzer.session import AnalysisSession
+
+        board = chess.Board(STALEMATE)
+        losing = (candidate(board, "Ke6", -650),)
+        defense = analyze_defense(Mock(), board, losing, Event())
+        with mock_patch("chess_analyzer.session.AnalysisWorker"):
+            session = AnalysisSession(Path("."))
+            session.worker.forecast.lookup.return_value = None
+            for plan in (CHECK_PRESSURE, INITIATIVE_PLAN):
+                session._install_main_line(board, (), "test", cursor=0)
+                session.creative_plan_value.set(plan)
+                session._preferences_changed(None)
+                session.lines = losing
+                session.analysis_status = "ready"
+                session.defense_result = defense
+                session._draw_lines()
+                self.assertTrue(session.card_rows, f"Expected survival card for {plan}")
+                self.assertEqual(session.card_rows[0]["san"], "Rxg7")
+            session.close()
+
+
 if __name__ == "__main__":
     unittest.main()

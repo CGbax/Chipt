@@ -880,6 +880,11 @@ class AnalysisSession:
 
     def _band_changed(self, _event):
         self.manual_selection = False
+        if (self._creative_plan() == INITIATIVE_PLAN
+                and not self.fair_play_active and not self._outcome()):
+            current_elo = self._target_elo()
+            if self.plan_result is None or self.plan_result.target_elo != current_elo:
+                self._submit_analysis(tactical=self.tactical_status == "running")
         self._draw_lines()
         self._draw_played()
         self._render(cards_changed=True)
@@ -1166,7 +1171,7 @@ class AnalysisSession:
         return tuple(cards[:CARD_COUNT])
 
     def _target_elo(self) -> int | None:
-        return _band_target_elo(self._publish_phone_state())
+        return _band_target_elo(self.band_by_label.get(self.band_value.get()))
 
     def _initiative_moves(self, moves, band):
         board = self.board
@@ -1204,7 +1209,8 @@ class AnalysisSession:
                            and control.depth + int(current is None) >= live_depth)
             quality_anchor = control.score.pov(board.turn) if use_control else anchor
             speculative = bool(option and option.speculative)
-            elo_choice = bool(option and option.elo_matched)
+            elo_choice = bool(option and option.elo_matched and (
+                report is None or report.target_elo is None or report.target_elo == _band_target_elo(band)))
             conditional_trap = bool(option and option.conditional)
             if (review.label == "Blunder" or (not speculative and not elo_choice and not conditional_trap and review.label == "Mistake")
                     or (move in refuted and not proven and not speculative)
@@ -1302,9 +1308,14 @@ class AnalysisSession:
             defenses = tuple(option for option in ordered_defenses(board, self.defense_result, band)
                              if board.is_legal(option.review.move) and (not openings or option.review.move in openings))
             has_exact_save = anchor_cp < -50 and any(option.priority >= 4 for option in defenses)
-            has_forcing_attack = any((card.plan and card.plan.sacrifice_ply in (0, None))
-                                     or (card.review.score.pov(board.turn).mate() or 0) > 0 for card in ordered)
-            deep_pressure = (anchor.mate() or 0) < 0 or anchor_cp < -220
+            deep_pressure = (anchor.mate() or 0) < 0 or anchor_cp <= -220
+            has_forcing_attack = any(
+                (card.review.score.pov(board.turn).mate() or 0) > 0
+                or (card.plan and card.plan.sacrifice_ply in (0, None)
+                    and not card.plan.speculative
+                    and (not deep_pressure or card.review.score.pov(board.turn).score(mate_score=10000) >= -120))
+                for card in ordered
+            )
             if defenses and (not ordered or has_exact_save or (deep_pressure and not has_forcing_attack)):
                 return tuple(DisplayMove(option.review.move, option.review, (ENGINE_SOURCE,),
                                          defense=replace(option, role=f"بازگشت به دفاع فعال · {option.role}"))
@@ -1712,6 +1723,31 @@ class AnalysisSession:
         self.assessment_cache = state, assessment, local
         return assessment, local
 
+    def _survival_override_for_pressure(self, moves, band):
+        if not self.defense_result:
+            return moves
+        board = self.board
+        allowed = {item.move for item in self.opening_options} if self._chosen_opening() != FREE_OPENING else set()
+        defenses = tuple(option for option in ordered_defenses(board, self.defense_result, band)
+                         if board.is_legal(option.review.move) and (not allowed or option.review.move in allowed))
+        if not defenses:
+            return moves
+        if any(card.mate_in or (card.review and (card.review.score.pov(board.turn).mate() or 0) > 0) for card in moves):
+            return moves
+        if any(card.pressure and card.pressure.proven for card in moves):
+            return moves
+        anchor = max((line.score.pov(board.turn) for line in self.lines),
+                     default=self.defense_result.score.pov(board.turn))
+        anchor_cp = anchor.score(mate_score=10000)
+        has_exact_save = anchor_cp < -50 and any(option.priority >= 4 for option in defenses)
+        deep_pressure = (anchor.mate() or 0) < 0 or anchor_cp <= -220
+        has_recovery = any(card.review and card.review.score.pov(board.turn).score(mate_score=10000) >= -120 for card in moves)
+        if not moves or has_exact_save or (deep_pressure and not has_recovery):
+            return tuple(DisplayMove(option.review.move, option.review, (ENGINE_SOURCE,),
+                                     defense=replace(option, role=f"دفاع برای مساوی · {option.role}"))
+                         for option in defenses[:CARD_COUNT])
+        return moves
+
     def _draw_lines(self):
         band = self.band_by_label[self.band_value.get()]
         has_analysis = self.analysis_status in ("refining", "ready")
@@ -1724,7 +1760,7 @@ class AnalysisSession:
             moves = self._with_brilliant(self._with_style_plan(mates, band))
         elif plan == CHECK_PRESSURE:
             self.tactical_moves = set()
-            moves = self._with_brilliant(self._check_pressure_moves(band))
+            moves = self._with_brilliant(self._survival_override_for_pressure(self._check_pressure_moves(band), band))
         else:
             moves = self._candidate_moves(local)
             if not self.quick_mates:

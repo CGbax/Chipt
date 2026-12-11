@@ -977,7 +977,7 @@ def test_tc18d_berserk_arbiter_winning_conversion_and_elo_priority():
     nd5 = board.parse_san("Nd5")
     after = board.copy()
     after.push(nd5)
-    r1 = replace(candidate(after, "exd5 exd5 f5", 130), depth=14)
+    r1 = replace(candidate(after, "exd5 exd5 f5", 75), depth=14)
     r2 = replace(candidate(after, "Re8 Qh5", -210), depth=14)
     r3 = replace(candidate(after, "Bd8 Qh5", -280), depth=14)
     engine = Mock()
@@ -990,13 +990,14 @@ def test_tc18d_berserk_arbiter_winning_conversion_and_elo_priority():
     ]
     scout = Mock()
     scout.analyse.side_effect = [
-        (replace(candidate(board, "Nd5 exd5", -130), depth=10),),
+        (replace(candidate(board, "Nd5 exd5", -75), depth=10),),
         (r2, r1),
     ]
     survey = ScoutLines("Berserk-Test", (quiet,))
     intents = _intentions(board, Event(), anchor_cp=60)
     hits = search_dark_forest(engine, scout, board, (quiet,), quiet, intents, Event(), survey=survey)
     assert hits and hits[0].review.move == nd5 and hits[0].berserk_fooled
+    assert hits[0].review.label == "Mistake"
     assert "برزرک" in hits[0].reason
 
     # 2. Winning-position ranking (>= 350cp) prevents sloppy Inaccuracy outranking Best
@@ -1029,3 +1030,61 @@ def test_tc18d_berserk_arbiter_winning_conversion_and_elo_priority():
     rep_sac = PlanReport(INITIATIVE_PLAN, (elo_opt, tal_opt))
     rows_sac, _ = rendered(board, (quiet, candidate(board, "Na4", 10)), rep_sac, INITIATIVE_PLAN)
     assert rows_sac and rows_sac[0]["san"] == "Nd5"
+
+
+def test_tc18e_elo_wiring_plan_cache_and_berserk_direct_verification():
+    from unittest.mock import patch as mock_patch
+    from chess_analyzer.dark_forest import _berserk_arbiter
+    from chess_analyzer.session import AnalysisSession, _band_target_elo
+    from chess_analyzer.style_search import preview_plan
+
+    # 4.1: Elo band reaches Job.target_elo and changing band in INITIATIVE_PLAN resubmits
+    with mock_patch("chess_analyzer.session.AnalysisWorker") as worker_cls:
+        worker_cls.return_value.forecast.lookup.return_value = None
+        session = AnalysisSession(ROOT)
+        try:
+            session._position_changed()
+            session.creative_plan_value.set(INITIATIVE_PLAN)
+            session._preferences_changed(None)
+            for label, expected in (("800–1000", 900), ("1800–2000", 1900)):
+                session.band_value.set(label)
+                before = session.worker.submit.call_count
+                session._band_changed(None)
+                assert session.worker.submit.call_count == before + 1
+                sent_job = session.worker.submit.call_args.args[0]
+                assert sent_job.target_elo == expected == _band_target_elo(session.band_by_label[label])
+        finally:
+            session.close()
+
+    # 4.2: Plan cache written with (pos, style, target_elo) is read by _continuation and _plan_evidence
+    parent = position("e4 e5")
+    child = position("e4 e5 Nf3 Nc6")
+    parent_line = candidate(parent, "Nf3 Nc6 Bc4", 50)
+    child_line = candidate(child, "Bc4 Bc5", 40)
+    worker = AnalysisWorker.__new__(AnalysisWorker)
+    key = worker._key(parent)
+    worker._cache = {key: (parent_line,)}
+    worker._preview_cache = {}
+    worker._plan_previews = {}
+    report = preview_plan(parent, (parent_line,), INITIATIVE_PLAN, Event())
+    for cache_key in ((key, INITIATIVE_PLAN), (key, INITIATIVE_PLAN, None), (key, INITIATIVE_PLAN, 1500)):
+        worker._plans = {cache_key: report}
+        hint = worker._continuation(child, INITIATIVE_PLAN, lines=(child_line,), target_elo=1500)
+        assert hint is not None and child.san(hint.exact_move) == "Bc4"
+
+    # 4.3: Unevaluated off-list Berserk reply is never assumed fooled without direct Stockfish verification
+    after = position("e4")
+    scout = Mock()
+    scout.analyse.return_value = (replace(candidate(after, "c6", 0), depth=11),)
+    sf_replies = (candidate(after, "e5", 0), candidate(after, "c5", -130))
+    verdict_no_engine = _berserk_arbiter(scout, after, chess.WHITE, sf_replies, {}, 0, 0, 1.0, Event())
+    assert verdict_no_engine[0] is False
+
+    sf_mock = Mock()
+    sf_mock.analyse.return_value = (replace(candidate(after, "c6", -15), depth=13),)
+    verdict_sound = _berserk_arbiter(scout, after, chess.WHITE, sf_replies, {}, 0, 0, 1.0, Event(), engine=sf_mock)
+    assert verdict_sound[0] is False
+
+    sf_mock.analyse.return_value = (replace(candidate(after, "c6", -120), depth=13),)
+    verdict_refuted = _berserk_arbiter(scout, after, chess.WHITE, sf_replies, {}, 0, 0, 1.0, Event(), engine=sf_mock)
+    assert verdict_refuted[0] is True
