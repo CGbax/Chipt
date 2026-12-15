@@ -1,2 +1,4 @@
 chess==1.11.2
 qrcode==8.2
+Pillow>=11.2,<14
+numpy>=1.26,<3

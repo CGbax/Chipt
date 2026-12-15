@@ -133,7 +133,7 @@ class _Preference:
 
 
 class AnalysisSession:
-    def __init__(self, app_dir, *, phone_only=False):
+    def __init__(self, app_dir, *, phone_only=False, screen_sync=None):
         self.phone_only = phone_only
         self.app_dir = app_dir
         self.worker = AnalysisWorker(app_dir)
@@ -205,6 +205,9 @@ class AnalysisSession:
         self.api_request = 0
         self.api_result = BrilliantResult("idle", "")
         self.stop_at = None
+        self.screen_sync = screen_sync
+        self._screen_move = False
+        self.screen_turn_pending = False
 
     def _render(self, *, position_changed=False, cards_changed=False):
         """The phone-only host publishes this model directly, without desktop widgets."""
@@ -229,6 +232,8 @@ class AnalysisSession:
     def close(self):
         if not self.closing:
             self.closing = True
+            if self.screen_sync is not None:
+                self.screen_sync.close()
             self.stop_phone()
             self.worker.close()
             if self.api_worker:
@@ -379,6 +384,8 @@ class AnalysisSession:
         return True
 
     def _submit_analysis(self, *, tactical=False, verified_played=None):
+        if self.screen_turn_pending:
+            return
         self.analysis_revision += 1
         self.plan_error = None
         self.analysis_style = self.style_value.get()
@@ -398,7 +405,8 @@ class AnalysisSession:
         self._set_tactical_scan(self.tactical_status != "running")
 
     def _set_tactical_scan(self, enabled):
-        if self.fair_play_active or self._outcome() or enabled == (self.tactical_status == "running"):
+        if (self.fair_play_active or self.screen_turn_pending or self._outcome()
+                or enabled == (self.tactical_status == "running")):
             return
         if enabled:
             self._set_tactical_status("running", "در حال بررسی حرکت‌های بیشتر…")
@@ -434,6 +442,11 @@ class AnalysisSession:
         self.phone_bridge.publish({
             "version": self.phone_version, "revision": self.revision,
             "phone_only": self.phone_only, "host_stopping": self.stop_at is not None,
+            "screen_sync": {
+                "mode": self.screen_sync.mode, "active": self.screen_sync.active,
+                "message": self.screen_sync.message, "flipped": self.screen_sync.flipped,
+                "pending_turn": self.screen_turn_pending,
+            } if self.screen_sync is not None and not self.fair_play_active else None,
             "brilliant": {
                 "configured": bool(self.api_key), "available": self._brilliant_ready(),
                 "status": self.api_result.status, "message": self._brilliant_message(),
@@ -441,7 +454,7 @@ class AnalysisSession:
             "board": {chess.square_name(square): piece.symbol() for square, piece in self.board.piece_map().items()},
             "turn": "white" if self.board.turn else "black", "turn_label": self.turn_caption,
             "fullmove_number": self.board.fullmove_number,
-            "legal_moves": [] if self.fair_play_active or self._outcome()
+            "legal_moves": [] if self.fair_play_active or self.screen_turn_pending or self._outcome()
             else [move.uci() for move in self.board.legal_moves],
             "last_move": last_move, "candidates": self.card_rows, "band": self.band_value.get(),
             "bands": [] if self.fair_play_active else list(self.band_by_label),
@@ -474,21 +487,42 @@ class AnalysisSession:
         })
 
     def _apply_phone_action(self, payload):
+        action = payload.get("action")
         previous_revision = payload.get("revision")
-        if type(previous_revision) is not int or previous_revision != self.revision:
+        if type(previous_revision) is not int or (
+                previous_revision != self.revision and action not in ("screen_stop", "stop_host")):
             return 409, {"error": "موقعیت صفحه تغییر کرده است.", "state": self.phone_bridge.snapshot()}
 
-        action = payload.get("action")
         if self.stop_at is not None:
             return 503, {"error": "میزبان در حال توقف است."}
         if action == "stop_host" and self.phone_only:
             # Give the HTTP thread time to send the acknowledgement before closing its socket.
+            if self.screen_sync is not None:
+                self.screen_sync.stop()
             self.stop_at = monotonic() + 0.3
             self._publish_phone_state()
             return 200, {"state": self.phone_bridge.snapshot()}
         if self.fair_play_active and action not in ("undo", "redo", "reset"):
             return 422, {"error": "بازبینی در حال مرور حرکت‌های ثبت‌شده است."}
-        if action == "move":
+        if action in ("screen_start", "screen_stop"):
+            if self.screen_sync is None:
+                return 422, {"error": "خواندن صفحه در حالت فقط گوشی در دسترس است."}
+            if action == "screen_start":
+                self.screen_sync.begin(unknown_turn=self.screen_turn_pending)
+            else:
+                self.screen_sync.stop()
+            self._publish_phone_state()
+        elif action == "screen_turn":
+            side = payload.get("side")
+            if self.screen_sync is None or not self.screen_turn_pending or side not in ("white", "black"):
+                return 422, {"error": "نوبت در موقعیت فعلی نیاز به تعیین ندارد."}
+            board = self.board.copy(stack=False)
+            board.turn = side == "white"
+            if not board.is_valid():
+                return 422, {"error": "این نوبت با چیدمان مهره‌ها سازگار نیست."}
+            self.screen_sync.resolve_turn()
+            self._apply_screen_update(board, (), pending_turn=False)
+        elif action == "move":
             uci = payload.get("uci")
             if not isinstance(uci, str) or len(uci) not in (4, 5):
                 return 422, {"error": "حرکت معتبر نیست."}
@@ -496,7 +530,7 @@ class AnalysisSession:
                 move = chess.Move.from_uci(uci)
             except ValueError:
                 return 422, {"error": "حرکت معتبر نیست."}
-            if self._outcome() or not self.board.is_legal(move):
+            if self.screen_turn_pending or self._outcome() or not self.board.is_legal(move):
                 return 422, {"error": "این حرکت در موقعیت فعلی قانونی نیست."}
             self._play(move, input_channel="رابط گوشی")
         elif action == "claim_draw":
@@ -566,6 +600,8 @@ class AnalysisSession:
         return 200, {"state": self.phone_bridge.snapshot()}
 
     def _position_changed(self, *, verified_played=None):
+        if not self._screen_move:
+            self.screen_turn_pending = False
         self.revision += 1
         self._cancel_brilliant()
         retained_grade = self.played_review if self.claimed_draw is not None else verified_played
@@ -585,8 +621,13 @@ class AnalysisSession:
         self.plan_error = None
         self._set_tactical_status("idle")
         last_move = self.board.peek() if self.board.move_stack else None
-        outcome = self._outcome()
-        interactive = outcome is None and not self.fair_play_active
+        outcome = None if self.screen_turn_pending else self._outcome()
+        if self.screen_sync is not None and self.screen_sync.active:
+            if outcome:
+                self.screen_sync.stop("بازی پایان یافت.")
+            elif not self._screen_move:
+                self.screen_sync.stop("موقعیت دستی تغییر کرد. برای ادامهٔ خواندن صفحه، دوباره شروع کن.")
+        interactive = outcome is None and not self.fair_play_active and not self.screen_turn_pending
         self.mate_matches = matching_examples(self.board) if interactive else ()
         self.attack_lines = attacking_examples(self.board) if interactive else ()
         self.mating_examples = mating_examples(self.board, lines=self.attack_lines) if interactive else ()
@@ -594,15 +635,19 @@ class AnalysisSession:
                                                if len(line.moves) == 1 and line.example.ends_in_mate))
         self.claimable = draw_claims(self.board) if interactive else ()
         self._update_opening_options()
-        self.analysis_status = "terminal" if outcome else "pending"
+        self.analysis_status = "screen_turn" if self.screen_turn_pending else "terminal" if outcome else "pending"
         self.comparison_available = False
         self.engine_error = None
         side = "سفید" if self.board.turn else "سیاه"
-        if outcome:
+        if self.screen_turn_pending:
+            self.turn_caption = "نوبت هنوز مشخص نیست"
+        elif outcome:
             self.turn_caption = "مساوی" if outcome.winner is None else ("برد سفید" if outcome.winner else "برد سیاه")
         else:
             self.turn_caption = f"نوبت {side}" + ("  ·  کیش" if self.board.is_check() else "")
-        if self.claimed_draw is not None:
+        if self.screen_turn_pending:
+            self.analysis_label = "تحلیل پس از مشخص‌شدن نوبت شروع می‌شود."
+        elif self.claimed_draw is not None:
             claim = self.claimed_draw
             intended = f" · با اعلام {self.board.san(claim.move)}" if claim.move else ""
             self.analysis_label = f"مساوی ثبت شد · {claim.name}{intended}"
@@ -632,7 +677,7 @@ class AnalysisSession:
         if self.fair_play_active:
             self.analysis_status = "fair_play"
             self._draw_fair_play()
-        elif self.claimed_draw is not None:
+        elif self.claimed_draw is not None or self.screen_turn_pending:
             self.analysis_revision += 1
             self.worker.cancel()
         else:
@@ -695,10 +740,37 @@ class AnalysisSession:
                              survey=report.survey if report.survey.name else previous.survey)
         self.plan_result = report
 
+    def _apply_screen_update(self, position, moves, *, pending_turn):
+        channel = "خواندن صفحهٔ کامپیوتر"
+        self._screen_move = True
+        try:
+            old_pending = self.screen_turn_pending
+            self.screen_turn_pending = pending_turn
+            if position is not None:
+                self._install_main_line(position, (), channel)
+            elif old_pending and not moves:
+                self._position_changed()
+            for move in moves:
+                self._play(move, input_channel=channel)
+        finally:
+            self._screen_move = False
+
+    def _poll_screen(self):
+        screen = self.screen_sync
+        if screen is None or not screen.active:
+            return False
+        previous = screen.mode, screen.message
+        update = screen.poll(self.board)
+        if update is not None:
+            self._apply_screen_update(update.position, update.moves, pending_turn=update.pending_turn)
+            return False
+        return previous != (screen.mode, screen.message)
+
     def poll(self):
         if self.phone_bridge is not None:
             self.phone_bridge.process_actions(self._apply_phone_action)
-        changed = redraw_lines = self._poll_brilliant()
+        redraw_lines = self._poll_brilliant()
+        changed = self._poll_screen() or redraw_lines
         while True:
             try:
                 revision, kind, payload = self.worker.events.get_nowait()
@@ -1830,6 +1902,11 @@ class AnalysisSession:
         return moves
 
     def _draw_lines(self):
+        if self.screen_turn_pending:
+            self.display_moves = self.arrows = ()
+            self.card_rows = []
+            self.pressure_label = ""
+            return
         band = self.band_by_label[self.band_value.get()]
         has_analysis = self.analysis_status in ("refining", "ready")
         assessment, local = self._assess_lines(has_analysis)

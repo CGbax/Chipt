@@ -14,4 +14,5 @@ __pycache__/
 /apply_chipt_fixes.py
 /engine/**
 !/engine/README.md
-
+/*.zip
+/*.z01

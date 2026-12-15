@@ -401,6 +401,19 @@ function renderControls() {
   const stopHost = byId("stop-host");
   stopHost.hidden = !state?.phone_only;
   stopHost.disabled = !connected || submitting || state?.host_stopping;
+  const screen = state?.screen_sync;
+  const screenStart = byId("screen-start");
+  byId("screen-controls").hidden = !screen;
+  screenStart.disabled = !screen || !connected || submitting || state?.host_stopping;
+  screenStart.setAttribute("aria-pressed", String(Boolean(screen?.active)));
+  for (const side of ["white", "black"]) {
+    const turn = byId(`screen-turn-${side}`);
+    turn.hidden = !screen?.pending_turn;
+    turn.disabled = screenStart.disabled;
+  }
+  updateText(screenStart, screen?.active ? "توقف اسکن" : "اسکن خودکار صفحه");
+  updateText(byId("screen-status"), screen?.message
+    || "صفحهٔ شطرنج روی کامپیوتر پیدا می‌شود و حرکت‌ها به اینجا می‌آیند.");
   const cloud = state?.brilliant;
   const brilliant = byId("search-brilliant");
   const busy = cloud?.status === "requesting" || cloud?.status === "verifying";
@@ -533,7 +546,8 @@ async function poll() {
     const phase = state?.brilliant?.status;
     const analysing = connected && (state?.analysis_status === "pending" || state?.analysis_status === "refining"
       || phase === "requesting" || phase === "verifying");
-    if (!linkExpired && !state?.host_stopping) setTimeout(poll, document.hidden ? 1500 : analysing ? 180 : 450);
+    const interval = state?.screen_sync?.active ? 120 : analysing ? 180 : 450;
+    if (!linkExpired && !state?.host_stopping) setTimeout(poll, document.hidden ? 1500 : interval);
   }
 }
 
@@ -666,6 +680,12 @@ creativePlan.addEventListener("change", () => perform("preferences", { creative_
 opening.addEventListener("change", () => perform("preferences", { opening: opening.value }));
 whiteOpening.addEventListener("change", () => perform("preferences", { white_opening: whiteOpening.value }));
 newGame.addEventListener("click", () => perform("reset"));
+byId("screen-start").addEventListener("click", () => {
+  perform(state?.screen_sync?.active ? "screen_stop" : "screen_start");
+});
+for (const side of ["white", "black"]) {
+  byId(`screen-turn-${side}`).addEventListener("click", () => perform("screen_turn", { side }));
+}
 byId("search-brilliant").addEventListener("click", () => {
   const phase = state?.brilliant?.status;
   perform(phase === "requesting" || phase === "verifying" ? "cancel_brilliant" : "brilliant");

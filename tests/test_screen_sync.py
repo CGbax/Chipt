@@ -1,0 +1,284 @@
+"""Screen input must confirm stable, legal moves before changing the board."""
+
+from pathlib import Path
+from queue import SimpleQueue
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+import chess
+from PIL import Image, ImageDraw
+
+from chess_analyzer.phone import PhoneBridge
+from chess_analyzer.screen_sync import BoardTracker, ScreenSync, ScreenUpdate, _find_region
+from chess_analyzer.session import AnalysisSession
+
+
+def image(board, *, flipped=False, highlight=(), badge=None):
+    frame = Image.new("RGB", (480, 480))
+    draw = ImageDraw.Draw(frame)
+    for square in chess.SQUARES:
+        file, rank = chess.square_file(square), chess.square_rank(square)
+        column, row = (7 - file, rank) if flipped else (file, 7 - rank)
+        x, y = 60 * column, 60 * row
+        shade = ((225, 195, 160), (139, 94, 65))[(column + row) % 2]
+        if square in highlight:
+            shade = ((203, 202, 107), (123, 130, 62))[(column + row) % 2]
+        draw.rectangle((x, y, x + 59, y + 59), fill=shade)
+        piece = board.piece_at(square)
+        if piece is None:
+            continue
+        ink = (250, 250, 245) if piece.color else (30, 30, 33)
+        draw.rectangle((x + 20, y + 35, x + 40, y + 47), fill=ink)
+        heights = {
+            chess.PAWN: [9, 13, 16, 13, 9], chess.KNIGHT: [22, 24, 23, 16, 4],
+            chess.BISHOP: [5, 15, 25, 16, 5], chess.ROOK: [24, 11, 24, 11, 24],
+            chess.QUEEN: [23, 16, 28, 16, 23], chess.KING: [9, 9, 28, 9, 9],
+        }
+        for column, height in enumerate(heights[piece.piece_type]):
+            draw.rectangle((x + 14 + column * 7, y + 38 - height, x + 20 + column * 7, y + 38), fill=ink)
+        if square == badge:
+            draw.ellipse((x + 41, y + 2, x + 58, y + 19), fill="#293566", outline="white")
+    return frame
+
+
+class BoardTrackerTests(TestCase):
+    def assert_detected(self, board, san, *, flipped=False):
+        tracker = BoardTracker(flipped=flipped)
+        self.assertTrue(tracker.calibrate(image(board, flipped=flipped), board))
+        after = board.copy()
+        move = after.push_san(san)
+        frame = image(after, flipped=flipped, highlight=(move.from_square, move.to_square))
+        self.assertEqual(tracker.observe(frame, board), (None, True))
+        self.assertEqual(tracker.observe(frame, board), (move, True))
+        self.assertEqual(tracker.observe(frame, after), (None, True))
+
+    def test_white_and_black_moves_with_highlights_on_a_flipped_board(self):
+        board = chess.Board()
+        tracker = BoardTracker(flipped=True)
+        self.assertTrue(tracker.calibrate(image(board, flipped=True), board))
+        for san in ("e4", "e5", "Nf3", "Nc6", "Bb5", "a6", "Bxc6"):
+            move = board.parse_san(san)
+            after = board.copy()
+            after.push(move)
+            frame = image(after, flipped=True, highlight=(move.from_square, move.to_square), badge=move.to_square)
+            self.assertEqual(tracker.observe(frame, board), (None, True))
+            self.assertEqual(tracker.observe(frame, board), (move, True))
+            board.push(move)
+
+    def test_castling_en_passant_and_promotion(self):
+        cases = (
+            ("r3k2r/pppp1ppp/2n5/4p3/4P3/2N5/PPPP1PPP/R3K2R w KQkq - 0 5", "O-O"),
+            ("rnbqkb1r/ppp1p1pp/7n/3pPp2/8/8/PPPP1PPP/RNBQKBNR w KQkq d6 0 4", "exd6"),
+            ("1n6/P3k3/8/8/8/8/4K3/RNBQ1B2 w - - 0 1", "a8=N"),
+        )
+        for fen, san in cases:
+            with self.subTest(san=san):
+                self.assert_detected(chess.Board(fen), san)
+
+    def test_bad_calibration_and_multiple_moves_are_never_committed(self):
+        board = chess.Board()
+        wrong = board.copy()
+        wrong.push_san("e4")
+        tracker = BoardTracker()
+        self.assertFalse(tracker.calibrate(image(wrong), board))
+        self.assertTrue(tracker.calibrate(image(board), board))
+        wrong.push_san("e5")
+        for _ in range(3):
+            self.assertEqual(tracker.observe(image(wrong), board), (None, False))
+        self.assertEqual(tracker.observe(image(board, highlight=(chess.B1, chess.E4)), board), (None, True))
+
+    def test_move_dots_on_other_squares_do_not_block_a_legal_move(self):
+        board = chess.Board()
+        tracker = BoardTracker()
+        self.assertTrue(tracker.calibrate(image(board), board))
+        after = board.copy()
+        move = after.push_san("e4")
+        frame = image(after, highlight=(move.from_square, move.to_square))
+        draw = ImageDraw.Draw(frame)
+        for square in (chess.C3, chess.D3, chess.F3, chess.G3):
+            x = chess.square_file(square) * 60 + 30
+            y = (7 - chess.square_rank(square)) * 60 + 30
+            draw.ellipse((x - 8, y - 8, x + 8, y + 8), fill="#666655")
+        self.assertEqual(tracker.observe(frame, board), (None, True))
+        self.assertEqual(tracker.observe(frame, board), (move, True))
+
+    def test_promotion_waits_when_the_piece_set_is_incomplete(self):
+        board = chess.Board("1n6/P3k3/8/8/8/8/4K3/1NBQ1B2 w - - 0 1")
+        tracker = BoardTracker()
+        self.assertTrue(tracker.calibrate(image(board), board))
+        after = board.copy()
+        after.push_san("a8=R")
+        self.assertEqual(tracker.observe(image(after), board), (None, False))
+        self.assertEqual(tracker.observe(image(after), board), (None, False))
+
+    def test_crop_snaps_to_edges_after_a_rough_drag(self):
+        board = chess.Board()
+        frame = Image.new("RGB", (630, 600), "#171717")
+        frame.paste(image(board), (72, 58))
+        tracker = BoardTracker()
+        rough = (59, 49, 561, 550)
+        region = _find_region(frame, rough)
+        self.assertIsNotNone(region)
+        self.assertTrue(tracker.calibrate(frame.crop(region), board))
+        self.assertTrue(all(abs(a - b) <= 2 for a, b in zip(region, (72, 58, 552, 538))))
+        move = board.parse_san("e4")
+        after = board.copy()
+        after.push(move)
+        frame.paste(image(after), (72, 58))
+        self.assertEqual(tracker.observe(frame.crop(region), board), (None, True))
+        self.assertEqual(tracker.observe(frame.crop(region), board), (move, True))
+
+    def test_grid_is_found_when_both_drag_corners_are_shifted(self):
+        board = chess.Board()
+        board.push_san("e4")
+        board.push_san("e5")
+        frame = Image.new("RGB", (650, 615), "#212121")
+        draw = ImageDraw.Draw(frame)
+        draw.rectangle((56, 70, 72, 549), fill="#edece0")
+        frame.paste(image(board, highlight=(chess.E7, chess.E5)), (75, 70))
+        tracker = BoardTracker()
+        region = _find_region(frame, (112, 103, 592, 583))
+        self.assertIsNotNone(region)
+        self.assertTrue(tracker.calibrate(frame.crop(region), board))
+        self.assertLessEqual(max(abs(a - b) for a, b in zip(region, (75, 70, 555, 550))), 2)
+
+    def test_calibration_corrects_reversed_orientation_when_colors_are_clear(self):
+        board = chess.Board()
+        tracker = BoardTracker()
+        self.assertTrue(tracker.calibrate(image(board, flipped=True), board))
+        self.assertTrue(tracker.flipped)
+        after = board.copy()
+        move = after.push_san("e4")
+        frame = image(after, flipped=True, highlight=(move.from_square, move.to_square))
+        self.assertEqual(tracker.observe(frame, board), (None, True))
+        self.assertEqual(tracker.observe(frame, board), (move, True))
+
+
+class AutomaticScreenTests(TestCase):
+    @staticmethod
+    def desktop(board, *, origin=(133, 87), flipped=False):
+        screen = Image.new("RGB", (1150, 795), "#29252a")
+        screen.paste(image(board, flipped=flipped), origin)
+        return screen
+
+    def test_scans_and_tracks_both_colors_after_the_board_moves(self):
+        starting = chess.Board()
+        screen = self.desktop(starting, flipped=True)
+        sync = ScreenSync()
+        self.addCleanup(sync.close)
+        sync.begin()
+        self.assertIsNone(sync._consume_frame(screen, starting))
+        self.assertIsNone(sync._consume_frame(screen, starting))
+        self.assertEqual(sync.mode, "watching")
+        self.assertTrue(sync.flipped)
+        self.assertLessEqual(max(abs(a - b) for a, b in zip(sync.region, (133, 87, 613, 567))), 2)
+
+        after = starting.copy()
+        move = after.push_san("e4")
+        moved = self.desktop(after, origin=(550, 213), flipped=True)
+        for _ in range(3):
+            self.assertIsNone(sync._consume_frame(moved, starting))
+        self.assertEqual(sync._consume_frame(moved, starting).moves, (move,))
+        self.assertIn("e4", sync.message)
+
+    def test_recovers_two_missed_plies_only_when_the_line_is_unique(self):
+        before = chess.Board()
+        sync = ScreenSync()
+        self.addCleanup(sync.close)
+        sync.begin()
+        for _ in range(2):
+            sync._consume_frame(self.desktop(before), before)
+        after = before.copy()
+        moves = tuple(after.push_san(san) for san in ("e4", "e5"))
+        frame = self.desktop(after)
+        self.assertIsNone(sync._consume_frame(frame, before))
+        self.assertEqual(sync._consume_frame(frame, before).moves, moves)
+
+    def test_waits_when_two_comparable_boards_are_visible(self):
+        position = chess.Board()
+        frame = self.desktop(position)
+        frame.paste(image(position), (649, 212))
+        sync = ScreenSync()
+        self.addCleanup(sync.close)
+        sync.begin()
+        self.assertIsNone(sync._consume_frame(frame, position))
+        self.assertEqual(sync.mode, "searching")
+        self.assertIn("چند صفحه", sync.message)
+
+    def test_unknown_turn_is_resolved_by_the_first_legal_move(self):
+        initial = chess.Board()
+        for san in ("e4", "e5", "Nf3"):
+            initial.push_san(san)
+        pictured = self.desktop(initial)
+        # Feed the same visual classifier result as a supported piece set.
+        with patch("chess_analyzer.screen_sync.known_pieces", return_value=initial.piece_map()):
+            sync = ScreenSync()
+            self.addCleanup(sync.close)
+            sync.begin()
+            self.assertIsNone(sync._consume_frame(pictured, chess.Board()))
+            update = sync._consume_frame(pictured, chess.Board())
+        self.assertTrue(update.pending_turn)
+        self.assertEqual(update.position.board_fen(), initial.board_fen())
+        self.assertTrue(update.position.turn)
+        after = initial.copy()
+        move = after.push_san("Nc6")
+        frame = self.desktop(after)
+        self.assertIsNone(sync._consume_frame(frame, update.position))
+        result = sync._consume_frame(frame, update.position)
+        self.assertEqual(result.moves, (move,))
+        self.assertFalse(result.position.turn)
+        self.assertFalse(result.pending_turn)
+
+
+class PhoneScreenTests(TestCase):
+    def test_imported_diagram_waits_for_side_before_sending_analysis(self):
+        screen = Mock(mode="watching", active=True, message="", flipped=False)
+        with patch("chess_analyzer.session.AnalysisWorker") as worker:
+            worker.return_value.events = SimpleQueue()
+            session = AnalysisSession(Path("."), phone_only=True, screen_sync=screen)
+            session.phone_bridge = PhoneBridge()
+            try:
+                board = chess.Board()
+                board.push_san("e4")
+                board = board.copy(stack=False)
+                board.ep_square = None
+                board.castling_rights = 0
+                board.turn = chess.WHITE
+                session._apply_screen_update(board, (), pending_turn=True)
+                self.assertTrue(session.phone_bridge.snapshot()["screen_sync"]["pending_turn"])
+                self.assertEqual(session.phone_bridge.snapshot()["legal_moves"], [])
+                worker.return_value.submit.assert_not_called()
+                status, _ = session._apply_phone_action({"action": "screen_turn", "side": "black",
+                                                         "revision": session.revision})
+                self.assertEqual(status, 200)
+                screen.resolve_turn.assert_called_once()
+                self.assertEqual(session.phone_bridge.snapshot()["turn"], "black")
+                worker.return_value.submit.assert_called_once()
+            finally:
+                session.close()
+
+    def test_phone_source_and_start_stop_across_revisions(self):
+        screen = Mock(mode="idle", active=False, message="", flipped=True)
+        screen.poll.return_value = None
+        with patch("chess_analyzer.session.AnalysisWorker") as worker:
+            worker.return_value.events = SimpleQueue()
+            session = AnalysisSession(Path("."), phone_only=True, screen_sync=screen)
+            session.phone_bridge = PhoneBridge()
+            try:
+                session._position_changed()
+                old_rev = session.revision
+                status, _ = session._apply_phone_action({"action": "screen_start", "revision": old_rev})
+                self.assertEqual(status, 200)
+                screen.begin.assert_called_once_with(unknown_turn=False)
+                self.assertIs(session.phone_bridge.snapshot()["screen_sync"]["flipped"], True)
+                screen.active = True
+                screen.poll.return_value = ScreenUpdate(moves=(chess.Move.from_uci("e2e4"),))
+                session.poll()
+                self.assertEqual(session.board.peek().uci(), "e2e4")
+                self.assertIn("خواندن صفحهٔ کامپیوتر", session.phone_bridge.snapshot()["last_move"]["input_label"])
+                screen.stop.assert_not_called()
+                status, _ = session._apply_phone_action({"action": "screen_stop", "revision": old_rev})
+                self.assertEqual(status, 200)
+                screen.stop.assert_called_once()
+            finally:
+                session.close()

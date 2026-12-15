@@ -24,13 +24,20 @@ if errorlevel 1 goto failed
 
 :dependencies
 if not exist "%STUDIO_PYW%" goto failed
-"%STUDIO_PY%" -c "import tkinter, chess, qrcode" >nul 2>&1
-if errorlevel 1 (
-    "%STUDIO_PY%" -m pip --disable-pip-version-check install --no-cache-dir -r requirements.txt
-    if errorlevel 1 goto failed
-    "%STUDIO_PY%" -c "import tkinter, chess, qrcode"
-    if errorlevel 1 goto failed
+"%STUDIO_PY%" -c "import tkinter, chess, numpy, qrcode, PIL.ImageGrab" >nul 2>&1
+if not errorlevel 1 goto launch
+if exist "%~dp0wheels" (
+    "%STUDIO_PY%" -m pip --disable-pip-version-check install --no-index --find-links "%~dp0wheels" -r requirements.txt
+    if not errorlevel 1 goto verify
 )
+"%STUDIO_PY%" -m pip --disable-pip-version-check install --no-cache-dir -r requirements.txt
+if errorlevel 1 goto failed
+
+:verify
+"%STUDIO_PY%" -c "import tkinter, chess, numpy, qrcode, PIL.ImageGrab"
+if errorlevel 1 goto failed
+
+:launch
 start "" "%STUDIO_PYW%" "%~dp0main.py" --phone-only
 if errorlevel 1 goto failed
 exit /b 0

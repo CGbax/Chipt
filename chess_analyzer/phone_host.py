@@ -6,45 +6,49 @@ import tkinter as tk
 from tkinter import messagebox
 
 from .pairing import PairingDialog
+from .screen_sync import ScreenSync
 from .session import AnalysisSession
 
 
-def _pair(session):
-    window = tk.Tk()
-    window.withdraw()
+def _pair(session, window):
     connected = Event()
     try:
-        try:
-            urls = session.start_phone(connected=connected.set)
-        except (OSError, ValueError) as error:
-            messagebox.showerror("اتصال گوشی", str(error), parent=window)
-            return False
-        session._position_changed()
-        stopped = Event()
-        PairingDialog(window, urls, stopped.set, lambda: None, compact=True)
-        # Process Tk events only during pairing. Keep this loop and its
-        # widgets on the calling thread, with nothing scheduled afterward.
+        urls = session.start_phone(connected=connected.set)
+    except (OSError, ValueError) as error:
+        messagebox.showerror("اتصال گوشی", str(error), parent=window)
+        return False
+    session._position_changed()
+    stopped = Event()
+    dialog = PairingDialog(window, urls, stopped.set, lambda: None, compact=True)
+    try:
         while not (connected.is_set() or stopped.is_set() or session.stop_at is not None):
             window.update()
             session.poll()
             sleep(0.035)
         return connected.is_set() and not stopped.is_set()
     finally:
-        window.destroy()
+        if dialog.winfo_exists():
+            dialog.destroy()
+        # Flush the window removal before capturing the desktop underneath it.
+        window.update_idletasks()
 
 
 def run_phone_host(app_dir):
-    session = AnalysisSession(app_dir, phone_only=True)
+    window = tk.Tk()
+    window.withdraw()
     try:
-        if _pair(session):
-            # The Tk interpreter and pairing window are gone. Only the LAN
-            # server, session loop and on-demand engine processes remain.
-            while session.stop_at is None or monotonic() < session.stop_at:
-                session.poll()
-                sleep(0.035)
-    except KeyboardInterrupt:
-        pass
+        screen = ScreenSync()
+        session = AnalysisSession(app_dir, phone_only=True, screen_sync=screen)
+        try:
+            if _pair(session, window):
+                while session.stop_at is None or monotonic() < session.stop_at:
+                    session.poll()
+                    sleep(0.035)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            session.close()
+            while session.worker.is_alive():
+                sleep(0.02)
     finally:
-        session.close()
-        while session.worker.is_alive():
-            sleep(0.02)
+        window.destroy()

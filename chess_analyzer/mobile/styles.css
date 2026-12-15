@@ -205,6 +205,24 @@ dialog::backdrop { background: #080808c5; }
   color: #ffb2a1;
 }
 
+.screen-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  align-items: center;
+  margin-block-start: 9px;
+  padding-block-start: 8px;
+  border-block-start: 1px solid var(--edge);
+}
+.screen-start:not(:disabled) { color: var(--accent); }
+#screen-status {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--muted);
+  font-size: .75rem;
+  line-height: 1.5;
+}
+
 #position-import-form {
   display: grid;
   gap: 8px;
