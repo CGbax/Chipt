@@ -12,7 +12,7 @@ def _axis_runs(pixels):
     vertical = np.max(np.abs(signed[:, 2:] - signed[:, :-2]), axis=2)
     groups = defaultdict(list)
     for row in range(2, len(pixels) - 2, 3):
-        crossings = np.flatnonzero(vertical[row] >= 13)
+        crossings = np.flatnonzero(vertical[row] >= 10)
         batches = np.split(crossings, np.flatnonzero(np.diff(crossings) > 2) + 1)
         edges = [round((batch[0] + batch[-1]) / 2 + 1) for batch in batches if 0 < len(batch) <= 6]
         if len(edges) < 5:
@@ -26,7 +26,7 @@ def _axis_runs(pixels):
             swatches = signed[row, (marks[1:] + marks[:-1]) // 2]
             difference = np.max(np.abs(swatches[:2] - swatches[2:]))
             contrast = np.max(np.abs(swatches[0] - swatches[1]))
-            if contrast < 13 or difference > min(32, contrast * .56):
+            if contrast < 10 or difference > min(32, max(8, contrast * .58)):
                 continue
             for at in range(5):
                 start = round(marks[0] - step * at)
@@ -53,13 +53,13 @@ def _checkerboard(pixels, box):
     even = np.median(colors[parity], axis=0)
     odd = np.median(colors[~parity], axis=0)
     contrast = np.max(np.abs(even - odd))
-    if contrast < 14:
+    if contrast < 10:
         return 0
     expected = np.where(parity[:, :, None], even, odd)
     other = np.where(parity[:, :, None], odd, even)
     distance = np.max(np.abs(colors - expected), axis=2)
     alternate = np.max(np.abs(colors - other), axis=2)
-    good = (distance < alternate - 3) & (distance < max(14, contrast * .52))
+    good = (distance < alternate - 2) & (distance < max(11, contrast * .55))
     if any(np.sum(edge) < 5 for edge in (good[0], good[-1], good[:, 0], good[:, -1])):
         return 0
     return int(np.sum(good))
@@ -101,8 +101,11 @@ def _find_at_scale(image, limit):
 
 
 def find_boards(image):
-    """Return the best grid rectangles in source pixels, including smaller previews."""
-    boxes = _find_at_scale(image, 960)
-    if not boxes and max(image.size) > 960:
-        return _find_at_scale(image, 1600)
-    return boxes
+    """Return the best grid rectangles in source pixels, including small previews and multi-monitor desktops."""
+    for limit in (960, 1600, 2400):
+        if limit > 960 and max(image.size) <= limit - 640:
+            break
+        boxes = _find_at_scale(image, limit)
+        if boxes:
+            return boxes
+    return []

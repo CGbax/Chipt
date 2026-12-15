@@ -62,6 +62,7 @@ let linkExpired = false;
 let pointerOrigin = null;
 let suppressClick = false;
 let arrowSignature = "";
+let lastScreenFlipped = null;
 
 function graphic(tag, attributes = {}) {
   const element = document.createElementNS(svgNS, tag);
@@ -459,6 +460,19 @@ function accept(next) {
     if (mateGallery.open) mateGallery.close();
   }
   state = next;
+  const screenFlipped = state.screen_sync?.active ? state.screen_sync.flipped : null;
+  let orientationSynced = false;
+  if (typeof screenFlipped === "boolean" && screenFlipped !== lastScreenFlipped) {
+    lastScreenFlipped = screenFlipped;
+    if (flipped !== screenFlipped) {
+      flipped = screenFlipped;
+      flip.setAttribute("aria-pressed", String(flipped));
+      arrowSignature = "";
+      orientationSynced = true;
+    }
+  } else if (!state.screen_sync?.active) {
+    lastScreenFlipped = null;
+  }
   updateText(byId("host-mode"), state.phone_only ? "نشست فقط گوشی" : "تحلیل روی کامپیوتر");
   updateText(byId("turn"), state.turn_label);
   updateText(byId("move-number"), Number.isInteger(state.fullmove_number)
@@ -478,7 +492,7 @@ function accept(next) {
   renderCandidates();
   renderCandidateSelection();
   if (positionChanged || gradeChanged || before?.reason !== after?.reason) renderLastMove();
-  if (positionChanged || gradeChanged) renderBoard();
+  if (positionChanged || gradeChanged || orientationSynced) renderBoard();
   else renderArrows();
   const openingLine = byId("opening-line");
   updateText(openingLine, state.opening_text);
@@ -794,7 +808,7 @@ mateButton.addEventListener("click", () => perform("quick_mates"));
 studyLibrary.addEventListener("click", () => {
   if (!state?.mate_examples?.length) return;
   const groups = [
-    ["reference", "خط‌های ارسالی"], ["study", "بازی‌های طراحی‌شده"], ["classic", "الگوهای پیشین"],
+    ["reference", "خط‌های ارسالی"], ["study", "بازی‌های طراحی‌شده"], ["classic", "دام‌ها و الگوهای گشایشی"],
   ];
   mateChoice.replaceChildren(...groups.map(([group, label]) => {
     const options = document.createElement("optgroup");

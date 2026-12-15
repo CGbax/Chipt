@@ -3,7 +3,9 @@
 from bisect import bisect_left
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
+import ctypes
 from dataclasses import dataclass
+import os
 from statistics import median
 from time import monotonic
 
@@ -25,16 +27,43 @@ SEARCH_INTERVAL = 0.5
 PROMOTIONS = (chess.QUEEN, chess.ROOK, chess.BISHOP, chess.KNIGHT)
 
 
+def virtual_screen_origin():
+    """Return (x, y) offset of the Windows virtual desktop for all-screen captures."""
+    if os.name == "nt":
+        try:
+            user32 = ctypes.windll.user32
+            return int(user32.GetSystemMetrics(76)), int(user32.GetSystemMetrics(77))
+        except (AttributeError, OSError):
+            pass
+    return 0, 0
+
+
+def _grab_screen():
+    try:
+        return ImageGrab.grab(all_screens=True)
+    except TypeError:
+        return ImageGrab.grab()
+
+
 def _signatures(image):
     rgb = np.asarray(image.convert("RGB").resize((CELL * 8, CELL * 8), Image.Resampling.BILINEAR))
     cells = rgb.reshape(8, CELL, 8, CELL, 3).transpose(0, 2, 1, 3, 4)
     rim = [2, 3, CELL - 4, CELL - 3]
     background = np.median(cells[:, :, rim][:, :, :, rim], axis=(2, 3), keepdims=True)
     center = cells[:, :, MARGIN:-MARGIN, MARGIN:-MARGIN]
-    foreground = np.max(np.abs(center - background), axis=-1) >= 25
+    foreground = np.max(np.abs(center - background), axis=-1) >= 24
     coordinates = np.arange(MARGIN, CELL - MARGIN)
     edges = (coordinates < 8) | (coordinates >= CELL - 8)
     foreground &= ~(edges[:, None] & edges[None, :])
+    # Fill enclosed piece interiors (e.g. white piece on white square or black piece on dark square)
+    # while ignoring full-square border rings.
+    left_hit = np.maximum.accumulate(foreground, axis=3)
+    right_hit = np.maximum.accumulate(foreground[:, :, :, ::-1], axis=3)[:, :, :, ::-1]
+    top_hit = np.maximum.accumulate(foreground, axis=2)
+    bot_hit = np.maximum.accumulate(foreground[:, :, ::-1, :], axis=2)[:, :, ::-1, :]
+    enclosed = left_hit & right_hit & top_hit & bot_hit
+    border_frame = (foreground[:, :, 0, :].mean(axis=2) > 0.4) & (foreground[:, :, -1, :].mean(axis=2) > 0.4)
+    foreground |= enclosed & (~border_frame)[:, :, None, None]
     rows = np.any(foreground, axis=3)
     # Ignore move dots. A real piece spans more rows, even at small sizes.
     foreground &= ((20 - np.argmax(rows, axis=2) - np.argmax(rows[:, :, ::-1], axis=2)) >= 9)[:, :, None, None]
@@ -66,8 +95,8 @@ def _board_palette(image, box):
     _, first = max(colors)
     for _, second in sorted(colors, reverse=True):
         contrast = max(abs(a - b) for a, b in zip(first, second))
-        if contrast >= 18:
-            return first, second, min(42, round(contrast * .4))
+        if contrast >= 12:
+            return first, second, max(5, min(42, round(contrast * .4)))
     return None
 
 
@@ -226,9 +255,14 @@ class BoardTracker:
         occupied = tuple(_distance(EMPTY, sample) > CHANGE for sample in frame)
         expected = tuple(square in pieces for square in chess.SQUARES)
         self.mismatches = sum(a != b for a, b in zip(occupied, expected))
-        # Standard sites draw white pieces lighter. Only correct the selected
-        # orientation when the other direction fits and the colors are clear.
-        if occupied[::-1] == expected and _piece_color_gap(frame[::-1], pieces) >= 70:
+        # Standard sites draw white pieces lighter. Auto-correct orientation
+        # across both light and dark themes when the reversed layout fits better.
+        gap_normal = _piece_color_gap(frame, pieces)
+        gap_flipped = _piece_color_gap(frame[::-1], pieces)
+        if occupied[::-1] == expected and (
+            (occupied != expected and gap_flipped >= 12)
+            or (gap_flipped >= 28 and gap_flipped > gap_normal + 20)
+        ):
             frame = frame[::-1]
             self.flipped = not self.flipped
             self.mismatches = 0
@@ -342,9 +376,10 @@ class ScreenUpdate:
 class ScreenSync:
     """Find a visible chessboard and follow stable legal moves from local pixels."""
 
-    def __init__(self, *, grab=ImageGrab.grab, clock=monotonic):
+    def __init__(self, *, grab=_grab_screen, clock=monotonic, exclude_rect=None):
         self.grab = grab
         self.clock = clock
+        self.exclude_rect = exclude_rect
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="board-screen")
         self.future = self.region = self.tracker = self.pending_position = None
         self.next_frame = 0.0
@@ -408,16 +443,21 @@ class ScreenSync:
             pieces = known.piece_map()
             if len(pieces) < 12:
                 continue
+            best = None
             for flipped, samples in ((False, frame), (True, frame[::-1])):
-                if any((value != EMPTY) != (square in pieces) for square, value in enumerate(samples)):
+                if any((_distance(EMPTY, value) > CHANGE) != (square in pieces) for square, value in enumerate(samples)):
                     continue
-                if _piece_color_gap(samples, pieces) < 42:
+                gap = _piece_color_gap(samples, pieces)
+                if gap < 20:
                     continue
                 groups = defaultdict(list)
                 for square, piece in pieces.items():
                     groups[piece].append(samples[square])
                 if all(all(_distance(group[0], sample) < .16 for sample in group[1:]) for group in groups.values()):
-                    return flipped, known, self.turn_pending if known is board else False
+                    if best is None or gap > best[0]:
+                        best = (gap, flipped, known, self.turn_pending if known is board else False)
+            if best is not None:
+                return best[1], best[2], best[3]
         return None
 
     def _accept_estimate(self, estimate, board):
@@ -454,6 +494,19 @@ class ScreenSync:
             return f"آخرین حرکت خوانده‌شده {self.last_san}"
         return "صفحه پیدا شد. خواندن زندهٔ حرکت‌ها برقرار است."
 
+    def _is_excluded(self, region):
+        if self.exclude_rect is None:
+            return False
+        try:
+            box = self.exclude_rect()
+        except Exception:
+            return False
+        if not box:
+            return False
+        ex1, ey1, ex2, ey2 = box
+        cx, cy = (region[0] + region[2]) / 2, (region[1] + region[3]) / 2
+        return ex1 <= cx <= ex2 and ey1 <= cy <= ey2
+
     def _search(self, image, board):
         candidates = []
         local_profiles = self.tracker.learned_profiles() if self.tracker is not None else ()
@@ -461,6 +514,8 @@ class ScreenSync:
         inspected = []
         for rough in grids:
             region = _find_region(image, rough) or rough
+            if self._is_excluded(region):
+                continue
             if any(max(abs(a - b) for a, b in zip(region, prior)) < (region[2] - region[0]) / 28
                    for prior in inspected):
                 continue

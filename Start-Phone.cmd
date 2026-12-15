@@ -29,6 +29,8 @@ if not errorlevel 1 goto launch
 if exist "%~dp0wheels" (
     "%STUDIO_PY%" -m pip --disable-pip-version-check install --no-index --find-links "%~dp0wheels" -r requirements.txt
     if not errorlevel 1 goto verify
+    "%STUDIO_PY%" -m pip --disable-pip-version-check install --no-cache-dir --find-links "%~dp0wheels" -r requirements.txt
+    if not errorlevel 1 goto verify
 )
 "%STUDIO_PY%" -m pip --disable-pip-version-check install --no-cache-dir -r requirements.txt
 if errorlevel 1 goto failed

@@ -1,7 +1,7 @@
-import re
 """Shared board session for the desktop and phone-only analysis host."""
 
 from dataclasses import asdict, dataclass, replace
+import re
 from queue import Empty
 from time import monotonic
 
@@ -506,7 +506,7 @@ class AnalysisSession:
             return 422, {"error": "بازبینی در حال مرور حرکت‌های ثبت‌شده است."}
         if action in ("screen_start", "screen_stop"):
             if self.screen_sync is None:
-                return 422, {"error": "خواندن صفحه در حالت فقط گوشی در دسترس است."}
+                return 422, {"error": "اسکن خودکار صفحه در این نشست در دسترس نیست."}
             if action == "screen_start":
                 self.screen_sync.begin(unknown_turn=self.screen_turn_pending)
             else:
@@ -759,12 +759,12 @@ class AnalysisSession:
         screen = self.screen_sync
         if screen is None or not screen.active:
             return False
-        previous = screen.mode, screen.message
+        previous = screen.mode, screen.message, screen.flipped
         update = screen.poll(self.board)
         if update is not None:
             self._apply_screen_update(update.position, update.moves, pending_turn=update.pending_turn)
             return False
-        return previous != (screen.mode, screen.message)
+        return previous != (screen.mode, screen.message, screen.flipped)
 
     def poll(self):
         if self.phone_bridge is not None:
@@ -1440,7 +1440,11 @@ class AnalysisSession:
         if not self.mating_examples:
             return moves
 
-        pending = {line.moves[0]: line for line in self.mating_examples if line.example.group == "classic"}
+        refuted = self.tactical_result.refuted_offers if self.tactical_result else ()
+        pending = {line.moves[0]: line for line in self.mating_examples
+                   if line.example.group == "classic"
+                   and line.moves[0] not in self.review.rejections
+                   and line.moves[0] not in refuted}
         if self.opening_options and self._chosen_opening() != FREE_OPENING:
             allowed = {option.move for option in self.opening_options}
             pending = {move: line for move, line in pending.items() if move in allowed}

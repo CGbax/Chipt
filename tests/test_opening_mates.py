@@ -327,5 +327,27 @@ class OpeningMateTests(unittest.TestCase):
             session.close()
 
 
+    def test_free_mode_withdraws_mating_trap_rejected_by_engine(self):
+        board = chess.Board()
+        for tok in ("d4", "f5", "Bg5", "h6", "Bh4", "g5"):
+            board.push_san(tok)
+        bad_trap = board.parse_san("e4")
+        solid = board.parse_san("Bg3")
+        lines = (
+            Candidate(solid, chess.engine.PovScore(chess.engine.Cp(80), chess.WHITE), (solid,), 17),
+            Candidate(bad_trap, chess.engine.PovScore(chess.engine.Cp(-180), chess.WHITE), (bad_trap,), 17),
+        )
+        with patch("chess_analyzer.session.AnalysisWorker"):
+            session = AnalysisSession(Path("."))
+            session.worker.forecast.lookup.return_value = None
+            session._install_main_line(chess.Board(), tuple(board.move_stack), "test", cursor=len(board.move_stack))
+            session.lines = lines
+            session.analysis_status = "ready"
+            session._draw_lines()
+            self.assertIn(bad_trap, session.review.rejections)
+            self.assertNotIn("e4", [row["san"] for row in session.card_rows])
+            session.close()
+
+
 if __name__ == "__main__":
     unittest.main()

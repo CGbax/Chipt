@@ -53,12 +53,18 @@ def button(parent, value, command, *, primary=False, width=None):
 
 class AnalyzerApp(AnalysisSession):
     def __init__(self, window, app_dir):
-        super().__init__(app_dir)
         self.window = window
+        try:
+            from .screen_sync import ScreenSync
+            screen = ScreenSync(exclude_rect=self._window_rect)
+        except ImportError:
+            screen = None
+        super().__init__(app_dir, screen_sync=screen)
         self.claim_dialog = self.mate_dialog = self.phone_dialog = None
         self.live_pgn_callback = None
         self._rendered_grade = None
         self._rendered_played_detail = None
+        self._last_screen_flipped = None
         self.key_dialog = None
 
         window.title("Stockfish Studio — تحلیل شطرنج")
@@ -149,6 +155,16 @@ class AnalyzerApp(AnalysisSession):
         self.move_label = label(controls, color=MUTED, anchor="e", size=9)
         self.move_label.pack(side="right", padx=(0, 9))
         self.claim_button = button(controls, "مطالبهٔ مساوی", self._choose_draw_claim)
+
+        self.screen_bar = tk.Frame(position, bg=PANEL)
+        self.screen_button = button(self.screen_bar, "اسکن خودکار صفحه", self._toggle_screen_sync)
+        self.screen_button.pack(side="right")
+        self.screen_turn_white = button(self.screen_bar, "نوبت سفید", lambda: self._choose_screen_turn(chess.WHITE))
+        self.screen_turn_black = button(self.screen_bar, "نوبت سیاه", lambda: self._choose_screen_turn(chess.BLACK))
+        self.screen_status_label = label(self.screen_bar, color=MUTED, size=8, anchor="e")
+        self.screen_status_label.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        if self.screen_sync is not None:
+            self.screen_bar.pack(side="bottom", fill="x", padx=15, pady=(0, 4))
 
         self.board_view = ChessBoard(position, self._play, background=PANEL, width=440, height=440)
         self.board_view.pack(fill="both", expand=True, padx=9)
@@ -308,6 +324,36 @@ class AnalyzerApp(AnalysisSession):
     def _flip(self):
         self.board_view.flip()
 
+    def _window_rect(self):
+        win = getattr(self, "window", None)
+        if win is None or not win.winfo_exists() or not win.winfo_viewable():
+            return None
+        from .screen_sync import virtual_screen_origin
+        vx, vy = virtual_screen_origin()
+        x = win.winfo_rootx() - vx
+        y = win.winfo_rooty() - vy
+        return x, y, x + win.winfo_width(), y + win.winfo_height()
+
+    def _toggle_screen_sync(self):
+        if self.screen_sync is None or self.fair_play_active:
+            return
+        if self.screen_sync.active:
+            self.screen_sync.stop()
+        else:
+            self.screen_sync.begin(unknown_turn=self.screen_turn_pending)
+        self._render()
+        self._publish_phone_state()
+
+    def _choose_screen_turn(self, side):
+        if self.screen_sync is None or not self.screen_turn_pending:
+            return
+        board = self.board.copy(stack=False)
+        board.turn = side
+        if not board.is_valid():
+            return
+        self.screen_sync.resolve_turn()
+        self._apply_screen_update(board, (), pending_turn=False)
+
     def _close_claim_dialog(self):
         if self.claim_dialog is not None:
             self.claim_dialog.destroy()
@@ -423,7 +469,7 @@ class AnalyzerApp(AnalysisSession):
         def display(_event=None):
             example = examples[selector.current()]
             category.configure(text={"reference": "خط ارسالی", "study": "بازی طراحی‌شده",
-                                     "classic": "الگوی پیشین"}[example.group])
+                                     "classic": "دام‌ها و الگوهای گشایشی"}[example.group])
             sequence.configure(text=example.notation)
             explanation.configure(text=example.explanation)
 
@@ -501,6 +547,8 @@ class AnalyzerApp(AnalysisSession):
 
     def _set_fair_play(self, active):
         self._stop_live_pgn()
+        if active and self.screen_sync is not None and self.screen_sync.active:
+            self.screen_sync.stop()
         super()._set_fair_play(active)
         self.fair_play_button.configure(text="پایان بازبینی" if active else "بازبینی Fair Play")
         self.analysis_heading.configure(text="بازبینی Fair Play" if active else "تحلیل موقعیت")
@@ -661,7 +709,7 @@ class AnalyzerApp(AnalysisSession):
     def _render(self, *, position_changed=False, cards_changed=False):
         if position_changed:
             last_move = self.board.peek() if self.board.move_stack else None
-            self.board_view.set_position(self.board, last_move, interactive=not self._outcome() and not self.fair_play_active)
+            self.board_view.set_position(self.board, last_move, interactive=not self._outcome() and not self.fair_play_active and not self.screen_turn_pending)
             self.prev_button.configure(state="normal" if self.board.move_stack or self.claimed_draw else "disabled")
             self.next_button.configure(state="normal" if self.redo_moves or self.redo_claim else "disabled")
             self.move_label.configure(text=f"حرکت {self.board.fullmove_number}")
@@ -674,6 +722,31 @@ class AnalyzerApp(AnalysisSession):
                 self.played_input.pack(fill="x", padx=9, pady=(0, 2), before=self.played_reason_box)
             else:
                 self.played_input.pack_forget()
+        if self.screen_sync is not None:
+            if self.fair_play_active:
+                self.screen_bar.pack_forget()
+            elif not self.screen_bar.winfo_manager():
+                self.screen_bar.pack(side="bottom", fill="x", padx=15, pady=(0, 4))
+            active = self.screen_sync.active
+            self.screen_button.configure(
+                text="توقف اسکن" if active else "اسکن خودکار صفحه",
+                fg=GREEN if active else TEXT,
+                state="disabled" if self.fair_play_active else "normal",
+            )
+            if self.screen_turn_pending:
+                if not self.screen_turn_white.winfo_manager():
+                    self.screen_turn_white.pack(side="right", padx=(5, 0))
+                    self.screen_turn_black.pack(side="right", padx=(5, 0))
+            else:
+                self.screen_turn_white.pack_forget()
+                self.screen_turn_black.pack_forget()
+            self.screen_status_label.configure(text=self.screen_sync.message)
+            detected_flip = self.screen_sync.flipped if active else None
+            if isinstance(detected_flip, bool) and detected_flip != self._last_screen_flipped:
+                self._last_screen_flipped = detected_flip
+                self.board_view.set_flipped(detected_flip)
+            elif not active:
+                self._last_screen_flipped = None
         self.turn_label.configure(text=self.turn_caption)
         self.search_status.configure(text=self.analysis_label)
         self.opening_text.configure(text=self.opening_label)

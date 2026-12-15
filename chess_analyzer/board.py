@@ -200,6 +200,11 @@ class ChessBoard(tk.Canvas):
         self._flipped = not self._flipped
         self._redraw()
 
+    def set_flipped(self, flipped: bool) -> None:
+        if self._flipped != bool(flipped):
+            self._flipped = bool(flipped)
+            self._redraw()
+
     def show_arrows(self, arrows: tuple[MoveArrow, ...], focus: int | None = None) -> None:
         if arrows != self._arrows or focus != self._focused_arrow:
             self._arrows = arrows

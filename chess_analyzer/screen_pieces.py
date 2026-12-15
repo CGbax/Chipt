@@ -25,6 +25,30 @@ def profiles():
                  for group in data)
 
 
+def _normalize_brightness(shapes, trained_brightness):
+    b = shapes[:, -1]
+    if len(b) < 2:
+        return None
+    mid = 0.5 * (float(np.min(b)) + float(np.max(b)))
+    dark, light = b[b <= mid], b[b > mid]
+    if not len(dark) or not len(light):
+        return None
+    low, high = float(np.median(dark)), float(np.median(light))
+    if high - low < 0.08:
+        return None
+    tb = trained_brightness.ravel()
+    t_mid = 0.5 * (float(np.min(tb)) + float(np.max(tb)))
+    t_dark, t_light = tb[tb <= t_mid], tb[tb > t_mid]
+    if not len(t_dark) or not len(t_light):
+        return None
+    t_low, t_high = float(np.median(t_dark)), float(np.median(t_light))
+    if t_high - t_low < 0.15:
+        return None
+    adjusted = shapes.copy()
+    adjusted[:, -1] = t_low + np.clip((b - low) / (high - low), 0.0, 1.0) * (t_high - t_low)
+    return adjusted
+
+
 def known_pieces(frame, empty, local_profiles=()):
     occupied = [square for square, sample in enumerate(frame) if sample != empty]
     if not occupied:
@@ -34,22 +58,32 @@ def known_pieces(frame, empty, local_profiles=()):
     for labels, trained in (*local_profiles, *profiles()):
         if trained.ndim == 2:
             trained = trained[:, None, :]
-        difference = shapes[:, None, None, :] - trained
-        # Brightness identifies side. Spatial profiles distinguish piece types.
-        difference[..., -1] *= 2.2
-        costs = np.sqrt(np.mean(difference ** 2, axis=-1)).min(axis=2)
-        ranks = np.argsort(costs, axis=1)
-        indexes = np.arange(len(occupied))
-        closest = costs[indexes, ranks[:, 0]]
-        margin = costs[indexes, ranks[:, 1]] - closest
-        if np.max(closest) > .105 or np.mean(closest) > .062 or np.min(margin) < .004:
-            continue
-        pieces = {square: labels[index] for square, index in zip(occupied, ranks[:, 0])}
-        if sum(piece == chess.Piece(chess.KING, chess.WHITE) for piece in pieces.values()) != 1:
-            continue
-        if sum(piece == chess.Piece(chess.KING, chess.BLACK) for piece in pieces.values()) != 1:
-            continue
-        candidates.append((float(np.mean(closest)), pieces))
+        variants = [shapes]
+        normalized = _normalize_brightness(shapes, trained[..., -1])
+        if normalized is not None:
+            variants.append(normalized)
+        best_for_group = None
+        for probe in variants:
+            difference = probe[:, None, None, :] - trained
+            # Brightness identifies side. Spatial profiles distinguish piece types.
+            difference[..., -1] *= 2.2
+            costs = np.sqrt(np.mean(difference ** 2, axis=-1)).min(axis=2)
+            ranks = np.argsort(costs, axis=1)
+            indexes = np.arange(len(occupied))
+            closest = costs[indexes, ranks[:, 0]]
+            margin = costs[indexes, ranks[:, 1]] - closest
+            if np.max(closest) > .105 or np.mean(closest) > .062 or np.min(margin) < .004:
+                continue
+            pieces = {square: labels[index] for square, index in zip(occupied, ranks[:, 0])}
+            if sum(piece == chess.Piece(chess.KING, chess.WHITE) for piece in pieces.values()) != 1:
+                continue
+            if sum(piece == chess.Piece(chess.KING, chess.BLACK) for piece in pieces.values()) != 1:
+                continue
+            score = float(np.mean(closest))
+            if best_for_group is None or score < best_for_group[0]:
+                best_for_group = (score, pieces)
+        if best_for_group is not None:
+            candidates.append(best_for_group)
     if not candidates:
         return None
     candidates.sort(key=lambda result: result[0])

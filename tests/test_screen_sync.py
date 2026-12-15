@@ -282,3 +282,97 @@ class PhoneScreenTests(TestCase):
                 screen.stop.assert_called_once()
             finally:
                 session.close()
+
+
+class ThemeAndOnDemandScreenTests(TestCase):
+    @staticmethod
+    def styled_board(board, *, flipped=False, light=(60, 63, 68), dark=(44, 47, 52),
+                     white_ink=(200, 204, 210), black_ink=(18, 20, 24), outline_only=False):
+        frame = Image.new("RGB", (480, 480))
+        draw = ImageDraw.Draw(frame)
+        heights = {
+            chess.PAWN: [9, 13, 16, 13, 9], chess.KNIGHT: [22, 24, 23, 16, 4],
+            chess.BISHOP: [5, 15, 25, 16, 5], chess.ROOK: [24, 11, 24, 11, 24],
+            chess.QUEEN: [23, 16, 28, 16, 23], chess.KING: [9, 9, 28, 9, 9],
+        }
+        for square in chess.SQUARES:
+            file, rank = chess.square_file(square), chess.square_rank(square)
+            column, row = (7 - file, rank) if flipped else (file, 7 - rank)
+            x, y = 60 * column, 60 * row
+            shade = (light, dark)[(column + row) % 2]
+            draw.rectangle((x, y, x + 59, y + 59), fill=shade)
+            piece = board.piece_at(square)
+            if piece is None:
+                continue
+            ink = white_ink if piece.color else black_ink
+            if outline_only:
+                border = (25, 25, 25) if piece.color else (235, 235, 235)
+                draw.rectangle((x + 14, y + 14, x + 45, y + 46), fill=ink, outline=border, width=3)
+            else:
+                draw.rectangle((x + 20, y + 35, x + 40, y + 47), fill=ink)
+                for col_i, height in enumerate(heights[piece.piece_type]):
+                    draw.rectangle((x + 14 + col_i * 7, y + 38 - height, x + 20 + col_i * 7, y + 38), fill=ink)
+        return frame
+
+    def test_idle_until_begin_and_stops_grabbing_on_stop(self):
+        grab = Mock(return_value=Image.new("RGB", (800, 600), "#101010"))
+        sync = ScreenSync(grab=grab, clock=lambda: 10.0)
+        self.addCleanup(sync.close)
+        self.assertFalse(sync.active)
+        self.assertIsNone(sync.poll(chess.Board()))
+        grab.assert_not_called()
+        sync.begin()
+        self.assertTrue(sync.active)
+        sync.stop()
+        self.assertFalse(sync.active)
+        self.assertIsNone(sync.poll(chess.Board()))
+        grab.assert_not_called()
+
+    def test_dark_low_contrast_theme_detects_both_orientations_and_tracks_moves(self):
+        starting = chess.Board()
+        for flipped in (False, True):
+            with self.subTest(flipped=flipped):
+                desktop = Image.new("RGB", (1150, 795), "#15171a")
+                desktop.paste(self.styled_board(starting, flipped=flipped), (140, 90))
+                sync = ScreenSync()
+                self.addCleanup(sync.close)
+                sync.begin()
+                self.assertIsNone(sync._consume_frame(desktop, starting))
+                self.assertIsNone(sync._consume_frame(desktop, starting))
+                self.assertEqual(sync.mode, "watching")
+                self.assertEqual(sync.flipped, flipped)
+                after = starting.copy()
+                move = after.push_san("d4")
+                next_screen = Image.new("RGB", (1150, 795), "#15171a")
+                next_screen.paste(self.styled_board(after, flipped=flipped), (140, 90))
+                self.assertIsNone(sync._consume_frame(next_screen, starting))
+                update = sync._consume_frame(next_screen, starting)
+                self.assertIsNotNone(update)
+                self.assertEqual(update.moves, (move,))
+
+    def test_hollow_white_on_white_pieces_preserve_true_brightness_and_orientation(self):
+        starting = chess.Board()
+        frame = self.styled_board(
+            starting, flipped=True,
+            light=(248, 248, 248), dark=(228, 228, 232),
+            white_ink=(252, 252, 252), black_ink=(22, 22, 26),
+            outline_only=True,
+        )
+        tracker = BoardTracker(flipped=False)
+        self.assertTrue(tracker.calibrate(frame, starting))
+        self.assertTrue(tracker.flipped)
+
+    def test_excludes_own_application_window_when_two_boards_are_visible(self):
+        starting = chess.Board()
+        desktop = Image.new("RGB", (1200, 800), "#181818")
+        desktop.paste(image(starting, flipped=False), (60, 80))
+        desktop.paste(image(starting, flipped=True), (640, 80))
+        # Own window covers the left board (60..540); scanner must lock cleanly onto the right board (flipped=True).
+        sync = ScreenSync(exclude_rect=lambda: (40, 40, 580, 620))
+        self.addCleanup(sync.close)
+        sync.begin()
+        self.assertIsNone(sync._consume_frame(desktop, starting))
+        self.assertIsNone(sync._consume_frame(desktop, starting))
+        self.assertEqual(sync.mode, "watching")
+        self.assertTrue(sync.flipped)
+        self.assertGreaterEqual(sync.region[0], 630)
