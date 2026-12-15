@@ -484,3 +484,78 @@ class ThemeAndOnDemandScreenTests(TestCase):
         update = step(starting)
         self.assertIsNotNone(update)
         self.assertEqual(update.moves, (move,))
+
+    def test_reacquire_after_missed_animation_keeps_turn_and_triggers_analysis(self):
+        board = chess.Board()
+        board.push_san("e4")
+        after = board.copy()
+        move = after.push_san("e5")
+        desktop = Image.new("RGB", (1150, 795), "#181818")
+        desktop.paste(image(after), (140, 90))
+        with patch("chess_analyzer.screen_sync.known_pieces", return_value=after.piece_map()):
+            sync = ScreenSync()
+            self.addCleanup(sync.close)
+            sync.begin()
+            self.assertIsNone(sync._consume_frame(desktop, board))
+            update = sync._consume_frame(desktop, board)
+        self.assertIsNotNone(update)
+        self.assertFalse(update.pending_turn)
+        self.assertEqual(update.moves, (move,))
+        self.assertIsNone(update.position)
+
+    def test_rapid_back_to_back_blitz_moves_commit_prefix_smoothly(self):
+        starting = chess.Board()
+        b1 = starting.copy()
+        m1 = b1.push_san("e4")
+        b2 = b1.copy()
+        m2 = b2.push_san("e5")
+        b3 = b2.copy()
+        m3 = b3.push_san("Nf3")
+
+        sync = ScreenSync()
+        self.addCleanup(sync.close)
+        sync.begin()
+        d0 = Image.new("RGB", (1150, 795), "#181818")
+        d0.paste(image(starting), (140, 90))
+        self.assertIsNone(sync._consume_frame(d0, starting))
+        self.assertIsNone(sync._consume_frame(d0, starting))
+        self.assertEqual(sync.mode, "watching")
+
+        # Frame 1: e4 played (pending)
+        self.assertIsNone(sync._consume_frame(image(b1, highlight=(m1.from_square, m1.to_square)), starting, cropped=True))
+        # Frame 2: Black immediately replies e5 before e4 had a second static frame -> e4 commits cleanly!
+        u1 = sync._consume_frame(image(b2, highlight=(m2.from_square, m2.to_square)), starting, cropped=True)
+        self.assertIsNotNone(u1)
+        self.assertEqual(u1.moves, (m1,))
+        # Frame 3: White immediately plays Nf3 -> e5 commits cleanly!
+        u2 = sync._consume_frame(image(b3, highlight=(m3.from_square, m3.to_square)), b1, cropped=True)
+        self.assertIsNotNone(u2)
+        self.assertEqual(u2.moves, (m2,))
+        # Frame 4: Static frame after Nf3 -> Nf3 commits cleanly!
+        u3 = sync._consume_frame(image(b3, highlight=(m3.from_square, m3.to_square)), b2, cropped=True)
+        self.assertIsNotNone(u3)
+        self.assertEqual(u3.moves, (m3,))
+        self.assertEqual(sync.mode, "watching")
+
+    def test_atomic_multi_move_screen_update_submits_analysis_only_once(self):
+        from pathlib import Path
+        from unittest.mock import patch as mock_patch
+        from chess_analyzer.session import AnalysisSession
+
+        board = chess.Board()
+        m1 = board.parse_san("e4")
+        board.push(m1)
+        m2 = board.parse_san("e5")
+        with mock_patch("chess_analyzer.session.AnalysisWorker") as worker_cls:
+            worker_cls.return_value.events = SimpleQueue()
+            worker_cls.return_value.forecast.lookup.return_value = None
+            session = AnalysisSession(Path("."), phone_only=True)
+            try:
+                session._position_changed()
+                before = session.worker.submit.call_count
+                session._apply_screen_update(None, (m1, m2), pending_turn=False)
+                self.assertEqual(session.worker.submit.call_count, before + 1)
+                self.assertEqual(len(session.board.move_stack), 2)
+                self.assertFalse(session.screen_turn_pending)
+            finally:
+                session.close()

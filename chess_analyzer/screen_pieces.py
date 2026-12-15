@@ -14,15 +14,18 @@ def describe(sample):
     rows = filled.reshape(10, 2, 20).mean(axis=(1, 2))
     cols = filled.reshape(20, 10, 2).mean(axis=(0, 2))
     quadrants = filled.reshape(4, 5, 4, 5).mean(axis=(1, 3)).ravel()
-    brightness = np.median(pixels[filled]) / 255
+    brightness = np.median(pixels[filled]) / 255 if np.any(filled) else 0.0
     return np.concatenate((rows, cols, quadrants, [brightness])).astype(np.float32)
 
 
 @lru_cache(maxsize=1)
 def profiles():
-    data = json.loads(Path(__file__).with_name('screen_profiles.json').read_text(encoding='utf-8'))
-    return tuple((tuple(chess.Piece.from_symbol(symbol) for symbol in group), np.array(list(group.values()), dtype=np.float32))
-                 for group in data)
+    data = json.loads(Path(__file__).with_name("screen_profiles.json").read_text(encoding="utf-8"))
+    return tuple(
+        (tuple(chess.Piece.from_symbol(symbol) for symbol in group),
+         np.array(list(group.values()), dtype=np.float32))
+        for group in data
+    )
 
 
 def _normalize_brightness(shapes, trained_brightness):
@@ -51,11 +54,13 @@ def _normalize_brightness(shapes, trained_brightness):
 
 def known_pieces(frame, empty, local_profiles=()):
     occupied = [square for square, sample in enumerate(frame) if sample != empty]
-    if not occupied:
+    if len(occupied) < 2:
         return None
     shapes = np.array([describe(frame[square]) for square in occupied])
     candidates = []
     for labels, trained in (*local_profiles, *profiles()):
+        if len(labels) < 2:
+            continue
         if trained.ndim == 2:
             trained = trained[:, None, :]
         variants = [shapes]
@@ -72,16 +77,20 @@ def known_pieces(frame, empty, local_profiles=()):
             indexes = np.arange(len(occupied))
             closest = costs[indexes, ranks[:, 0]]
             margin = costs[indexes, ranks[:, 1]] - closest
-            if np.max(closest) > .120 or np.mean(closest) > .072 or np.min(margin) < .004:
+            p90 = float(np.percentile(closest, 90))
+            max_cost = float(np.max(closest))
+            mean_cost = float(np.mean(closest))
+            margin_ok = (float(np.min(margin)) >= .003 if len(occupied) <= 8
+                         else float(np.percentile(margin, 10)) >= .004)
+            if max_cost > .185 or p90 > .122 or mean_cost > .076 or not margin_ok:
                 continue
             pieces = {square: labels[index] for square, index in zip(occupied, ranks[:, 0])}
             if sum(piece == chess.Piece(chess.KING, chess.WHITE) for piece in pieces.values()) != 1:
                 continue
             if sum(piece == chess.Piece(chess.KING, chess.BLACK) for piece in pieces.values()) != 1:
                 continue
-            score = float(np.mean(closest))
-            if best_for_group is None or score < best_for_group[0]:
-                best_for_group = (score, pieces)
+            if best_for_group is None or mean_cost < best_for_group[0]:
+                best_for_group = (mean_cost, pieces)
         if best_for_group is not None:
             candidates.append(best_for_group)
     if not candidates:

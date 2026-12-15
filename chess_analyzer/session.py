@@ -473,6 +473,7 @@ class AnalysisSession:
             ],
             "fair_play_active": self.fair_play_active,
             "analysis_status": self.analysis_status, "analysis_label": self.analysis_label,
+            "engine_error": self.engine_error,
             "engine_name": self.engine_info.name if self.engine_info else None,
             "score": self._main_score(),
             "tactical_status": self.tactical_status, "tactical_label": self.tactical_caption,
@@ -622,11 +623,8 @@ class AnalysisSession:
         self._set_tactical_status("idle")
         last_move = self.board.peek() if self.board.move_stack else None
         outcome = None if self.screen_turn_pending else self._outcome()
-        if self.screen_sync is not None and self.screen_sync.active:
-            if outcome:
-                self.screen_sync.stop("بازی پایان یافت.")
-            elif not self._screen_move:
-                self.screen_sync.stop("موقعیت دستی تغییر کرد. برای ادامهٔ خواندن صفحه، دوباره شروع کن.")
+        if self.screen_sync is not None and self.screen_sync.active and not self._screen_move:
+            self.screen_sync.stop("اسکن صفحه متوقف شد.")
         interactive = outcome is None and not self.fair_play_active and not self.screen_turn_pending
         self.mate_matches = matching_examples(self.board) if interactive else ()
         self.attack_lines = attacking_examples(self.board) if interactive else ()
@@ -746,12 +744,29 @@ class AnalysisSession:
         try:
             old_pending = self.screen_turn_pending
             self.screen_turn_pending = pending_turn
+            changed = False
             if position is not None:
-                self._install_main_line(position, (), channel)
-            elif old_pending and not moves:
-                self._position_changed()
+                self._set_fair_play(False)
+                self.board = position
+                self.recorded_moves = [RecordedMove(m, channel) for m in position.move_stack]
+                self.redo_moves.clear()
+                changed = True
+            verified = None
             for move in moves:
-                self._play(move, input_channel=channel)
+                if not self.fair_play_active and not self._outcome() and move in self.board.legal_moves:
+                    if self.redo_moves and self.redo_moves[-1].move == move:
+                        self.redo_moves.pop()
+                    else:
+                        self.redo_moves.clear()
+                        self.redo_claim = None
+                    if len(moves) == 1:
+                        verified = next((card.review for card in self.display_moves
+                                         if card.move == move and CHATGPT_SOURCE in card.sources), None)
+                    self.board.push(move)
+                    self.recorded_moves.append(RecordedMove(move, channel))
+                    changed = True
+            if changed or old_pending != pending_turn:
+                self._position_changed(verified_played=verified)
         finally:
             self._screen_move = False
 
@@ -879,7 +894,9 @@ class AnalysisSession:
                     self.played_status = "unavailable"
                     self.played_detail = "ارزیابی تازهٔ حرکت در دسترس نیست."
                 self.engine_error = payload
-                self.analysis_label = "کاوش متوقف شد · آخرین تحلیل همین موقعیت" if self.lines else "Stockfish آماده نیست"
+                short_err = str(payload).splitlines()[0][:80] if payload else ""
+                self.analysis_label = ("کاوش متوقف شد · آخرین تحلیل همین موقعیت" if self.lines
+                                       else f"موتور تحلیل آماده نیست · {short_err}" if short_err else "موتور تحلیل آماده نیست")
         if redraw_lines:
             self._draw_lines()
         if changed:

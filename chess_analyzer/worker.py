@@ -1,6 +1,7 @@
 """Keep all engine searches off the Tk event loop."""
 
 from collections import OrderedDict
+import logging
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from queue import SimpleQueue
@@ -12,7 +13,7 @@ import chess.engine
 
 from .check_pressure import CHECK_PRESSURE, INITIATIVE_PLAN, PressureReport, analyze_check_pressure, preview_check_pressure
 from .creative_search import continuation_hint
-from .engine import AnalysisInterrupted, Candidate, EngineSession, ScoutLines, scout_lines
+from .engine import AnalysisInterrupted, Candidate, EngineSession, EngineUnavailable, ScoutLines, scout_lines
 from .coach import (BRILLIANT_DEPTH, MIN_REVIEW_DEPTH, MIN_SUGGESTIONS, MoveReview, drop_special_grade, needs_tactical_confirmation,
                     review_played_move)
 from .defense import DefenseReport, analyze_defense, is_hopeless, needs_defense
@@ -25,6 +26,9 @@ from .opening_mates import guide_roots, short_opening_mates
 from .style_search import PlanReport, preview_plan, search_plan
 from .tactics import TacticalScan, scan_tactics
 from .training import FREE_OPENING
+
+
+LOGGER = logging.getLogger(__name__)
 
 
 @dataclass
@@ -77,6 +81,8 @@ class AnalysisWorker:
         self._fair_play_cache: ReplaySearchCache = OrderedDict()
         self._failed_scout_build = None
         self._scout_retry_at = 0.0
+        self._fallback_to_berserk = False
+        self._primary_retry_at = 0.0
         self._database = None
         self._thread = Thread(target=self._run, name="board-analysis", daemon=True)
         self._thread.start()
@@ -135,6 +141,10 @@ class AnalysisWorker:
                 except (OSError, RuntimeError, ValueError, chess.engine.EngineError) as error:
                     kind = "fair_play_error" if isinstance(job, FairPlayJob) else "error"
                     self._emit(job, kind, str(error))
+                except Exception as error:
+                    LOGGER.exception("Unexpected worker error")
+                    kind = "fair_play_error" if isinstance(job, FairPlayJob) else "error"
+                    self._emit(job, kind, str(error) or type(error).__name__)
                 finally:
                     with self._condition:
                         self._active = None
@@ -143,11 +153,50 @@ class AnalysisWorker:
             self.berserk.close()
             self.fair_play_engine.close()
 
+    def _primary_engine(self):
+        if getattr(self, "_fallback_to_berserk", False) and monotonic() >= getattr(self, "_primary_retry_at", 0.0):
+            self._fallback_to_berserk = False
+        return self.berserk if getattr(self, "_fallback_to_berserk", False) else self.engine
+
+    def _scout_engine(self):
+        if getattr(self, "_fallback_to_berserk", False):
+            return None
+        return getattr(self, "berserk", None)
+
+    def _activate_fallback(self, job):
+        backup = getattr(self, "berserk", None)
+        if backup is None or getattr(self, "_fallback_to_berserk", False) or job.cancelled.is_set():
+            return None
+        info = backup.start()
+        self._fallback_to_berserk = True
+        self._primary_retry_at = monotonic() + 30.0
+        self._emit(job, "engine", info)
+        return info
+
+    def _start_primary(self, job):
+        active = self._primary_engine()
+        try:
+            return active.start()
+        except (OSError, RuntimeError, chess.engine.EngineError):
+            info = self._activate_fallback(job)
+            if info is not None:
+                return info
+            raise
+
     def _search(self, job, board, *, depth, seconds, count=5, moves=None, first_frame=None):
-        return self.engine.analyse(
-            board, depth, count, root_moves=moves, time_limit=seconds, cancel_event=job.cancelled,
-            first_frame=first_frame,
-        )
+        active = self._primary_engine()
+        try:
+            return active.analyse(
+                board, depth, count, root_moves=moves, time_limit=seconds, cancel_event=job.cancelled,
+                first_frame=first_frame,
+            )
+        except (OSError, EngineUnavailable, chess.engine.EngineError):
+            if self._activate_fallback(job) is None:
+                raise
+            return self.berserk.analyse(
+                board, depth, count, root_moves=moves, time_limit=seconds, cancel_event=job.cancelled,
+                first_frame=first_frame,
+            )
 
     @staticmethod
     def _key(board):
@@ -281,13 +330,13 @@ class AnalysisWorker:
         if all(line.move != move for line in baseline):
             played_key = key, move
             peers = self._played_cache.get(played_key, ())
-            if peers and peers[0].depth >= baseline[0].depth:
+            if peers and peers[0].depth >= MIN_REVIEW_DEPTH:
                 self._played_cache.move_to_end(played_key)
             elif cached_only:
                 return False
             else:
                 depth = max(BRILLIANT_DEPTH, baseline[0].depth)
-                peers = self._compare_played(job, previous, move, baseline, depth, 1.5, baseline[0].depth)
+                peers = self._compare_played(job, previous, move, baseline, depth, 1.5, MIN_REVIEW_DEPTH)
                 if peers:
                     self._played_cache[played_key] = peers
                     self._played_cache.move_to_end(played_key)
@@ -360,7 +409,7 @@ class AnalysisWorker:
         mates = short_opening_mates(board, (), job.cancelled) if not terminal else ()
         if mates:
             self._emit(job, "opening_mates", mates)
-        info = self.engine.start()
+        info = self._start_primary(job)
         self._emit(job, "engine", info)
         if job.cancelled.is_set():
             return
@@ -389,6 +438,8 @@ class AnalysisWorker:
                 preview = self._preview_grade(job, previous, move, cached_only=True)
 
         lines = [] if terminal else self._lines(job, board, publish_early=True)
+        if not terminal and not lines and not job.cancelled.is_set():
+            lines = self._lines(job, board, publish_early=True)
         self._emit(job, "lines", lines)
         if not terminal and not mates and board.fullmove_number <= 8 and any(
                 (mate := line.score.pov(board.turn).mate()) is not None
@@ -396,7 +447,7 @@ class AnalysisWorker:
             mates = short_opening_mates(board, lines, job.cancelled)
             if mates:
                 self._emit(job, "opening_mates", mates)
-        if previous is not None and not graded and not preview and not job.cancelled.is_set():
+        if previous is not None and not graded and not preview and not job.plan and not job.cancelled.is_set():
             try:
                 preview = self._preview_grade(job, previous, move)
             except (OSError, RuntimeError, ValueError, chess.engine.EngineError):
@@ -501,6 +552,8 @@ class AnalysisWorker:
         return max((hint for hint in hints if hint), key=lambda hint: hint.exact_move is not None, default=None)
 
     def _scout_survey(self, job, cached):
+        if getattr(self, "_fallback_to_berserk", False):
+            return ScoutLines()
         if cached and cached.has_scout and (not job.tactical or cached.detailed):
             return cached.survey
         builds = self.berserk.build_signature()
@@ -535,7 +588,7 @@ class AnalysisWorker:
         else:
             try:
                 book = tuple(dict.fromkeys((*(item.move for item in opening_lines(job.board)), *guide_roots(job.board))))
-                report = search_plan(self.engine, self.berserk, job.board, lines, style, job.cancelled,
+                report = search_plan(self._primary_engine(), self._scout_engine(), job.board, lines, style, job.cancelled,
                                      followup=self._continuation(job.board, style, lines=lines, target_elo=job.target_elo), on_progress=publish,
                                      book_roots=book, detailed=job.tactical, survey=survey, target_elo=job.target_elo)
             except (OSError, RuntimeError, ValueError, chess.engine.EngineError) as err:
@@ -565,7 +618,7 @@ class AnalysisWorker:
                 self._emit(job, "check_pressure_partial", report)
 
             try:
-                report = analyze_check_pressure(self.engine, self.berserk, job.board, lines, job.cancelled,
+                report = analyze_check_pressure(self._primary_engine(), self._scout_engine(), job.board, lines, job.cancelled,
                                                 survey=survey, followup=self._continuation(job.board, CHECK_PRESSURE),
                                                 detailed=job.tactical, on_progress=publish)
             except (OSError, RuntimeError, ValueError, chess.engine.EngineError) as err:
@@ -585,7 +638,7 @@ class AnalysisWorker:
         cache_key = key, job.tactical
         report = self._defense_cache.get(cache_key)
         if report is None:
-            report = analyze_defense(self.engine, job.board, lines, job.cancelled, detailed=job.tactical)
+            report = analyze_defense(self._primary_engine(), job.board, lines, job.cancelled, detailed=job.tactical)
             if job.cancelled.is_set():
                 return None
             self._defense_cache[cache_key] = report
@@ -620,7 +673,7 @@ class AnalysisWorker:
             self._emit(job, "compared_partial", candidates)
 
         try:
-            result = compare_local(self.engine, job.board, lines, archive, job.cancelled, on_progress=publish)
+            result = compare_local(self._primary_engine(), job.board, lines, archive, job.cancelled, on_progress=publish)
         except (OSError, RuntimeError, ValueError, chess.engine.EngineError):
             self._emit(job, "comparison_unavailable", available)
             return
@@ -635,7 +688,7 @@ class AnalysisWorker:
         detailed = baseline is None
         discover = detailed or job.creative
         position = self._key(job.board)
-        scout = self.berserk if use_scout and (survey is None or survey.name) else None
+        scout = self._scout_engine() if use_scout and (survey is None or survey.name) else None
         key = position, detailed, discover, use_scout
         previous = self._tactical_cache.get((position, False, discover, use_scout)) if detailed and use_scout else None
         plan_evidence = self._plan_evidence(position) if use_scout else None
@@ -649,7 +702,7 @@ class AnalysisWorker:
                 self._emit(job, "tactics_partial", result)
 
             try:
-                result = scan_tactics(self.engine, job.board, job.cancelled, baseline=baseline, historical=historical,
+                result = scan_tactics(self._primary_engine(), job.board, job.cancelled, baseline=baseline, historical=historical,
                                       discover=discover, scout=scout, survey=survey,
                                       chains=use_scout, offers_and_mates=bool(job.plan), on_progress=publish)
             except (OSError, RuntimeError, ValueError, chess.engine.EngineError) as err:

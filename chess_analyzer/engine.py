@@ -224,7 +224,7 @@ def _open_engine(path: Path, *, name="Stockfish", repeatable=False, background=F
         threads, hash_mb = _configure(engine, repeatable=repeatable, secondary=name == "Berserk" or background)
         # A real search verifies the CPU build and any external NNUE files,
         # which older versions may only check at their first `go` command.
-        warmup = engine.analyse(chess.Board(), chess.engine.Limit(depth=1, time=0.15), info=ANALYSIS_INFO)
+        warmup = engine.analyse(chess.Board(), chess.engine.Limit(depth=1, time=0.80), info=ANALYSIS_INFO)
         if not warmup.get("pv"):
             raise EngineUnavailable(f"این موتور برای موقعیت آغازین حرکتی پیدا نکرد: {path.name}")
         elo = engine.options.get("UCI_Elo")
@@ -347,6 +347,15 @@ class EngineSession:
     def _is_interrupted(self, generation: int, cancel_event: Event | None) -> bool:
         return self._generation != generation or (cancel_event is not None and cancel_event.is_set())
 
+    def _reset_engine(self, engine: chess.engine.SimpleEngine | None) -> None:
+        with self._state_lock:
+            if engine is None or self._engine is engine:
+                engine = self._engine
+                self._engine, self._info = None, None
+        if engine is not None:
+            with suppress(Exception):
+                engine.close()
+
     def analyse(
         self,
         board: chess.Board,
@@ -368,68 +377,70 @@ class EngineSession:
         if root_moves is not None and any(not board.is_legal(move) for move in root_moves):
             raise ValueError("یکی از حرکت‌های درخواستی در این موقعیت قانونی نیست.")
 
-        with self._operation_lock:
-            with self._state_lock:
-                generation = self._generation
-                if self._is_interrupted(generation, cancel_event):
-                    raise AnalysisInterrupted
-            self.start()
-            with self._state_lock:
-                engine = self._engine
-                if engine is None or self._is_interrupted(generation, cancel_event):
-                    raise AnalysisInterrupted
-
-            available_moves = len(root_moves) if root_moves is not None else board.legal_moves.count()
-            multipv_option = engine.options.get("MultiPV")
-            line_count = _bounded_option(multipv_option, min(multipv, available_moves)) if multipv_option else None
-            watchdog = None
-            timed_out = Event()
-
-            def close_unresponsive_engine() -> None:
-                timed_out.set()
+        for attempt in range(2):
+            with self._operation_lock:
                 with self._state_lock:
-                    if self._engine is engine:
-                        self._engine, self._info = None, None
-                engine.close()
-
-            try:
-                analysis = engine.analysis(
-                    board,
-                    chess.engine.Limit(depth=depth, time=time_limit),
-                    multipv=line_count,
-                    root_moves=root_moves,
-                    info=ANALYSIS_INFO,
-                    game=object() if self._repeatable else None,
-                )
-                with self._state_lock:
-                    self._active = analysis
+                    generation = self._generation
                     if self._is_interrupted(generation, cancel_event):
-                        analysis.stop()
-                if time_limit is not None:
-                    # Keep the UCI time limit for production searches and only
-                    # discard the process if it stops responding altogether.
-                    watchdog = Timer(time_limit + ENGINE_TIMEOUT, close_unresponsive_engine)
-                    watchdog.daemon = True
-                    watchdog.start()
-                candidates = _search_result(analysis, board, line_count or 1, first_frame=first_frame)
-                analysis.wait()
-            except chess.engine.EngineError:
+                        raise AnalysisInterrupted
+                self.start()
+                with self._state_lock:
+                    engine = self._engine
+                    if engine is None or self._is_interrupted(generation, cancel_event):
+                        raise AnalysisInterrupted
+
+                available_moves = len(root_moves) if root_moves is not None else board.legal_moves.count()
+                multipv_option = engine.options.get("MultiPV")
+                line_count = _bounded_option(multipv_option, min(multipv, available_moves)) if multipv_option else None
+                watchdog = None
+                timed_out = Event()
+
+                def close_unresponsive_engine() -> None:
+                    timed_out.set()
+                    self._reset_engine(engine)
+
+                try:
+                    analysis = engine.analysis(
+                        board,
+                        chess.engine.Limit(depth=depth, time=time_limit),
+                        multipv=line_count,
+                        root_moves=root_moves,
+                        info=ANALYSIS_INFO,
+                        game=object() if self._repeatable else None,
+                    )
+                    with self._state_lock:
+                        self._active = analysis
+                        if self._is_interrupted(generation, cancel_event):
+                            analysis.stop()
+                    if time_limit is not None:
+                        # Keep the UCI time limit for production searches and only
+                        # discard the process if it stops responding altogether.
+                        watchdog = Timer(time_limit + ENGINE_TIMEOUT, close_unresponsive_engine)
+                        watchdog.daemon = True
+                        watchdog.start()
+                    candidates = _search_result(analysis, board, line_count or 1, first_frame=first_frame)
+                    analysis.wait()
+                except (chess.engine.EngineError, OSError):
+                    self._reset_engine(engine)
+                    with self._state_lock:
+                        if self._is_interrupted(generation, cancel_event):
+                            raise AnalysisInterrupted from None
+                    if attempt == 0:
+                        continue
+                    if timed_out.is_set():
+                        raise TimeoutError(f"{self._name} در زمان تعیین‌شده پاسخ نداد.") from None
+                    raise
+                finally:
+                    if watchdog is not None:
+                        watchdog.cancel()
+                    with self._state_lock:
+                        self._active = None
+
                 with self._state_lock:
                     if self._is_interrupted(generation, cancel_event):
-                        raise AnalysisInterrupted from None
-                if timed_out.is_set():
-                    raise TimeoutError(f"{self._name} در زمان تعیین‌شده پاسخ نداد.") from None
-                raise
-            finally:
-                if watchdog is not None:
-                    watchdog.cancel()
-                with self._state_lock:
-                    self._active = None
-
-            with self._state_lock:
-                if self._is_interrupted(generation, cancel_event):
-                    raise AnalysisInterrupted
-            return candidates
+                        raise AnalysisInterrupted
+                return candidates
+        return []
 
     def play_at_elo(
         self,
@@ -487,17 +498,18 @@ class EngineSession:
                     if self._is_interrupted(generation, cancel_event):
                         raise AnalysisInterrupted
                 return move if move is not None and board.is_legal(move) else None
-            except chess.engine.EngineError:
+            except (chess.engine.EngineError, OSError):
+                self._reset_engine(engine)
                 with self._state_lock:
                     if self._is_interrupted(generation, cancel_event):
                         raise AnalysisInterrupted from None
                 return None
             finally:
-                try:
-                    if restore:
+                if restore and self._engine is engine:
+                    try:
                         engine.configure(restore)
-                except chess.engine.EngineError:
-                    pass
+                    except (chess.engine.EngineError, OSError):
+                        self._reset_engine(engine)
 
     def interrupt(self) -> None:
         """Stop the active search. Safe to call from the GUI thread."""
@@ -505,7 +517,7 @@ class EngineSession:
             self._generation += 1
             active = self._active
         if active is not None:
-            with suppress(RuntimeError):
+            with suppress(RuntimeError, chess.engine.EngineError, OSError):
                 active.stop()
 
     def close(self) -> None:

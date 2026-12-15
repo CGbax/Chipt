@@ -39,5 +39,46 @@ class EngineProgressTests(unittest.TestCase):
         self.assertEqual([line.depth for line in result], [13, 13])
 
 
+
+    def test_worker_falls_back_to_berserk_when_stockfish_is_unavailable(self):
+        from collections import OrderedDict
+        from unittest.mock import Mock
+        from chess_analyzer.engine import Candidate, EngineInfo, EngineUnavailable
+        from chess_analyzer.worker import AnalysisWorker, Job
+        from pathlib import Path
+
+        board = chess.Board()
+        e4 = board.parse_san("e4")
+        berserk_line = Candidate(e4, chess.engine.PovScore(chess.engine.Cp(20), chess.WHITE), (e4,), 17)
+        berserk_info = EngineInfo("Berserk 14", Path("berserk.exe"), 2, 48, None, None)
+
+        worker = AnalysisWorker.__new__(AnalysisWorker)
+        worker.engine = Mock()
+        worker.engine.start.side_effect = EngineUnavailable("Stockfish crashed")
+        worker.engine.analyse.side_effect = EngineUnavailable("Stockfish crashed")
+        worker.berserk = Mock()
+        worker.berserk.start.return_value = berserk_info
+        worker.berserk.analyse.return_value = [berserk_line]
+        worker._fallback_to_berserk = False
+        worker._primary_retry_at = 0.0
+        worker._cache = OrderedDict()
+        worker._preview_cache = OrderedDict()
+        worker._preview_labels = OrderedDict()
+        worker._local_cache = OrderedDict()
+        worker._defense_cache = OrderedDict()
+        worker._tactical_cache = OrderedDict()
+        worker._emit = Mock()
+        worker._archive = Mock(return_value=())
+        worker._compare_local = Mock()
+        worker._run_tactical_scan = Mock()
+
+        worker._process(Job(1, board))
+        events = [call.args[1] for call in worker._emit.call_args_list]
+        self.assertIn("engine", events)
+        self.assertIn("lines", events)
+        self.assertNotIn("error", events)
+        self.assertTrue(worker._fallback_to_berserk)
+
+
 if __name__ == "__main__":
     unittest.main()
