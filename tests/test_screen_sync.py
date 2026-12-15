@@ -376,3 +376,76 @@ class ThemeAndOnDemandScreenTests(TestCase):
         self.assertEqual(sync.mode, "watching")
         self.assertTrue(sync.flipped)
         self.assertGreaterEqual(sync.region[0], 630)
+
+    @staticmethod
+    def newspaper_hatched_board(board, *, flipped=False, highlight=(), phase_shift=False):
+        """Render a Chess.com Newspaper-style B&W board with diagonal hatching & grid lines."""
+        tile = 84
+        size = tile * 8
+        frame = Image.new("RGB", (size, size), (236, 236, 236))
+        draw = ImageDraw.Draw(frame)
+        heights = {
+            chess.PAWN: [12, 18, 22, 18, 12], chess.KNIGHT: [30, 34, 32, 22, 6],
+            chess.BISHOP: [8, 20, 34, 22, 8], chess.ROOK: [32, 16, 32, 16, 32],
+            chess.QUEEN: [32, 22, 38, 22, 32], chess.KING: [12, 12, 38, 12, 12],
+        }
+        for square in chess.SQUARES:
+            file, rank = chess.square_file(square), chess.square_rank(square)
+            column, row = (7 - file, rank) if flipped else (file, 7 - rank)
+            x, y = tile * column, tile * row
+            is_dark = (column + row) % 2 == 1
+            base = (225, 222, 160) if square in highlight else (238, 238, 238)
+            draw.rectangle((x, y, x + tile - 1, y + tile - 1), fill=base, outline=(75, 75, 75), width=1)
+            if is_dark:
+                stripe_color = (115, 112, 70) if square in highlight else (72, 72, 72)
+                offset = ((column * 3 + row * 5) % 8) if phase_shift else 0
+                for d in range(-tile + offset, tile * 2, 8):
+                    p1 = (x + max(1, d), y + max(1, -d))
+                    p2 = (x + min(tile - 2, d + tile - 2), y + min(tile - 2, tile - 2 - d))
+                    if p1[0] <= p2[0] and p1[1] <= p2[1]:
+                        draw.line((p1, p2), fill=stripe_color, width=2)
+            piece = board.piece_at(square)
+            if piece is None:
+                continue
+            fill = (248, 248, 248) if piece.color else (92, 92, 92)
+            outline = (28, 28, 28)
+            draw.rectangle((x + 22, y + 50, x + 62, y + 68), fill=fill, outline=outline, width=2)
+            for idx_c, h in enumerate(heights[piece.piece_type]):
+                cx = x + 17 + idx_c * 10
+                draw.rectangle((cx, y + 54 - h, cx + 9, y + 54), fill=fill, outline=outline, width=2)
+        return frame
+
+    def test_newspaper_hatched_bw_theme_locks_instantly_and_tracks_moves_both_orientations(self):
+        from time import monotonic
+        starting = chess.Board()
+        for flipped, phase_shift in ((False, False), (True, False), (False, True)):
+            with self.subTest(flipped=flipped, phase_shift=phase_shift):
+                desktop = Image.new("RGB", (1920, 1080), "#262522")
+                draw = ImageDraw.Draw(desktop)
+                # Eval bar immediately left of the board, just like Chess.com
+                draw.rectangle((355, 190, 382, 862), fill="#f2f2f2")
+                desktop.paste(self.newspaper_hatched_board(starting, flipped=flipped, phase_shift=phase_shift), (390, 190))
+                sync = ScreenSync()
+                self.addCleanup(sync.close)
+                sync.begin()
+                t0 = monotonic()
+                self.assertIsNone(sync._consume_frame(desktop, starting))
+                self.assertIsNone(sync._consume_frame(desktop, starting))
+                elapsed = monotonic() - t0
+                self.assertEqual(sync.mode, "watching", f"Failed to lock: {sync.message}")
+                self.assertEqual(sync.flipped, flipped)
+                self.assertLess(elapsed, 1.0, f"Too slow: {elapsed:.3f}s")
+                self.assertLessEqual(max(abs(a - b) for a, b in zip(sync.region, (390, 190, 1062, 862))), 3)
+
+                # Play two moves including moving pieces onto hatched dark squares with highlight
+                cur = starting.copy()
+                for san in ("e4", "d5", "Nf3"):
+                    after = cur.copy()
+                    move = after.push_san(san)
+                    crop = self.newspaper_hatched_board(after, flipped=flipped, highlight=(move.from_square, move.to_square),
+                                                        phase_shift=phase_shift)
+                    self.assertIsNone(sync._consume_frame(crop, cur, cropped=True))
+                    update = sync._consume_frame(crop, cur, cropped=True)
+                    self.assertIsNotNone(update, f"Missed move {san} on hatched theme")
+                    self.assertEqual(update.moves, (move,))
+                    cur = after

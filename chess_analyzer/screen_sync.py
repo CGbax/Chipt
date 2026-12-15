@@ -14,7 +14,7 @@ import numpy as np
 from PIL import Image, ImageGrab
 
 from .screen_pieces import board_options, describe, known_pieces
-from .screen_vision import find_boards
+from .screen_vision import box_blur, find_boards
 
 
 CELL = 24
@@ -22,8 +22,9 @@ MARGIN = 2
 PIXELS = (CELL - 2 * MARGIN) ** 2
 EMPTY = bytes(PIXELS)
 CHANGE = 0.043
-SCAN_INTERVAL = 0.11
-SEARCH_INTERVAL = 0.5
+SCAN_INTERVAL = 0.085
+CONFIRM_INTERVAL = 0.075
+SEARCH_INTERVAL = 0.28
 PROMOTIONS = (chess.QUEEN, chess.ROOK, chess.BISHOP, chess.KNIGHT)
 
 
@@ -38,24 +39,103 @@ def virtual_screen_origin():
     return 0, 0
 
 
-def _grab_screen():
+def _grab_screen(region=None):
+    if region is not None:
+        vx, vy = virtual_screen_origin()
+        bbox = (vx + region[0], vy + region[1], vx + region[2], vy + region[3])
+        try:
+            return ImageGrab.grab(bbox=bbox, all_screens=True)
+        except TypeError:
+            return ImageGrab.grab(bbox=bbox)
     try:
         return ImageGrab.grab(all_screens=True)
     except TypeError:
         return ImageGrab.grab()
 
 
+def _smooth3_cells(group):
+    """3x3 box mean on a batch of (N, 20, 20, 3) cells."""
+    p = np.pad(group, ((0, 0), (1, 1), (1, 1), (0, 0)), mode="edge")
+    return (
+        p[:, 0:-2, 0:-2] + p[:, 0:-2, 1:-1] + p[:, 0:-2, 2:]
+        + p[:, 1:-1, 0:-2] + p[:, 1:-1, 1:-1] + p[:, 1:-1, 2:]
+        + p[:, 2:, 0:-2] + p[:, 2:, 1:-1] + p[:, 2:, 2:]
+    ) / 9.0
+
+
 def _signatures(image):
-    rgb = np.asarray(image.convert("RGB").resize((CELL * 8, CELL * 8), Image.Resampling.BILINEAR))
-    cells = rgb.reshape(8, CELL, 8, CELL, 3).transpose(0, 2, 1, 3, 4)
+    resampling = Image.Resampling.BOX if min(image.size) >= CELL * 8 else Image.Resampling.BILINEAR
+    rgb = np.asarray(image.convert("RGB").resize((CELL * 8, CELL * 8), resampling))
+    cells = rgb.reshape(8, CELL, 8, CELL, 3).transpose(0, 2, 1, 3, 4).astype(np.float32)
     rim = [2, 3, CELL - 4, CELL - 3]
-    background = np.median(cells[:, :, rim][:, :, :, rim], axis=(2, 3), keepdims=True)
+    rim_pixels = cells[:, :, rim][:, :, :, rim]
     center = cells[:, :, MARGIN:-MARGIN, MARGIN:-MARGIN]
-    foreground = np.max(np.abs(center - background), axis=-1) >= 24
+    foreground = np.zeros((8, 8, 20, 20), dtype=bool)
+    parity_grid = (np.indices((8, 8)).sum(axis=0) % 2)
+
+    for parity in (0, 1):
+        mask = parity_grid == parity
+        group = center[mask]  # (32, 20, 20, 3)
+        sq_rims = rim_pixels[mask]  # (32, 4, 4, 3)
+        smooth1 = _smooth3_cells(group)
+        # Cluster on 1-pass smoothed interiors so empty squares group together even with phase-shifted hatching.
+        s_core = smooth1[:, 4:16, 4:16, :].reshape(32, -1)
+        diffs = np.mean(np.abs(s_core[:, None, :] - s_core[None, :, :]), axis=2)
+        cluster_counts = np.sum(diffs < 14.0, axis=1)
+        core_rim_gap = np.mean(np.abs(group[:, 4:16, 4:16, :].mean(axis=(1, 2)) - sq_rims.mean(axis=(1, 2))), axis=1)
+        seed = int(np.lexsort((core_rim_gap, -cluster_counts))[0])
+        if int(cluster_counts[seed]) < 4:
+            bg = np.median(sq_rims, axis=(1, 2), keepdims=True)
+            foreground[mask] = np.max(np.abs(group - bg), axis=-1) >= 24.0
+            continue
+
+        cluster_idx = np.argsort(diffs[seed])[:min(8, int(cluster_counts[seed]))]
+        cluster = group[cluster_idx]
+        bg_template = np.median(cluster, axis=0)
+        bg_rim_samples = sq_rims[cluster_idx].reshape(-1, 3)
+        bg_rim_med = np.median(bg_rim_samples, axis=0)
+        bg_p20 = np.percentile(bg_rim_samples, 20, axis=0)
+        bg_p80 = np.percentile(bg_rim_samples, 80, axis=0)
+        bg_span = bg_p80 - bg_p20
+
+        sq_rim_med = np.median(sq_rims, axis=(1, 2))
+        sq_p20 = np.percentile(sq_rims, 20, axis=(1, 2))
+        sq_p80 = np.percentile(sq_rims, 80, axis=(1, 2))
+        tinted = np.max(np.abs(sq_rim_med - bg_rim_med[None]), axis=1) > 8.0
+        # Alpha-blended highlights on hatched squares compress stripe contrast linearly (scale * bg + shift).
+        textured_ch = bg_span >= 12.0
+        raw_scale = np.where(textured_ch[None], np.clip((sq_p80 - sq_p20) / np.maximum(bg_span[None], 1.0), 0.35, 1.25), 1.0)
+        scale = np.where(tinted[:, None], raw_scale, 1.0)
+        shift = np.where(
+            tinted[:, None] & textured_ch[None],
+            sq_p80 - scale * bg_p80[None],
+            sq_rim_med - bg_rim_med[None],
+        )
+
+        cluster_diff = np.max(np.abs(cluster[:, 4:16, 4:16] - bg_template[4:16, 4:16]), axis=-1)
+        residual = float(np.percentile(cluster_diff, 92))
+        if residual < 22.0:
+            # Aligned background (solid OR per-square hatched/newspaper): exact affine template subtraction.
+            pred = bg_template[None] * scale[:, None, None, :] + shift[:, None, None, :]
+            thresh = max(24.0, residual + 8.0)
+            fg_p = np.max(np.abs(group - pred), axis=-1) >= thresh
+        else:
+            # Phase-shifted hatching / unaligned texture: dual range test on raw + 1-pass smoothed pixels.
+            emp_raw = cluster[:, 4:16, 4:16, :].reshape(-1, 3)
+            emp_sm = smooth1[cluster_idx, 4:16, 4:16, :].reshape(-1, 3)
+            r_lo = np.percentile(emp_raw, 3, axis=0)[None, None, None, :] * scale[:, None, None, :] + shift[:, None, None, :]
+            r_hi = np.percentile(emp_raw, 97, axis=0)[None, None, None, :] * scale[:, None, None, :] + shift[:, None, None, :]
+            s_lo = np.percentile(emp_sm, 3, axis=0)[None, None, None, :] * scale[:, None, None, :] + shift[:, None, None, :]
+            s_hi = np.percentile(emp_sm, 97, axis=0)[None, None, None, :] * scale[:, None, None, :] + shift[:, None, None, :]
+            fg_raw = np.any((group < r_lo - 16.0) | (group > r_hi + 16.0), axis=-1)
+            fg_sm = np.any((smooth1 < s_lo - 16.0) | (smooth1 > s_hi + 16.0), axis=-1)
+            fg_p = fg_raw | fg_sm
+        foreground[mask] = fg_p
+
     coordinates = np.arange(MARGIN, CELL - MARGIN)
     edges = (coordinates < 8) | (coordinates >= CELL - 8)
     foreground &= ~(edges[:, None] & edges[None, :])
-    # Fill enclosed piece interiors (e.g. white piece on white square or black piece on dark square)
+    # Fill enclosed piece interiors (e.g. white piece on white square or black piece on hatched dark square)
     # while ignoring full-square border rings.
     left_hit = np.maximum.accumulate(foreground, axis=3)
     right_hit = np.maximum.accumulate(foreground[:, :, :, ::-1], axis=3)[:, :, :, ::-1]
@@ -82,57 +162,71 @@ def _distance(before, after):
                for a, b in zip(before, after) if a != b) / PIXELS
 
 
-def _board_palette(image, box):
-    sample = image.crop(box).resize((80, 80), Image.Resampling.NEAREST)
-    pixels = sample.tobytes()
-    groups = defaultdict(Counter)
-    for r, g, b in zip(pixels[::3], pixels[1::3], pixels[2::3]):
-        groups[(r // 12, g // 12, b // 12)][r, g, b] += 1
-    colors = [(total, counts.most_common(1)[0][0]) for counts in groups.values()
-              if (total := counts.total()) >= 160]
-    if not colors:
+def _smooth_palette(smooth_box):
+    """Extract the two dominant square colors from a box-smoothed board region."""
+    h, w, _ = smooth_box.shape
+    ys = np.linspace(0, h - 1, min(80, h), dtype=np.intp)
+    xs = np.linspace(0, w - 1, min(80, w), dtype=np.intp)
+    pts = smooth_box[ys[:, None], xs[None, :]].reshape(-1, 3)
+    buckets = (pts // 12).astype(np.int16)
+    keys = buckets[:, 0] * 1024 + buckets[:, 1] * 32 + buckets[:, 2]
+    uniq, inv, counts = np.unique(keys, return_inverse=True, return_counts=True)
+    min_count = max(16, len(pts) // 45)
+    order = np.argsort(counts)[::-1]
+    colors = []
+    for idx in order:
+        if counts[idx] < min_count:
+            break
+        colors.append((int(counts[idx]), np.median(pts[inv == idx], axis=0)))
+        if len(colors) >= 12:
+            break
+    if len(colors) < 2:
         return None
-    _, first = max(colors)
-    for _, second in sorted(colors, reverse=True):
-        contrast = max(abs(a - b) for a, b in zip(first, second))
-        if contrast >= 12:
-            return first, second, max(5, min(42, round(contrast * .4)))
+    first = colors[0][1]
+    for _, second in colors[1:]:
+        contrast = float(np.max(np.abs(first - second)))
+        if contrast >= 11.0:
+            return first, second, max(6.0, min(42.0, contrast * .42))
     return None
 
 
-def _snap_axis(image, shades, start, end, cross_start, cross_end, *, horizontal):
-    """Find boundaries with both square colors across multiple scan lines."""
-    get = image.getpixel
-    extent = image.width if horizontal else image.height
+def _snap_axis(shades, start, end, cross_start, cross_end, *, horizontal, blur_k):
+    """Vectorized boundary detection across both solid and hatched/textured boards."""
+    grid = shades if horizontal else shades.T
+    cross_max, extent = grid.shape
     estimate = (end - start) / 8
     cross = cross_end - cross_start
-    samples = [round(cross_start + cross * index / 32) for index in range(2, 31)]
-    stride = max(1, round(estimate / 40))
+    samples = np.clip(np.round(cross_start + cross * np.arange(2, 31) / 32).astype(np.intp), 0, cross_max - 1)
+    stride = max(2, blur_k)
     margin = round(estimate * 0.85)
-    scores = {}
-    for point in range(max(stride, start - margin), min(extent - stride, end + margin)):
-        near, far = point - stride, point + stride
-        crossings = 0
-        for sample in samples:
-            a = shades(get((near, sample) if horizontal else (sample, near)))
-            b = shades(get((far, sample) if horizontal else (sample, far)))
-            crossings += a >= 0 and b >= 0 and a != b
-        scores[point] = crossings
+    lo = max(stride, start - margin)
+    hi = min(extent - stride, end + margin)
+    if hi <= lo:
+        return None
+    sub = grid[samples, :]
+    a = sub[:, lo - stride:hi - stride]
+    b = sub[:, lo + stride:hi + stride]
+    counts = np.sum((a >= 0) & (b >= 0) & (a != b), axis=0)
+    scores = {int(lo + i): int(c) for i, c in enumerate(counts) if c >= 6}
 
-    # Keep one peak per edge. A piece can obscure a boundary on a few scan lines.
     suppressed = set()
     peaks = {}
+    sup_r = max(2, margin // 5)
+    plat_limit = max(4, round(estimate * 0.28))
     for point in sorted(scores, key=scores.get, reverse=True):
-        if scores[point] < 6 or len(peaks) == 16:
+        if len(peaks) == 16:
             break
         if point in suppressed:
             continue
-        plateau = [candidate for candidate in range(point - stride, point + stride + 1)
-                   if scores.get(candidate, 0) >= scores[point] * .95]
-        # A discontinuity has its first pixel on the far side of the midpoint.
-        edge = round(median(plateau) + .5)
-        peaks[edge] = scores[point]
-        suppressed.update(range(point - margin // 5, point + margin // 5 + 1))
+        peak_val = scores[point]
+        lo_p = hi_p = point
+        while lo_p > point - plat_limit and scores.get(lo_p - 1, 0) >= peak_val * .95:
+            lo_p -= 1
+        while hi_p < point + plat_limit and scores.get(hi_p + 1, 0) >= peak_val * .95:
+            hi_p += 1
+        edge = round((lo_p + hi_p) / 2.0 + .5)
+        peaks[edge] = peak_val
+        suppressed.update(range(lo_p - sup_r, hi_p + sup_r + 1))
 
     points = sorted(peaks)
     best = None
@@ -159,7 +253,6 @@ def _snap_axis(image, shades, start, end, cross_start, cross_end, *, horizontal)
                         if abs(peak - target) <= tolerance:
                             matched.append((cell, peak))
                     support = [peaks[peak] for _, peak in matched]
-                    # The outside of the board can look like a weak eighth line.
                     quality = (min(support) + median(support)) / 2 - offset / estimate * 2
                     score = (len(matched), quality)
                     if score > best_score:
@@ -167,31 +260,34 @@ def _snap_axis(image, shades, start, end, cross_start, cross_end, *, horizontal)
     if best is None:
         return None
     tile = median((b - a) / (j - i) for index, (i, a) in enumerate(best) for j, b in best[index + 1:])
-    start = median(point - cell * tile for cell, point in best)
-    return max(0, round(start)), min(extent, round(start + 8 * tile))
+    origin = median(point - cell * tile for cell, point in best)
+    return max(0, round(origin)), min(extent, round(origin + 8 * tile))
 
 
 def _find_region(image, box):
-    image = image.convert("RGB")
-    palette = _board_palette(image, box)
+    left, top, right, bottom = box
+    est_tile = ((right - left) + (bottom - top)) / 16.0
+    if est_tile < 10:
+        return None
+    pad = round(est_tile * 0.9)
+    cx1, cy1 = max(0, left - pad), max(0, top - pad)
+    cx2, cy2 = min(image.width, right + pad), min(image.height, bottom + pad)
+    crop = np.asarray(image.crop((cx1, cy1, cx2, cy2)).convert("RGB"))
+    blur_k = max(3, min(7, int(round(est_tile * 0.09)) | 1))
+    smooth = box_blur(box_blur(crop, blur_k), blur_k)
+    lx1, ly1 = max(0, left - cx1), max(0, top - cy1)
+    lx2, ly2 = min(crop.shape[1], right - cx1), min(crop.shape[0], bottom - cy1)
+    palette = _smooth_palette(smooth[ly1:ly2, lx1:lx2])
     if palette is None:
         return None
     light, dark, tolerance = palette
-    color_cache = {}
+    d_light = np.max(np.abs(smooth - light), axis=2)
+    d_dark = np.max(np.abs(smooth - dark), axis=2)
+    shades = np.where((d_light <= tolerance) & (d_light <= d_dark), 0,
+                      np.where(d_dark <= tolerance, 1, -1)).astype(np.int8)
 
-    def shade(color):
-        if color not in color_cache:
-            if max(abs(a - b) for a, b in zip(color, light)) <= tolerance:
-                color_cache[color] = 0
-            elif max(abs(a - b) for a, b in zip(color, dark)) <= tolerance:
-                color_cache[color] = 1
-            else:
-                color_cache[color] = -1
-        return color_cache[color]
-
-    left, top, right, bottom = box
-    x = _snap_axis(image, shade, left, right, top, bottom, horizontal=True)
-    y = _snap_axis(image, shade, top, bottom, left, right, horizontal=False)
+    x = _snap_axis(shades, left - cx1, right - cx1, top - cy1, bottom - cy1, horizontal=True, blur_k=blur_k)
+    y = _snap_axis(shades, top - cy1, bottom - cy1, left - cx1, right - cx1, horizontal=False, blur_k=blur_k)
     if x is None or y is None:
         return None
     x1, x2 = x
@@ -199,21 +295,23 @@ def _find_region(image, box):
     width, height = x2 - x1, y2 - y1
     if abs(width - height) > .05 * max(width, height):
         return None
-    # Check that both edge fits belong to the same checkerboard.
-    checks = [[], []]
-    for row in range(8):
-        for column in range(8):
-            votes = Counter(shade(image.getpixel((int(x1 + (column + dx) * width / 8),
-                                                  int(y1 + (row + dy) * height / 8))))
-                            for dx in (.12, .88) for dy in (.12, .88))
-            if votes[0] != votes[1]:
-                cell_shade = int(votes[1] > votes[0])
-                checks[(row + column + cell_shade) % 2].append((column, row))
-    matching = max(checks, key=len)
-    if len(matching) < 46 or any(sum(cell[axis] == edge for cell in matching) < 5
-                                 for axis in (0, 1) for edge in (0, 7)):
+    # Vectorized checkerboard parity check on smoothed corners.
+    offsets = np.array([.15, .85])
+    xs = np.clip((x1 + (np.arange(8)[:, None] + offsets) * width / 8).astype(np.intp), 0, shades.shape[1] - 1)
+    ys = np.clip((y1 + (np.arange(8)[:, None] + offsets) * height / 8).astype(np.intp), 0, shades.shape[0] - 1)
+    corners = shades[ys[:, None, :, None], xs[None, :, None, :]]
+    v0 = np.sum(corners == 0, axis=(2, 3))
+    v1 = np.sum(corners == 1, axis=(2, 3))
+    decided = v0 != v1
+    cell_shade = (v1 > v0).astype(np.int8)
+    parity = (np.indices((8, 8)).sum(axis=0) + cell_shade) % 2
+    m0 = decided & (parity == 0)
+    m1 = decided & (parity == 1)
+    matching = m0 if int(np.sum(m0)) >= int(np.sum(m1)) else m1
+    if int(np.sum(matching)) < 46 or any(int(np.sum(edge)) < 5
+                                         for edge in (matching[0], matching[-1], matching[:, 0], matching[:, -1])):
         return None
-    return x1, y1, x2, y2
+    return cx1 + x1, cy1 + y1, cx1 + x2, cy1 + y2
 
 
 def _piece_color_gap(frame, pieces):
@@ -247,7 +345,7 @@ class BoardTracker:
             sample = frame[square]
             if not any(_distance(sample, saved) < 0.027 for saved in images):
                 images.append(sample)
-                del images[:-4]
+                del images[:-6]
 
     def calibrate(self, image, board):
         frame = self._frame(image)
@@ -286,7 +384,7 @@ class BoardTracker:
                 piece = after.get(square)
                 alternatives = self.templates.get(piece, ()) if piece else (EMPTY,)
                 distance = min((_distance(frame[square], ref) for ref in alternatives), default=1.0)
-                if distance > (0.17 if piece else 0.035):
+                if distance > (0.23 if piece else 0.045):
                     return
                 distances.append(distance)
             found.append((sum(distances), moves))
@@ -403,7 +501,7 @@ class ScreenSync:
         self.turn_pending = unknown_turn
         self.mode = "searching"
         self.message = "در حال پیدا کردن صفحهٔ شطرنج روی کامپیوتر…"
-        self.next_frame = self.clock() + .25
+        self.next_frame = 0.0
 
     def resolve_turn(self):
         self.turn_pending = False
@@ -414,7 +512,8 @@ class ScreenSync:
 
     def stop(self, message="خواندن صفحه متوقف شد."):
         if self.future is not None:
-            self.future.cancel()
+            fut = self.future[0] if isinstance(self.future, tuple) else self.future
+            fut.cancel()
         self.future = self.region = self.tracker = self.pending_position = None
         self.unmatched = 0
         self.last_san = None
@@ -453,7 +552,7 @@ class ScreenSync:
                 groups = defaultdict(list)
                 for square, piece in pieces.items():
                     groups[piece].append(samples[square])
-                if all(all(_distance(group[0], sample) < .16 for sample in group[1:]) for group in groups.values()):
+                if all(all(_distance(group[0], sample) < .24 for sample in group[1:]) for group in groups.values()):
                     if best is None or gap > best[0]:
                         best = (gap, flipped, known, self.turn_pending if known is board else False)
             if best is not None:
@@ -559,9 +658,10 @@ class ScreenSync:
         self.message = self._ready_message()
         return ScreenUpdate(position, pending_turn=unknown_turn) if position is not board else None
 
-    def _consume_frame(self, image, board):
+    def _consume_frame(self, image, board, *, cropped=False):
         if self.mode == "watching":
-            estimate = self.tracker.estimate(image.crop(self.region), board, unknown_turn=self.turn_pending, catch_up=True)
+            crop = image if cropped else image.crop(self.region)
+            estimate = self.tracker.estimate(crop, board, unknown_turn=self.turn_pending, catch_up=True)
             if estimate is not None:
                 return self._accept_estimate(estimate, board)
             self.tracker.pending = None
@@ -569,6 +669,8 @@ class ScreenSync:
             if self.unmatched < 3:
                 return None
             self.mode = "searching"
+            if cropped:
+                return None
         return self._search(image, board)
 
     def poll(self, board):
@@ -578,13 +680,20 @@ class ScreenSync:
             if self.future is not None:
                 if not self.future.done():
                     return None
-                future, self.future = self.future, None
-                result = self._consume_frame(future.result(), board)
-                interval = SCAN_INTERVAL if self.mode == "watching" else SEARCH_INTERVAL
+                (future, cropped), self.future = self.future, None
+                result = self._consume_frame(future.result(), board, cropped=cropped)
+                confirming = (self.pending_position is not None
+                              or (self.tracker is not None and self.tracker.pending is not None))
+                interval = (CONFIRM_INTERVAL if confirming
+                            else SCAN_INTERVAL if self.mode == "watching"
+                            else SEARCH_INTERVAL)
                 self.next_frame = self.clock() + interval
                 return result
             if self.clock() >= self.next_frame:
-                self.future = self.pool.submit(self.grab)
+                if self.mode == "watching" and self.region is not None and self.grab is _grab_screen:
+                    self.future = (self.pool.submit(_grab_screen, self.region), True)
+                else:
+                    self.future = (self.pool.submit(self.grab), False)
         except (ImportError, OSError, RuntimeError, ValueError):
             self.stop("گرفتن تصویر نمایشگر ممکن نشد. صفحهٔ کامپیوتر را باز نگه دار و دوباره اسکن را شروع کن.")
         return None

@@ -560,7 +560,7 @@ async function poll() {
     const phase = state?.brilliant?.status;
     const analysing = connected && (state?.analysis_status === "pending" || state?.analysis_status === "refining"
       || phase === "requesting" || phase === "verifying");
-    const interval = state?.screen_sync?.active ? 120 : analysing ? 180 : 450;
+    const interval = state?.screen_sync?.active ? 90 : analysing ? 180 : 450;
     if (!linkExpired && !state?.host_stopping) setTimeout(poll, document.hidden ? 1500 : interval);
   }
 }

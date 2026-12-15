@@ -6,73 +6,108 @@ import numpy as np
 from PIL import Image
 
 
-def _axis_runs(pixels):
+def box_blur(pixels: np.ndarray, k: int) -> np.ndarray:
+    """Fast O(H*W) separable box mean filter for smoothing hatched/textured squares."""
+    if k <= 1:
+        return pixels.astype(np.float32)
+    k = k | 1
+    pad = k // 2
+    arr = np.pad(pixels.astype(np.float32), ((pad, pad), (pad, pad), (0, 0)), mode="edge")
+    cs = np.cumsum(arr, axis=0)
+    v = np.empty((pixels.shape[0], arr.shape[1], pixels.shape[2]), dtype=np.float32)
+    v[0] = cs[k - 1]
+    v[1:] = cs[k:] - cs[:-k]
+    cs2 = np.cumsum(v, axis=1)
+    h = np.empty(pixels.shape, dtype=np.float32)
+    h[:, 0] = cs2[:, k - 1]
+    h[:, 1:] = cs2[:, k:] - cs2[:, :-k]
+    return h / float(k * k)
+
+
+def _row_peaks(grad: np.ndarray, *, radius: int, threshold: float) -> np.ndarray:
+    """Vectorized 1D non-maximum suppression; emits exactly one index per peak or plateau."""
+    n = grad.shape[1]
+    is_peak = grad >= threshold
+    for d in range(1, radius + 1):
+        left = np.empty_like(grad)
+        left[:, :d] = -1.0
+        left[:, d:] = grad[:, :-d]
+        right = np.empty_like(grad)
+        right[:, -d:] = -1.0
+        right[:, :-d] = grad[:, d:]
+        is_peak &= (grad >= left) & (grad > right)
+    return is_peak
+
+
+def _axis_runs(pixels, *, span=6, nms_radius=5, row_step=4, min_contrast=9.0):
     """Find lines with a run of alternating, equally spaced color changes."""
-    signed = pixels.astype(np.int16)
-    vertical = np.max(np.abs(signed[:, 2:] - signed[:, :-2]), axis=2)
+    sampled = pixels[2:-2:row_step]
+    grad = np.max(np.abs(sampled[:, span:] - sampled[:, :-span]), axis=2)
+    peak_mask = _row_peaks(grad, radius=nms_radius, threshold=min_contrast)
+    shift = span / 2.0
+    width = pixels.shape[1]
     groups = defaultdict(list)
-    for row in range(2, len(pixels) - 2, 3):
-        crossings = np.flatnonzero(vertical[row] >= 10)
-        batches = np.split(crossings, np.flatnonzero(np.diff(crossings) > 2) + 1)
-        edges = [round((batch[0] + batch[-1]) / 2 + 1) for batch in batches if 0 < len(batch) <= 6]
-        if len(edges) < 5:
+
+    for idx in range(len(sampled)):
+        xs = np.flatnonzero(peak_mask[idx])
+        if len(xs) < 5:
             continue
-        for index in range(len(edges) - 4):
-            marks = np.asarray(edges[index:index + 5])
-            widths = np.diff(marks)
-            step = (marks[-1] - marks[0]) / 4
-            if not 13 <= step <= pixels.shape[1] / 8 + 1 or max(abs(widths - step)) > max(2, step * .065):
+        edges = np.round(xs + shift).astype(np.int32)
+        row = 2 + idx * row_step
+        line = sampled[idx]
+        for i in range(len(edges) - 4):
+            marks = edges[i:i + 5]
+            step = (marks[-1] - marks[0]) * 0.25
+            if not 13.0 <= step <= width / 8.0 + 1.0:
                 continue
-            swatches = signed[row, (marks[1:] + marks[:-1]) // 2]
-            difference = np.max(np.abs(swatches[:2] - swatches[2:]))
-            contrast = np.max(np.abs(swatches[0] - swatches[1]))
-            if contrast < 10 or difference > min(32, max(8, contrast * .58)):
+            widths = np.diff(marks)
+            if float(np.max(np.abs(widths - step))) > max(2.2, step * .072):
+                continue
+            mids = (marks[1:] + marks[:-1]) >> 1
+            swatches = line[mids]
+            contrast = float(np.max(np.abs(swatches[0] - swatches[1])))
+            if contrast < min_contrast:
+                continue
+            difference = float(np.max(np.abs(swatches[:2] - swatches[2:])))
+            if difference > min(32.0, max(8.0, contrast * .58)):
                 continue
             for at in range(5):
                 start = round(marks[0] - step * at)
-                end = round(start + step * 8)
-                if start < -2 or end > pixels.shape[1] + 2:
+                end = round(start + step * 8.0)
+                if start < -2 or end > width + 2:
                     continue
-                key = round(start / 5), round(step / 2)
+                key = round(start / 5.0), round(step / 2.0)
                 groups[key].append((start, step, row))
-    return sorted(groups.values(), key=len, reverse=True)[:26]
+    return sorted(groups.values(), key=len, reverse=True)[:24]
 
 
-def _checkerboard(pixels, box):
+def _checkerboard(smooth_pixels, box):
     left, top, right, bottom = box
     width, height = right - left, bottom - top
-    if not (0 <= left < right <= pixels.shape[1] and 0 <= top < bottom <= pixels.shape[0]):
+    if not (0 <= left < right <= smooth_pixels.shape[1] and 0 <= top < bottom <= smooth_pixels.shape[0]):
         return 0
-    # Prefer the corners of each square, away from pieces and legal-move dots.
-    offsets = np.array([.15, .22, .78, .85])
-    xs = np.asarray(left + (np.arange(8)[:, None] + offsets) * width / 8, dtype=np.intp)
-    ys = np.asarray(top + (np.arange(8)[:, None] + offsets) * height / 8, dtype=np.intp)
-    squares = pixels[ys[:, None, :, None], xs[None, :, None, :]]
+    offsets = np.array([.18, .26, .74, .82])
+    xs = np.clip(np.asarray(left + (np.arange(8)[:, None] + offsets) * width / 8, dtype=np.intp), 0, smooth_pixels.shape[1] - 1)
+    ys = np.clip(np.asarray(top + (np.arange(8)[:, None] + offsets) * height / 8, dtype=np.intp), 0, smooth_pixels.shape[0] - 1)
+    squares = smooth_pixels[ys[:, None, :, None], xs[None, :, None, :]]
     colors = np.median(squares, axis=(2, 3))
     parity = np.indices((8, 8)).sum(axis=0) % 2 == 0
     even = np.median(colors[parity], axis=0)
     odd = np.median(colors[~parity], axis=0)
-    contrast = np.max(np.abs(even - odd))
-    if contrast < 10:
+    contrast = float(np.max(np.abs(even - odd)))
+    if contrast < 9.0:
         return 0
     expected = np.where(parity[:, :, None], even, odd)
     other = np.where(parity[:, :, None], odd, even)
     distance = np.max(np.abs(colors - expected), axis=2)
     alternate = np.max(np.abs(colors - other), axis=2)
-    good = (distance < alternate - 2) & (distance < max(11, contrast * .55))
-    if any(np.sum(edge) < 5 for edge in (good[0], good[-1], good[:, 0], good[:, -1])):
+    good = (distance < alternate - 2.0) & (distance < max(11.0, contrast * .56))
+    if any(int(np.sum(edge)) < 5 for edge in (good[0], good[-1], good[:, 0], good[:, -1])):
         return 0
     return int(np.sum(good))
 
 
-def _find_at_scale(image, limit):
-    scale = min(1.0, limit / max(image.size))
-    sample = image.convert("RGB")
-    if scale < 1:
-        sample = sample.resize(tuple(round(value * scale) for value in image.size), Image.Resampling.BILINEAR)
-    pixels = np.asarray(sample)
-    x_runs = _axis_runs(pixels)
-    y_runs = _axis_runs(pixels.swapaxes(0, 1))
+def _match_runs(x_runs, y_runs, verify_pixels):
     candidates = []
     for x_group in x_runs:
         x_data = np.array(x_group)
@@ -80,16 +115,41 @@ def _find_at_scale(image, limit):
         for y_group in y_runs:
             y_data = np.array(y_group)
             top, y_step, _ = np.median(y_data, axis=0)
-            if abs(x_step - y_step) > max(1.8, x_step * .045):
+            if abs(x_step - y_step) > max(1.8, x_step * .048):
                 continue
             right, bottom = left + x_step * 8, top + y_step * 8
             if (np.count_nonzero((x_data[:, 2] >= top) & (x_data[:, 2] < bottom)) < 3
                     or np.count_nonzero((y_data[:, 2] >= left) & (y_data[:, 2] < right)) < 3):
                 continue
             box = tuple(round(v) for v in (left, top, right, bottom))
-            strength = _checkerboard(pixels, box)
-            if strength >= 47:
+            strength = _checkerboard(verify_pixels, box)
+            if strength >= 46:
                 candidates.append((strength + x_step / 5, box, x_step))
+    return candidates
+
+
+def _find_at_scale(image, limit):
+    scale = min(1.0, limit / max(image.size))
+    sample = image.convert("RGB")
+    if scale < 1:
+        resampling = Image.Resampling.BOX if scale <= 0.75 else Image.Resampling.BILINEAR
+        sample = sample.resize(tuple(round(value * scale) for value in image.size), resampling)
+    pixels = np.asarray(sample, dtype=np.float32)
+    # 2-pass 5x5 triangle filter suppresses periodic diagonal hatching ripples to <4% while staying fast.
+    smooth = box_blur(box_blur(pixels, 5), 5)
+    candidates = _match_runs(
+        _axis_runs(smooth, span=6, nms_radius=5, row_step=4),
+        _axis_runs(smooth.swapaxes(0, 1), span=6, nms_radius=5, row_step=4),
+        smooth,
+    )
+    # Fallback pass for tiny sharp boards where tile size is small.
+    if not candidates:
+        smooth3 = box_blur(pixels, 3)
+        candidates = _match_runs(
+            _axis_runs(smooth3, span=2, nms_radius=4, row_step=3),
+            _axis_runs(smooth3.swapaxes(0, 1), span=2, nms_radius=4, row_step=3),
+            smooth3,
+        )
     boxes = []
     for _, box, tile in sorted(candidates, reverse=True):
         source = tuple(round(value / scale) for value in box)
@@ -101,7 +161,7 @@ def _find_at_scale(image, limit):
 
 
 def find_boards(image):
-    """Return the best grid rectangles in source pixels, including small previews and multi-monitor desktops."""
+    """Return the best grid rectangles in source pixels, including hatched themes and multi-monitor desktops."""
     for limit in (960, 1600, 2400):
         if limit > 960 and max(image.size) <= limit - 640:
             break

@@ -72,7 +72,7 @@ def known_pieces(frame, empty, local_profiles=()):
             indexes = np.arange(len(occupied))
             closest = costs[indexes, ranks[:, 0]]
             margin = costs[indexes, ranks[:, 1]] - closest
-            if np.max(closest) > .105 or np.mean(closest) > .062 or np.min(margin) < .004:
+            if np.max(closest) > .120 or np.mean(closest) > .072 or np.min(margin) < .004:
                 continue
             pieces = {square: labels[index] for square, index in zip(occupied, ranks[:, 0])}
             if sum(piece == chess.Piece(chess.KING, chess.WHITE) for piece in pieces.values()) != 1:
