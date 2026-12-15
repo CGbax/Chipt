@@ -449,3 +449,38 @@ class ThemeAndOnDemandScreenTests(TestCase):
                     self.assertIsNotNone(update, f"Missed move {san} on hatched theme")
                     self.assertEqual(update.moves, (move,))
                     cur = after
+
+    def test_real_poll_loop_locks_and_tracks_moves_without_crashing(self):
+        from time import sleep
+        starting = chess.Board()
+        after = starting.copy()
+        move = after.push_san("e4")
+        f1 = Image.new("RGB", (1150, 795), "#181818")
+        f1.paste(image(starting), (140, 90))
+        f2 = Image.new("RGB", (1150, 795), "#181818")
+        f2.paste(image(after, highlight=(move.from_square, move.to_square)), (140, 90))
+        current = [f1]
+        now = [0.0]
+
+        sync = ScreenSync(grab=lambda: current[0], clock=lambda: now[0])
+        self.addCleanup(sync.close)
+        sync.begin()
+
+        def step(board):
+            now[0] += 1.0
+            sync.poll(board)  # submit grab to worker thread
+            for _ in range(100):
+                res = sync.poll(board)
+                if sync.future is None:
+                    return res
+                sleep(0.005)
+            self.fail("ScreenSync poll future did not complete")
+
+        self.assertIsNone(step(starting))
+        self.assertIsNone(step(starting))
+        self.assertEqual(sync.mode, "watching")
+        current[0] = f2
+        self.assertIsNone(step(starting))
+        update = step(starting)
+        self.assertIsNotNone(update)
+        self.assertEqual(update.moves, (move,))

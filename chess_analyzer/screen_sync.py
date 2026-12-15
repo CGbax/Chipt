@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 import ctypes
 from dataclasses import dataclass
+import logging
 import os
 from statistics import median
 from time import monotonic
@@ -26,6 +27,7 @@ SCAN_INTERVAL = 0.085
 CONFIRM_INTERVAL = 0.075
 SEARCH_INTERVAL = 0.28
 PROMOTIONS = (chess.QUEEN, chess.ROOK, chess.BISHOP, chess.KNIGHT)
+LOGGER = logging.getLogger(__name__)
 
 
 def virtual_screen_origin():
@@ -165,6 +167,8 @@ def _distance(before, after):
 def _smooth_palette(smooth_box):
     """Extract the two dominant square colors from a box-smoothed board region."""
     h, w, _ = smooth_box.shape
+    if h == 0 or w == 0:
+        return None
     ys = np.linspace(0, h - 1, min(80, h), dtype=np.intp)
     xs = np.linspace(0, w - 1, min(80, w), dtype=np.intp)
     pts = smooth_box[ys[:, None], xs[None, :]].reshape(-1, 3)
@@ -272,11 +276,15 @@ def _find_region(image, box):
     pad = round(est_tile * 0.9)
     cx1, cy1 = max(0, left - pad), max(0, top - pad)
     cx2, cy2 = min(image.width, right + pad), min(image.height, bottom + pad)
+    if cx2 <= cx1 or cy2 <= cy1:
+        return None
     crop = np.asarray(image.crop((cx1, cy1, cx2, cy2)).convert("RGB"))
     blur_k = max(3, min(7, int(round(est_tile * 0.09)) | 1))
     smooth = box_blur(box_blur(crop, blur_k), blur_k)
     lx1, ly1 = max(0, left - cx1), max(0, top - cy1)
     lx2, ly2 = min(crop.shape[1], right - cx1), min(crop.shape[0], bottom - cy1)
+    if lx2 <= lx1 or ly2 <= ly1:
+        return None
     palette = _smooth_palette(smooth[ly1:ly2, lx1:lx2])
     if palette is None:
         return None
@@ -480,6 +488,7 @@ class ScreenSync:
         self.exclude_rect = exclude_rect
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="board-screen")
         self.future = self.region = self.tracker = self.pending_position = None
+        self._future_cropped = False
         self.next_frame = 0.0
         self.mode = "idle"
         self.message = ""
@@ -512,9 +521,9 @@ class ScreenSync:
 
     def stop(self, message="خواندن صفحه متوقف شد."):
         if self.future is not None:
-            fut = self.future[0] if isinstance(self.future, tuple) else self.future
-            fut.cancel()
+            self.future.cancel()
         self.future = self.region = self.tracker = self.pending_position = None
+        self._future_cropped = False
         self.unmatched = 0
         self.last_san = None
         self.turn_pending = False
@@ -680,7 +689,9 @@ class ScreenSync:
             if self.future is not None:
                 if not self.future.done():
                     return None
-                (future, cropped), self.future = self.future, None
+                future, cropped = self.future, self._future_cropped
+                self.future = None
+                self._future_cropped = False
                 result = self._consume_frame(future.result(), board, cropped=cropped)
                 confirming = (self.pending_position is not None
                               or (self.tracker is not None and self.tracker.pending is not None))
@@ -690,10 +701,14 @@ class ScreenSync:
                 self.next_frame = self.clock() + interval
                 return result
             if self.clock() >= self.next_frame:
-                if self.mode == "watching" and self.region is not None and self.grab is _grab_screen:
-                    self.future = (self.pool.submit(_grab_screen, self.region), True)
+                if (self.mode == "watching" and self.region is not None and self.grab is _grab_screen
+                        and self.region[2] > self.region[0] and self.region[3] > self.region[1]):
+                    self.future = self.pool.submit(_grab_screen, self.region)
+                    self._future_cropped = True
                 else:
-                    self.future = (self.pool.submit(self.grab), False)
-        except (ImportError, OSError, RuntimeError, ValueError):
+                    self.future = self.pool.submit(self.grab)
+                    self._future_cropped = False
+        except Exception:
+            LOGGER.exception("ScreenSync poll failed")
             self.stop("گرفتن تصویر نمایشگر ممکن نشد. صفحهٔ کامپیوتر را باز نگه دار و دوباره اسکن را شروع کن.")
         return None
