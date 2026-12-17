@@ -739,36 +739,50 @@ class AnalysisSession:
         self.plan_result = report
 
     def _apply_screen_update(self, position, moves, *, pending_turn):
+        # Validate the entire sequence before touching history, the current
+        # analysis, or the side-to-move controls. A stale partial line is unsafe.
+        if self.fair_play_active or (pending_turn and moves):
+            return False
+        root = position if position is not None else self.board
+        candidate = root.copy()
+        if not candidate.is_valid() or (position is None and self.claimed_draw and moves):
+            return False
+        for move in moves:
+            if candidate.is_game_over() or not candidate.is_legal(move):
+                return False
+            candidate.push(move)
+        if position is None and not moves and self.screen_turn_pending == pending_turn:
+            return True
+
         channel = "خواندن صفحهٔ کامپیوتر"
+        verified = None
+        if position is None and len(moves) == 1:
+            verified = next((card.review for card in self.display_moves
+                             if card.move == moves[0] and CHATGPT_SOURCE in card.sources), None)
         self._screen_move = True
         try:
-            old_pending = self.screen_turn_pending
-            self.screen_turn_pending = pending_turn
-            changed = False
             if position is not None:
                 self._set_fair_play(False)
-                self.board = position
-                self.recorded_moves = [RecordedMove(m, channel) for m in position.move_stack]
+                count = len(position.move_stack)
+                if (position.root().fen() == self.board.root().fen()
+                        and position.move_stack == self.board.move_stack[:count]):
+                    self.recorded_moves = self.recorded_moves[:count]
+                else:
+                    self.recorded_moves = [RecordedMove(m, channel) for m in position.move_stack]
                 self.redo_moves.clear()
-                changed = True
-            verified = None
             for move in moves:
-                if not self.fair_play_active and not self._outcome() and move in self.board.legal_moves:
-                    if self.redo_moves and self.redo_moves[-1].move == move:
-                        self.redo_moves.pop()
-                    else:
-                        self.redo_moves.clear()
-                        self.redo_claim = None
-                    if len(moves) == 1:
-                        verified = next((card.review for card in self.display_moves
-                                         if card.move == move and CHATGPT_SOURCE in card.sources), None)
-                    self.board.push(move)
-                    self.recorded_moves.append(RecordedMove(move, channel))
-                    changed = True
-            if changed or old_pending != pending_turn:
-                self._position_changed(verified_played=verified)
+                if self.redo_moves and self.redo_moves[-1].move == move:
+                    self.redo_moves.pop()
+                else:
+                    self.redo_moves.clear()
+                    self.redo_claim = None
+                self.recorded_moves.append(RecordedMove(move, channel))
+            self.board = candidate
+            self.screen_turn_pending = pending_turn
+            self._position_changed(verified_played=verified)
         finally:
             self._screen_move = False
+        return True
 
     def _poll_screen(self):
         screen = self.screen_sync
@@ -777,7 +791,9 @@ class AnalysisSession:
         previous = screen.mode, screen.message, screen.flipped
         update = screen.poll(self.board)
         if update is not None:
-            self._apply_screen_update(update.position, update.moves, pending_turn=update.pending_turn)
+            if not self._apply_screen_update(update.position, update.moves, pending_turn=update.pending_turn):
+                screen.stop("حرکت با بازی فعلی سازگار نبود. موقعیت قبلی حفظ شد.")
+                return True
             return False
         return previous != (screen.mode, screen.message, screen.flipped)
 

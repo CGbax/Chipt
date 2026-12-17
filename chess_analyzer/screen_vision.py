@@ -169,3 +169,57 @@ def find_boards(image):
         if boxes:
             return boxes
     return []
+
+
+def _grid_edges(pixels, start, end, cross_start, cross_end):
+    """Refine the seven interior boundaries by alternating signs on successive ranks."""
+    tile = (end - start) / 8
+    stride = (cross_end - cross_start) / 8
+    radius = max(4, round(tile * .21))
+    # Integrate across every rank so shadows, labels and a few highlights cancel.
+    offsets = np.linspace(.08, .92, min(80, int(stride)))
+    ys = np.clip((cross_start + (np.arange(8)[:, None] + offsets) * stride).astype(int),
+                 0, len(pixels) - 1)
+    centers = np.rint(start + np.arange(1, 8) * tile).astype(int)
+    xs = centers[:, None] + np.arange(-radius, radius)
+    if xs.min() < 0 or xs.max() >= pixels.shape[1]:
+        return None
+    samples = pixels[ys[..., None, None], xs]
+    lines = samples.mean(axis=1, dtype=np.float32)
+    signal = (lines[::2] - lines[1::2]).mean(axis=0)
+    # Compensate for a single-pixel line drawn on a boundary.
+    step = np.linalg.norm(np.diff(signal, axis=1), axis=2)
+    peak = step.max(axis=1)
+    if np.count_nonzero(peak >= 9) < 5:
+        return None
+    points = []
+    for i, row in enumerate(step):
+        indices = np.flatnonzero(row >= max(9, peak[i] * .75))
+        if not len(indices) or np.ptp(indices) > 3:
+            continue
+        # A dark grid line spans both adjoining squares. Its centre is
+        # more accurate than either edge, even when stripes break symmetry.
+        zeros = np.flatnonzero(np.linalg.norm(signal[i], axis=1) < 1)
+        zeros = zeros[np.abs(zeros - np.mean(indices) - .5) <= 2]
+        boundary = .5 + np.mean(zeros) if len(zeros) and np.ptp(zeros) <= 2 else 1 + np.mean(indices)
+        points.append((i + 1, xs[i, 0] + boundary))
+    if len(points) < 5:
+        return None
+    pitch = np.median([(b - a) / (j - i) for n, (i, a) in enumerate(points) for j, b in points[n + 1:]])
+    origin = np.median([edge - i * pitch for i, edge in points])
+    if abs(tile - pitch) > tile * .05 or sum(abs(edge - origin - i * pitch) < 1.6 for i, edge in points) < 5:
+        return None
+    return max(0, round(origin)), min(pixels.shape[1], round(origin + 8 * pitch))
+
+
+def refine_grid(image, box):
+    """Recover sub-tile errors introduced when the search thumbnail was downsampled."""
+    x1, y1, x2, y2 = box
+    if min(x2 - x1, y2 - y1) < 100:
+        return None
+    pixels = np.asarray(image.convert("RGB") if image.mode != "RGB" else image)
+    x = _grid_edges(pixels, x1, x2, y1, y2)
+    y = _grid_edges(pixels.swapaxes(0, 1), y1, y2, x1, x2)
+    if not x or not y or abs((x[1] - x[0]) - (y[1] - y[0])) > max(3, (x2 - x1) * .025):
+        return None
+    return x[0], y[0], x[1], y[1]

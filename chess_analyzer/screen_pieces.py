@@ -7,6 +7,8 @@ from pathlib import Path
 import chess
 import numpy as np
 
+from .screen_shapes import plausible_material
+
 
 def describe(sample):
     pixels = np.frombuffer(sample, dtype=np.uint8).reshape((20, 20))
@@ -52,13 +54,18 @@ def _normalize_brightness(shapes, trained_brightness):
     return adjusted
 
 
-def known_pieces(frame, empty, local_profiles=()):
+def known_pieces(frame, empty, local_profiles=None):
+    """Match legacy masks. Live capture passes only the current board's calibration."""
+    if local_profiles is None:
+        local_profiles = profiles()
+    if not local_profiles:
+        return None
     occupied = [square for square, sample in enumerate(frame) if sample != empty]
     if len(occupied) < 2:
         return None
     shapes = np.array([describe(frame[square]) for square in occupied])
     candidates = []
-    for labels, trained in (*local_profiles, *profiles()):
+    for labels, trained in local_profiles:
         if len(labels) < 2:
             continue
         if trained.ndim == 2:
@@ -80,14 +87,10 @@ def known_pieces(frame, empty, local_profiles=()):
             p90 = float(np.percentile(closest, 90))
             max_cost = float(np.max(closest))
             mean_cost = float(np.mean(closest))
-            margin_ok = (float(np.min(margin)) >= .003 if len(occupied) <= 8
-                         else float(np.percentile(margin, 10)) >= .004)
-            if max_cost > .185 or p90 > .122 or mean_cost > .076 or not margin_ok:
+            if max_cost > .105 or p90 > .085 or mean_cost > .06 or np.min(margin) < .008:
                 continue
             pieces = {square: labels[index] for square, index in zip(occupied, ranks[:, 0])}
-            if sum(piece == chess.Piece(chess.KING, chess.WHITE) for piece in pieces.values()) != 1:
-                continue
-            if sum(piece == chess.Piece(chess.KING, chess.BLACK) for piece in pieces.values()) != 1:
+            if not plausible_material(pieces):
                 continue
             if best_for_group is None or mean_cost < best_for_group[0]:
                 best_for_group = (mean_cost, pieces)

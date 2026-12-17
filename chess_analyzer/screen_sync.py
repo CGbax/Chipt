@@ -1,8 +1,9 @@
-"""Find and follow a visible chessboard on the host's display; PC screen is authoritative."""
+"""Find and follow a visible chessboard without guessing uncertain game states."""
 
 from bisect import bisect_left
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from copy import copy, deepcopy
 import ctypes
 from dataclasses import dataclass
 import logging
@@ -15,7 +16,8 @@ import numpy as np
 from PIL import Image, ImageGrab
 
 from .screen_pieces import board_options, describe, known_pieces
-from .screen_vision import _checkerboard, box_blur, find_boards
+from .screen_shapes import read_shapes
+from .screen_vision import _checkerboard, box_blur, find_boards, refine_grid
 
 
 CELL = 24
@@ -298,6 +300,9 @@ def _snap_axis(shades, start, end, cross_start, cross_end, *, horizontal, blur_k
 
 
 def _find_region(image, box):
+    precise = refine_grid(image, box)
+    if precise is not None:
+        return precise
     left, top, right, bottom = box
     est_tile = ((right - left) + (bottom - top)) / 16.0
     if est_tile < 10:
@@ -360,11 +365,21 @@ def _piece_color_gap(frame, pieces):
     return median(white) - median(black) if min(len(white), len(black)) >= 3 else 0
 
 
+def orient(labels, flipped):
+    return {63 - sq: p for sq, p in labels.items()} if flipped else labels
+
+
+def orientations(labels):
+    for flipped in (False, True):
+        yield flipped, orient(labels, flipped)
+
+
 class BoardTracker:
     """Infer stable legal moves using the actual board's piece images."""
 
     def __init__(self, *, flipped=False):
         self.flipped = flipped
+        self.visual = False
         self.reference = None
         self.templates = defaultdict(list)
         self.pending = None
@@ -385,17 +400,18 @@ class BoardTracker:
                 images.append(sample)
                 del images[:-6]
 
-    def seed_templates(self, templates):
-        for piece, samples in templates.items():
-            for sample in samples:
-                images = self.templates[piece]
-                if not any(_distance(sample, saved) < 0.027 for saved in images):
-                    images.append(sample)
-                    del images[:-6]
-
     def calibrate(self, image, board):
-        frame = self._frame(image)
         pieces = board.piece_map()
+        labels = read_shapes(image)
+        if labels is not None:
+            for flipped, samples in orientations(labels):
+                if samples == pieces:
+                    self.flipped = flipped
+                    self.reference = samples
+                    self.visual = True
+                    return True
+            return False
+        frame = self._frame(image)
         occupied = tuple(_distance(EMPTY, sample) > CHANGE for sample in frame)
         expected = tuple(square in pieces for square in chess.SQUARES)
         self.mismatches = sum(a != b for a, b in zip(occupied, expected))
@@ -417,7 +433,7 @@ class BoardTracker:
 
     def _extra_square_ok(self, frame, pieces, sq, *, check_kings):
         if sq in check_kings:
-            return True
+            return _distance(EMPTY, frame[sq]) > CHANGE
         piece = pieces.get(sq)
         sample = frame[sq]
         if piece is None:
@@ -457,6 +473,11 @@ class BoardTracker:
                 distance = min((_distance(frame[square], ref) for ref in alternatives), default=1.0)
                 if distance > (0.23 if piece else 0.048):
                     return
+                # A plausible match in isolation can still be the wrong piece.
+                if piece and any(_distance(frame[square], ref) + .015 < distance
+                                 for other, refs in self.templates.items()
+                                 if other != piece for ref in refs):
+                    return
                 distances.append(distance)
             found.append((sum(distances) + 0.06 * len(extra), moves))
 
@@ -480,6 +501,23 @@ class BoardTracker:
 
     def estimate(self, image, board, *, unknown_turn=False, catch_up=False):
         """Compare a capture with the incumbent and legal successor positions."""
+        if self.visual:
+            labels = read_shapes(image)
+            if not labels:
+                self.last_change_count = 64
+                return None
+            target = orient(labels, self.flipped)
+            current = board.piece_map()
+            self.last_change_count = sum(current.get(sq) != target.get(sq) for sq in chess.SQUARES)
+            if not self.last_change_count:
+                return (), None, target
+            line = _legal_continuation(board, target, unknown_turn=unknown_turn,
+                                       max_plies=2 if catch_up else 1)
+            if line is None:
+                return None
+            root, moves = line
+            return moves, root.turn, target
+
         frame = self._frame(image)
         pieces = board.piece_map()
         changes = set()
@@ -524,17 +562,15 @@ class BoardTracker:
         if not moves or self.pending != moves:
             self.pending = moves
             return None, True
-        self.commit(frame, board, moves)
+        self.commit(frame)
         return moves[0], True
 
-    def commit(self, frame, board, moves):
-        after = board.copy(stack=False)
-        for move in moves:
-            after.push(move)
+    def commit(self, frame):
         self.pending = None
         self.pending_frame = None
         self.reference = frame
-        self._remember(frame, after.piece_map())
+        # Calibration is immutable while tracking. Highlights, animation and
+        # dragged pieces must not become templates for subsequent moves.
 
     def learned_profiles(self):
         labels = tuple(self.templates)
@@ -643,7 +679,7 @@ def _match_history(board, frame, tracker):
         ok = True
         for sq, piece in pieces.items():
             alts = tracker.templates.get(piece, ())
-            if alts and min(_distance(frame[sq], ref) for ref in alts) > 0.24:
+            if not alts or min(_distance(frame[sq], ref) for ref in alts) > 0.16:
                 ok = False
                 break
         if ok:
@@ -652,7 +688,7 @@ def _match_history(board, frame, tracker):
 
 
 class ScreenSync:
-    """Find a visible chessboard and mirror it onto the app; PC screen is always authoritative."""
+    """Import a stable position, then follow verified changes on the same board."""
 
     def __init__(self, *, grab=_grab_screen, clock=monotonic, exclude_rect=None):
         self.grab = grab
@@ -660,9 +696,7 @@ class ScreenSync:
         self.exclude_rect = exclude_rect
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="board-screen")
         self.future = self.region = self.tracker = self.pending_position = None
-        self._future_cropped = False
-        self._saved_profiles = ()
-        self._saved_templates = defaultdict(list)
+        self._source = None
         self.next_frame = 0.0
         self.mode = "idle"
         self.message = ""
@@ -698,7 +732,7 @@ class ScreenSync:
         if self.future is not None:
             self.future.cancel()
         self.future = self.region = self.tracker = self.pending_position = None
-        self._future_cropped = False
+        self._source = None
         self.unmatched = 0
         self.last_san = None
         self.turn_pending = False
@@ -709,38 +743,23 @@ class ScreenSync:
         self.stop("")
         self.pool.shutdown(wait=False, cancel_futures=True)
 
-    def _all_local_profiles(self):
-        current = self.tracker.learned_profiles() if self.tracker is not None else ()
-        return (*current, *self._saved_profiles)
-
-    def _remember_tracker(self, tracker):
-        self.tracker = tracker
-        for piece, samples in tracker.templates.items():
-            target = self._saved_templates[piece]
-            for sample in samples:
-                if not any(_distance(sample, saved) < 0.027 for saved in target):
-                    target.append(sample)
-                    del target[:-6]
-        learned = tracker.learned_profiles()
-        if learned:
-            self._saved_profiles = learned
-
     def _read_position(self, crop, board, local_profiles):
-        """Read the PC board independently; starting position and known pieces always beat stale phone state."""
-        tracker = BoardTracker()
-        frame = tracker._frame(crop)
-        labels = known_pieces(frame, EMPTY, local_profiles)
+        """A low-confidence reading cannot fall through to a weaker classifier."""
+        labels = read_shapes(crop)
+        if labels == {}:
+            return None
+        if labels is None:
+            if self.tracker is not None and self.tracker.visual:
+                return None
+            frame = BoardTracker()._frame(crop)
+            labels = known_pieces(frame, EMPTY, local_profiles)
         if labels:
-            for flipped in (False, True):
-                actual = {63 - sq if flipped else sq: piece for sq, piece in labels.items()}
+            for flipped, actual in orientations(labels):
                 if actual == board.piece_map():
                     return flipped, board, self.turn_pending
-            option = next(board_options(labels), None)
-            if option is not None:
-                return option
+            return next(board_options(labels), None)
 
-        # Check starting position FIRST (new game on PC with an unfamiliar piece set),
-        # then current board only to bootstrap an unfamiliar piece set.
+        # A new design may be learned from a known, repeated layout only.
         for known in (chess.Board(), board):
             pieces = known.piece_map()
             if len(pieces) < 12:
@@ -757,8 +776,8 @@ class ScreenSync:
                     groups[piece].append(samples[square])
                 if all(all(_distance(group[0], sample) < .24 for sample in group[1:]) for group in groups.values()):
                     if best is None or gap > best[0]:
-                        is_same_board = (known is board)
-                        best = (gap, flipped, known, self.turn_pending if is_same_board else False)
+                        same = pieces == board.piece_map()
+                        best = (gap, flipped, board if same else known, self.turn_pending if same else False)
             if best is not None:
                 return best[1], best[2], best[3]
         return None
@@ -792,8 +811,7 @@ class ScreenSync:
                     after.push(move)
                 self.last_san = after.san(confirmed[-1])
                 after.push(confirmed[-1])
-                self.tracker.commit(prior_frame, before, confirmed)
-                self._remember_tracker(self.tracker)
+                self.tracker.commit(prior_frame)
                 self.tracker.pending = (remaining, after.turn)
                 self.tracker.pending_frame = frame
                 self.turn_pending = False
@@ -811,8 +829,7 @@ class ScreenSync:
         for move in moves[:-1]:
             previous.push(move)
         self.last_san = previous.san(moves[-1])
-        self.tracker.commit(frame, before, moves)
-        self._remember_tracker(self.tracker)
+        self.tracker.commit(frame)
         self.turn_pending = False
         self.message = self._ready_message()
         return ScreenUpdate(before if before is not board else None, moves)
@@ -849,13 +866,23 @@ class ScreenSync:
                 for move in moves:
                     after.push(move)
                 position, unknown_turn = after, False
+        if (self.tracker is not None and position is not board and continuation is None
+                and position.board_fen() != chess.STARTING_BOARD_FEN):
+            # A legal diagram alone does not establish a legal transition.
+            target = position.board_fen()
+            prior = board.copy()
+            while prior.move_stack and prior.board_fen() != target:
+                prior.pop()
+            if prior.board_fen() != target:
+                self.pending_position = None
+                self.message = "تغییر تأیید نشد. برای وارد کردن یک چیدمان دیگر اسکن را دوباره شروع کن."
+                return None
+            position, unknown_turn = prior, False
         tracker = BoardTracker(flipped=flipped)
-        if self._saved_templates:
-            tracker.seed_templates(self._saved_templates)
         if not tracker.calibrate(crop, position):
             self.pending_position = None
             return None
-        self._remember_tracker(tracker)
+        self.tracker = tracker
         self.region = region
         self.pending_position = None
         self.unmatched = 0
@@ -881,16 +908,19 @@ class ScreenSync:
 
     def _sync_from_crop(self, crop, board):
         """Directly sync new game, takeback, or jumped position on the locked board crop."""
-        frame = self.tracker._frame(crop)
-        prior_board = _match_history(board, frame, self.tracker)
+        prior_board = None
+        if not self.tracker.visual:
+            prior_board = _match_history(board, self.tracker._frame(crop), self.tracker)
         if prior_board is not None:
             result = (self.tracker.flipped, prior_board, False)
         else:
-            result = self._read_position(crop, board, self._all_local_profiles())
+            result = self._read_position(crop, board, self.tracker.learned_profiles())
         if result is None:
+            self.pending_position = None
             return None
         flipped, position, unknown_turn = result
         if position is board and flipped == self.tracker.flipped:
+            self.pending_position = None
             return None
         key = (self.region, position.board_fen(), position.turn, flipped, len(position.move_stack))
         prior = self.pending_position
@@ -902,7 +932,7 @@ class ScreenSync:
 
     def _search(self, image, board):
         candidates = []
-        local_profiles = self._all_local_profiles()
+        local_profiles = self.tracker.learned_profiles() if self.tracker else ()
         grids = find_boards(image)
         inspected = []
         had_tracker = self.tracker is not None
@@ -915,25 +945,33 @@ class ScreenSync:
                 continue
             inspected.append(region)
             crop = image.crop(region)
+            estimate = None
             if self.tracker is not None:
                 estimate = self.tracker.estimate(crop, board, unknown_turn=self.turn_pending, catch_up=True)
-                if estimate is not None:
-                    self.region = region
-                    return self._accept_estimate(estimate, board)
-            result = self._read_position(crop, board, local_profiles)
-            if result:
-                candidates.append((region, crop, result))
+            result = None if estimate is not None else self._read_position(crop, board, local_profiles)
+            if result or estimate is not None:
+                candidates.append((region, crop, result, estimate))
         if not candidates:
             self.pending_position = None
-            self.message = ("صفحه پیدا شد، در حال تشخیص مهره‌ها…"
+            self.message = ("چیدمان واضح نیست. صفحه را بزرگ کن یا از شروع بازی اسکن کن."
                             if grids else "در حال جست‌وجو. صفحهٔ دوبعدی شطرنج را کامل روی نمایشگر باز نگه دار.")
             return None
         candidates.sort(key=lambda result: result[0][2] - result[0][0], reverse=True)
-        region, crop, (flipped, position, unknown_turn) = candidates[0]
-        if len(candidates) > 1 and (candidates[1][0][2] - candidates[1][0][0]) >= .76 * (region[2] - region[0]):
+        region, crop, result, estimate = candidates[0]
+        # Do not silently import a thumbnail if the main board is obscured.
+        # Aligned side-by-side boards can also produce a spurious grid
+        # straddling both. Count unreadable grids only when disjoint.
+        others = [item[0] for item in candidates[1:]]
+        others.extend(rect for rect in inspected if rect[2] <= region[0] or rect[0] >= region[2]
+                      or rect[3] <= region[1] or rect[1] >= region[3])
+        if any(other[2] - other[0] >= .76 * (region[2] - region[0]) for other in others):
             self.pending_position = None
             self.message = "چند صفحهٔ شطرنج پیدا شد. صفحهٔ موردنظر را بزرگ‌تر کن."
             return None
+        if estimate is not None:
+            self.region = region
+            return self._accept_estimate(estimate, board)
+        flipped, position, unknown_turn = result
         key = (region, position.board_fen(), position.turn, flipped)
         prior = self.pending_position
         if prior is None or prior[1:] != key[1:] or max(abs(a - b) for a, b in zip(region, prior[0])) > 5:
@@ -953,12 +991,14 @@ class ScreenSync:
                 return self._accept_estimate(estimate, board)
             self.tracker.pending = None
             self.tracker.pending_frame = None
-            # Before dropping to full-screen search, try instant resync directly on the locked board crop
-            # (handles new game, takeback/review navigation, fast 3-ply exchange, or puzzle switch).
+            # Check for a takeback, new game, board flip or a missed sequence
+            # before searching the entire desktop again.
             synced = self._sync_from_crop(crop, board)
             if synced is not None or self.pending_position is not None:
                 return synced
             self.unmatched += 1
+            if self.unmatched == 2:
+                self.message = "تصویر نامطمئن است. آخرین موقعیت معتبر حفظ شد."
             still_board = 1 <= self.tracker.last_change_count <= 12 and _looks_like_board(crop)
             limit = 8 if still_board else 3
             if self.unmatched < limit:
@@ -968,33 +1008,58 @@ class ScreenSync:
                 return None
         return self._search(image, board)
 
+    def _capture_and_read(self, board):
+        # Runs entirely in the capture thread on a private tracker and board.
+        # Full-desktop images never cross the queue back into the UI.
+        cropped = self.mode == "watching" and self.region and self.grab is _grab_screen
+        frame = self.grab(self.region) if cropped else self.grab()
+        return self, self._consume_frame(frame, board, cropped=bool(cropped))
+
+    def _snapshot(self):
+        snapshot = copy(self)
+        snapshot.tracker = deepcopy(self.tracker)
+        # Tk's window geometry may only be accessed on its owning thread.
+        if self.exclude_rect is not None:
+            rect = self.exclude_rect()
+            snapshot.exclude_rect = lambda: rect
+            if snapshot.region and snapshot._is_excluded(snapshot.region):
+                snapshot.mode = "searching"
+        return snapshot
+
     def poll(self, board):
+        """Apply completed work only if it still belongs to this game and turn."""
         if not self.active:
             return None
         try:
             if self.future is not None:
                 if not self.future.done():
                     return None
-                future, cropped = self.future, self._future_cropped
-                self.future = None
-                self._future_cropped = False
-                result = self._consume_frame(future.result(), board, cropped=cropped)
+                future, self.future = self.future, None
+                if self._source != (board.fen(en_passant="fen"), len(board.move_stack), self.turn_pending):
+                    self.next_frame = 0.0
+                    return None
+                state, update = future.result()
+                self.mode, self.message = state.mode, state.message
+                self.region, self.tracker = state.region, state.tracker
+                self.unmatched, self.pending_position = state.unmatched, state.pending_position
+                self.last_san, self.turn_pending = state.last_san, state.turn_pending
                 confirming = (self.pending_position is not None
                               or (self.tracker is not None and self.tracker.pending is not None))
                 interval = (CONFIRM_INTERVAL if confirming
                             else SCAN_INTERVAL if self.mode == "watching"
                             else SEARCH_INTERVAL)
                 self.next_frame = self.clock() + interval
-                return result
+                return update
             if self.clock() >= self.next_frame:
-                if (self.mode == "watching" and self.region is not None and self.grab is _grab_screen
-                        and self.region[2] > self.region[0] and self.region[3] > self.region[1]):
-                    self.future = self.pool.submit(_grab_screen, self.region)
-                    self._future_cropped = True
-                else:
-                    self.future = self.pool.submit(self.grab)
-                    self._future_cropped = False
+                self._source = (board.fen(en_passant="fen"), len(board.move_stack), self.turn_pending)
+                self.future = self.pool.submit(self._snapshot()._capture_and_read, board.copy())
+        except FileNotFoundError as error:
+            LOGGER.exception("Missing screen capture component")
+            if error.filename and str(error.filename).endswith("screen_shapes.npz"):
+                self.stop("فایل تشخیص مهره‌ها screen_shapes.npz در پوشهٔ chess_analyzer پیدا نشد.")
+            else:
+                self.stop("ابزار گرفتن تصویر در دسترس نیست.")
         except Exception:
             LOGGER.exception("ScreenSync poll failed")
-            self.stop("گرفتن تصویر نمایشگر ممکن نشد. صفحهٔ کامپیوتر را باز نگه دار و دوباره اسکن را شروع کن.")
+            self.stop("خواندن صفحه ممکن نشد. صفحهٔ کامپیوتر را باز نگه دار و دوباره اسکن را شروع کن.")
         return None
