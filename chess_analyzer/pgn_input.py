@@ -103,10 +103,26 @@ def _read_stream(stream, *, complete):
     return game
 
 
+def read_position(value: str) -> chess.Board:
+    """Parse FEN, Shredder-FEN, or an explicit '960 N' / '960 FEN'."""
+    value = value.strip()
+    force = value.startswith("960 ")
+    if force:
+        value = value[4:].strip()
+        if value.isdecimal():
+            return chess.Board.from_chess960_pos(int(value))
+    board = chess.Board(value, chess960=force)
+    if not force and board.has_chess960_castling_rights():
+        board = chess.Board(value, chess960=True)
+    if not board.is_valid():
+        raise ValueError("Invalid chess position")
+    return board
+
+
 def _standard_game(game):
     board = game.board()
-    if type(board) is not chess.Board or board.chess960 or not board.is_valid():
-        raise ValueError("The PGN must use a valid standard chess position")
+    if type(board) is not chess.Board or not board.is_valid():
+        raise ValueError("The PGN must use a valid standard chess or Chess960 position")
     return game
 
 

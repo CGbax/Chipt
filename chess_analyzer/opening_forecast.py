@@ -15,7 +15,7 @@ from .style_search import search_plan
 
 def position_key(board):
     epd = board.epd(en_passant="legal")
-    return epd, board.halfmove_clock >= 4 and board.is_repetition(2)
+    return epd, board.chess960, board.halfmove_clock >= 4 and board.is_repetition(2)
 
 
 class OpeningForecast:

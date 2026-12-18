@@ -15,8 +15,10 @@ import chess
 import numpy as np
 from PIL import Image, ImageGrab
 
-from .screen_pieces import board_options, describe, known_pieces
-from .screen_shapes import read_shapes
+from .screen_history import (PieceHistory, Review, advance, branch_roots, fingerprint, initial_branches, oriented,
+                             uncertainty_message, unique_position)
+from .screen_pieces import board_options, describe, known_pieces, starting_board
+from .screen_shapes import ShapeHint, read_shapes
 from .screen_vision import _checkerboard, box_blur, find_boards, refine_grid
 
 
@@ -25,8 +27,8 @@ MARGIN = 2
 PIXELS = (CELL - 2 * MARGIN) ** 2
 EMPTY = bytes(PIXELS)
 CHANGE = 0.043
-SCAN_INTERVAL = 0.085
-CONFIRM_INTERVAL = 0.075
+SCAN_INTERVAL = 0.055
+CONFIRM_INTERVAL = 0.035
 SEARCH_INTERVAL = 0.25
 PROMOTIONS = (chess.QUEEN, chess.ROOK, chess.BISHOP, chess.KNIGHT)
 LOGGER = logging.getLogger(__name__)
@@ -365,6 +367,30 @@ def _piece_color_gap(frame, pieces):
     return median(white) - median(black) if min(len(white), len(black)) >= 3 else 0
 
 
+def _consistent_pairs(frame, pieces):
+    """Reject learning a shuffled back rank as a known starting formation.
+
+    Require evidence of repeated pairs on at least one side. Allow for
+    small differences from background stripes, never strong contradictions.
+    """
+    supported = 0
+    for kind in (chess.ROOK, chess.BISHOP, chess.KNIGHT):
+        margins = []
+        for offset in (0, 56):
+            rank = range(offset, offset + 8)
+            pair = [s for s in rank if pieces[s].piece_type == kind]
+            if len(pair) != 2:
+                return False
+            within = _distance(frame[pair[0]], frame[pair[1]])
+            between = min(_distance(frame[sq], frame[other]) for sq in pair for other in rank
+                          if other not in pair)
+            margins.append(between - within)
+        if max(margins) < -.03:
+            return False
+        supported += max(margins) > .005
+    return supported >= 2
+
+
 def orient(labels, flipped):
     return {63 - sq: p for sq, p in labels.items()} if flipped else labels
 
@@ -386,6 +412,38 @@ class BoardTracker:
         self.pending_frame = None
         self.last_change_count = 0
         self.mismatches = 0
+        self._fingerprint = self._labels = None
+        self._hint = ShapeHint()
+        self.history = PieceHistory(())
+        self.review = None
+        self.corrected_origin = None
+        self.waiting = self.possible = ()
+        self.last_observation = None
+
+    @property
+    def choices(self):
+        if self._labels:
+            return {s: (p,) for s, p in self._labels.items()}
+        return self._hint.alternatives if self._labels == {} else None
+
+    def install(self, board, flipped, history):
+        self.flipped = flipped
+        self.reference = board.piece_map()
+        self.history = history
+        self.review = None
+        self.corrected_origin = None
+        self.visual = True
+        self.pending = self.pending_frame = self.last_observation = None
+        self.waiting = self.possible = ()
+
+    def labels(self, image):
+        # Cache only the last crop's digest and labels. A fresh capture must
+        # still pass the normal second-frame and legal-transition checks.
+        digest = hash((image.mode, image.size, image.tobytes()))
+        if digest != self._fingerprint:
+            self._labels = read_shapes(image, hint=self._hint)
+            self._fingerprint = digest
+        return self._labels
 
     def _frame(self, image):
         signatures = _signatures(image)
@@ -402,13 +460,11 @@ class BoardTracker:
 
     def calibrate(self, image, board):
         pieces = board.piece_map()
-        labels = read_shapes(image)
+        labels = self.labels(image)
         if labels is not None:
             for flipped, samples in orientations(labels):
                 if samples == pieces:
-                    self.flipped = flipped
-                    self.reference = samples
-                    self.visual = True
+                    self.install(board, flipped, PieceHistory.from_board(board))
                     return True
             return False
         frame = self._frame(image)
@@ -428,6 +484,7 @@ class BoardTracker:
         if self.mismatches:
             return False
         self.reference = frame
+        self.history = PieceHistory.from_board(board)
         self._remember(frame, pieces)
         return True
 
@@ -483,7 +540,7 @@ class BoardTracker:
 
         position = board.copy(stack=False)
         for first in board.legal_moves:
-            if first.from_square not in changes:
+            if first.from_square not in changes and not board.is_castling(first):
                 continue
             if first.promotion and any(chess.Piece(kind, board.turn) not in self.templates for kind in PROMOTIONS):
                 continue
@@ -492,7 +549,7 @@ class BoardTracker:
                 consider(position, (first,))
             else:
                 for second in tuple(position.legal_moves):
-                    if second.from_square in changes and not second.promotion:
+                    if (second.from_square in changes or position.is_castling(second)) and not second.promotion:
                         position.push(second)
                         consider(position, (first, second))
                         position.pop()
@@ -501,8 +558,25 @@ class BoardTracker:
 
     def estimate(self, image, board, *, unknown_turn=False, catch_up=False):
         """Compare a capture with the incumbent and legal successor positions."""
+        self.possible = ()
         if self.visual:
-            labels = read_shapes(image)
+            labels = self.labels(image)
+            if not labels and self.choices:
+                choices = self.choices
+                paths = tuple(branch_roots(board, self.history, self.flipped, unknown_turn))
+                matches = advance(paths, choices, catch_up=catch_up)
+                if matches and not matches[0].elapsed:
+                    self.last_change_count = 0
+                    return (), None, board.piece_map()
+                if len(matches) == 1:
+                    branch = matches[0]
+                    target = branch.board.piece_map()
+                    current = board.piece_map()
+                    self.last_change_count = sum(current.get(sq) != target.get(sq) for sq in chess.SQUARES)
+                    moves = tuple(branch.board.move_stack[-branch.elapsed:])
+                    side = branch.board.turn if branch.elapsed % 2 == 0 else not branch.board.turn
+                    return moves, side, target
+                self.possible = matches
             if not labels:
                 self.last_change_count = 64
                 return None
@@ -562,10 +636,12 @@ class BoardTracker:
         if not moves or self.pending != moves:
             self.pending = moves
             return None, True
-        self.commit(frame)
+        self.commit(frame, board, moves)
         return moves[0], True
 
-    def commit(self, frame):
+    def commit(self, frame, before, moves):
+        self.history = self.history.follow(before, moves)
+        self.corrected_origin = None
         self.pending = None
         self.pending_frame = None
         self.reference = frame
@@ -607,12 +683,14 @@ def _legal_continuation(board, target_pieces, *, unknown_turn=False, max_plies=2
         other.turn = not other.turn
         if other.is_valid():
             roots.append(other)
+    target = chess.BaseBoard.empty()
+    target.set_piece_map(target_pieces)
     one_ply = []
     for root in roots:
         pos = root.copy(stack=False)
         for move in root.legal_moves:
             pos.push(move)
-            if pos.piece_map() == target_pieces:
+            if target == pos:
                 one_ply.append((root, (move,)))
             pos.pop()
     if len(one_ply) == 1:
@@ -624,12 +702,12 @@ def _legal_continuation(board, target_pieces, *, unknown_turn=False, max_plies=2
     for root in roots:
         pos = root.copy(stack=False)
         for first in root.legal_moves:
-            if first.from_square not in changed_sq:
+            if first.from_square not in changed_sq and not root.is_castling(first):
                 continue
             pos.push(first)
             for second in tuple(pos.legal_moves):
                 pos.push(second)
-                if pos.piece_map() == target_pieces:
+                if target == pos:
                     two_ply.append((root, (first, second)))
                 pos.pop()
             pos.pop()
@@ -643,18 +721,20 @@ def _legal_continuation(board, target_pieces, *, unknown_turn=False, max_plies=2
     for root in roots:
         pos = root.copy(stack=False)
         for first in root.legal_moves:
-            if first.from_square not in changed_sq:
+            if first.from_square not in changed_sq and not root.is_castling(first):
                 continue
             pos.push(first)
             for second in tuple(pos.legal_moves):
-                if second.from_square not in changed_sq and second.from_square != first.to_square:
+                if (second.from_square not in changed_sq and second.from_square != first.to_square
+                        and not pos.is_castling(second)):
                     continue
                 pos.push(second)
                 for third in tuple(pos.legal_moves):
-                    if third.from_square not in changed_sq and third.from_square != second.to_square:
+                    if (third.from_square not in changed_sq and third.from_square != first.to_square
+                            and not pos.is_castling(third)):
                         continue
                     pos.push(third)
-                    if pos.piece_map() == target_pieces:
+                    if target == pos:
                         three_ply.append((root, (first, second, third)))
                     pos.pop()
                 pos.pop()
@@ -663,6 +743,31 @@ def _legal_continuation(board, target_pieces, *, unknown_turn=False, max_plies=2
                     return None
             pos.pop()
     return three_ply[0] if len(three_ply) == 1 else None
+
+
+def _early_position(diagram, *, force_960):
+    """Recover a start after at most one pawn or knight move by each side.
+
+    Only reconstruct missing back-rank knights. Never assign rights unless
+    replay from a verified start produces exactly this diagram.
+    """
+    if chess.popcount(diagram.occupied) != 32:
+        return None
+    draft = chess.Board()
+    for color, rank in ((chess.WHITE, 0), (chess.BLACK, 7)):
+        for file in range(8):
+            sq = chess.square(file, rank)
+            piece = diagram.piece_at(sq) or chess.Piece(chess.KNIGHT, color)
+            draft.set_piece_at(sq, piece)
+    root = starting_board(draft, force_960=force_960)
+    if root is None:
+        return None
+    path = _legal_continuation(root, diagram.piece_map())
+    if path is None:
+        return None
+    for move in path[1]:
+        root.push(move)
+    return root
 
 
 def _match_history(board, frame, tracker):
@@ -691,12 +796,13 @@ class ScreenSync:
     """Import a stable position, then follow verified changes on the same board."""
 
     def __init__(self, *, grab=_grab_screen, clock=monotonic, exclude_rect=None):
+        self.force_960 = False
         self.grab = grab
         self.clock = clock
         self.exclude_rect = exclude_rect
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="board-screen")
         self.future = self.region = self.tracker = self.pending_position = None
-        self._source = None
+        self._source = self._grid_digest = None
         self.next_frame = 0.0
         self.mode = "idle"
         self.message = ""
@@ -710,7 +816,12 @@ class ScreenSync:
 
     @property
     def flipped(self):
-        return self.tracker.flipped if self.tracker is not None else None
+        if self.tracker is None:
+            return None
+        if self.tracker.waiting:
+            directions = {path.flipped for path in self.tracker.waiting}
+            return next(iter(directions)) if len(directions) == 1 else None
+        return self.tracker.flipped
 
     def begin(self, *, unknown_turn=False):
         if self.active:
@@ -721,10 +832,16 @@ class ScreenSync:
         self.next_frame = 0.0
 
     def resolve_turn(self):
+        self.pending_position = None
         self.turn_pending = False
+        if self.tracker is not None and self.tracker.reference is None:
+            self.tracker = None
+            self.mode = "searching"
         if self.tracker is not None:
             self.tracker.pending = None
             self.tracker.pending_frame = None
+            self.tracker.waiting = self.tracker.possible = ()
+            self.tracker.last_observation = None
         if self.mode == "watching":
             self.message = self._ready_message()
 
@@ -732,7 +849,7 @@ class ScreenSync:
         if self.future is not None:
             self.future.cancel()
         self.future = self.region = self.tracker = self.pending_position = None
-        self._source = None
+        self._source = self._grid_digest = None
         self.unmatched = 0
         self.last_san = None
         self.turn_pending = False
@@ -743,9 +860,10 @@ class ScreenSync:
         self.stop("")
         self.pool.shutdown(wait=False, cancel_futures=True)
 
-    def _read_position(self, crop, board, local_profiles):
+    def _read_position(self, crop, board, local_profiles, *, probe=None):
         """A low-confidence reading cannot fall through to a weaker classifier."""
-        labels = read_shapes(crop)
+        reader = probe or self.tracker
+        labels = reader.labels(crop) if reader else read_shapes(crop)
         if labels == {}:
             return None
         if labels is None:
@@ -755,12 +873,38 @@ class ScreenSync:
             labels = known_pieces(frame, EMPTY, local_profiles)
         if labels:
             for flipped, actual in orientations(labels):
-                if actual == board.piece_map():
-                    return flipped, board, self.turn_pending
-            return next(board_options(labels), None)
+                if actual != board.piece_map():
+                    continue
+                if self.force_960 and not board.chess960:
+                    # Switching a known game to 960 must retain its history,
+                    # including EP and clocks. Replay converts e1g1 to e1h1.
+                    converted = board.root()
+                    converted.chess960 = True
+                    try:
+                        for move in board.move_stack:
+                            converted.push_uci(move.uci())
+                    except ValueError:
+                        return None
+                    if converted.piece_map() != actual:
+                        return None
+                    return flipped, converted, self.turn_pending
+                return flipped, board, self.turn_pending
+            result = next(board_options(labels, force_960=self.force_960), None)
+            if result is None:
+                return None
+            flipped, diagram, pending = result
+            if self.tracker is None and pending and not board.move_stack:
+                early = _early_position(diagram, force_960=self.force_960)
+                if early is not None and (early.chess960 or board.chess960):
+                    return flipped, early, False
+            if board.chess960 and diagram.chess960_pos() is None:
+                diagram.chess960 = True
+            return flipped, diagram, pending
 
         # A new design may be learned from a known, repeated layout only.
-        for known in (chess.Board(), board):
+        if self.force_960 and not board.chess960:
+            return None
+        for known in ((board,) if board.chess960 else (board, chess.Board())):
             pieces = known.piece_map()
             if len(pieces) < 12:
                 continue
@@ -770,6 +914,8 @@ class ScreenSync:
                     continue
                 gap = _piece_color_gap(samples, pieces)
                 if gap < 20:
+                    continue
+                if known.chess960_pos() is not None and not _consistent_pairs(samples, pieces):
                     continue
                 groups = defaultdict(list)
                 for square, piece in pieces.items():
@@ -811,7 +957,7 @@ class ScreenSync:
                     after.push(move)
                 self.last_san = after.san(confirmed[-1])
                 after.push(confirmed[-1])
-                self.tracker.commit(prior_frame)
+                self.tracker.commit(prior_frame, before, confirmed)
                 self.tracker.pending = (remaining, after.turn)
                 self.tracker.pending_frame = frame
                 self.turn_pending = False
@@ -829,7 +975,7 @@ class ScreenSync:
         for move in moves[:-1]:
             previous.push(move)
         self.last_san = previous.san(moves[-1])
-        self.tracker.commit(frame)
+        self.tracker.commit(frame, before, moves)
         self.turn_pending = False
         self.message = self._ready_message()
         return ScreenUpdate(before if before is not board else None, moves)
@@ -838,7 +984,9 @@ class ScreenSync:
         if self.turn_pending:
             return "صفحه همگام شد. نوبت با اولین حرکت مشخص می‌شود."
         if self.last_san:
-            return f"آخرین حرکت خوانده‌شده {self.last_san}"
+            sq = self.tracker.corrected_origin if self.tracker else None
+            note = f" · تشخیص اولیهٔ {chess.square_name(sq)} اصلاح شد" if sq is not None else ""
+            return f"آخرین حرکت خوانده‌شده {self.last_san}{note}"
         return "صفحه همگام است. خواندن زندهٔ حرکت‌ها برقرار است."
 
     def _is_excluded(self, region):
@@ -854,20 +1002,20 @@ class ScreenSync:
         cx, cy = (region[0] + region[2]) / 2, (region[1] + region[3]) / 2
         return ex1 <= cx <= ex2 and ey1 <= cy <= ey2
 
-    def _commit_position(self, region, crop, board, flipped, position, unknown_turn, *, max_cont_plies=2):
+    def _commit_position(self, region, crop, board, flipped, position, unknown_turn, *, max_cont_plies=2, probe=None):
         continuation = None
-        if position is not board:
+        if position is not board and position.chess960 == board.chess960:
             continuation = _legal_continuation(
                 board, position.piece_map(), unknown_turn=self.turn_pending, max_plies=max_cont_plies,
             )
             if continuation is not None:
                 before, moves = continuation
-                after = before.copy(stack=False)
+                after = before.copy()
                 for move in moves:
                     after.push(move)
                 position, unknown_turn = after, False
         if (self.tracker is not None and position is not board and continuation is None
-                and position.board_fen() != chess.STARTING_BOARD_FEN):
+                and position.chess960_pos() is None):
             # A legal diagram alone does not establish a legal transition.
             target = position.board_fen()
             prior = board.copy()
@@ -878,10 +1026,16 @@ class ScreenSync:
                 self.message = "تغییر تأیید نشد. برای وارد کردن یک چیدمان دیگر اسکن را دوباره شروع کن."
                 return None
             position, unknown_turn = prior, False
-        tracker = BoardTracker(flipped=flipped)
+        tracker = probe or BoardTracker()
+        tracker.flipped = flipped
         if not tracker.calibrate(crop, position):
             self.pending_position = None
             return None
+        if (self.tracker is None and tracker.visual and tracker._hint.runner_up
+                and position is not board and continuation is None and not position.move_stack
+                and not position.castling_rights and position.chess960_pos() is None):
+            square, alternative = tracker._hint.runner_up
+            tracker.review = Review(position.board_fen(), 63 - square if flipped else square, alternative)
         self.tracker = tracker
         self.region = region
         self.pending_position = None
@@ -901,6 +1055,8 @@ class ScreenSync:
         same_state = (
             position is board
             or (position.board_fen() == board.board_fen()
+                and position.chess960 == board.chess960
+                and position.castling_rights == board.castling_rights
                 and position.turn == board.turn
                 and len(position.move_stack) == len(board.move_stack))
         )
@@ -922,7 +1078,7 @@ class ScreenSync:
         if position is board and flipped == self.tracker.flipped:
             self.pending_position = None
             return None
-        key = (self.region, position.board_fen(), position.turn, flipped, len(position.move_stack))
+        key = (self.region, position.fen(en_passant="fen"), position.chess960, flipped, len(position.move_stack))
         prior = self.pending_position
         if prior is None or prior != key:
             self.pending_position = key
@@ -930,14 +1086,99 @@ class ScreenSync:
             return None
         return self._commit_position(self.region, crop, board, flipped, position, unknown_turn, max_cont_plies=3)
 
+    def _confirm_paths(self, region, probe, board, paths):
+        """Keep tentative histories off the analysis queue until two captures agree."""
+        key = (region, "motion", fingerprint(probe.choices))
+        if self.pending_position != key:
+            self.pending_position = key
+            self.message = "در حال تطبیق تصویر با مسیر حرکت مهره‌ها…"
+            return None
+        self.pending_position = None
+        self.region = region
+        self.mode = "watching"
+        self.unmatched = 0
+        self.tracker = probe
+        resolved = unique_position(paths)
+        if resolved is None:
+            probe.visual = True
+            probe.waiting = paths
+            probe.possible = ()
+            probe.last_observation = key[2]
+            self.message = uncertainty_message(probe.waiting)
+            return None
+        branch, pending = resolved
+        position = branch.board
+        anchored = probe.reference is not None
+        review = probe.review
+        probe.install(position, branch.flipped, branch.history)
+        was_pending = self.turn_pending
+        self.turn_pending = pending
+        self.last_san = None
+        if branch.elapsed:
+            previous = position.copy(stack=1)
+            last = previous.pop()
+            self.last_san = previous.san(last)
+        self.message = self._ready_message()
+        if anchored and branch.elapsed:
+            start = position.copy()
+            for _ in range(branch.elapsed):
+                start.pop()
+            if start == board and start.chess960 == board.chess960:
+                return ScreenUpdate(None, tuple(position.move_stack[-branch.elapsed:]))
+            if review and start.board_fen() != board.board_fen():
+                probe.corrected_origin = review.origin
+                self.message = self._ready_message()
+        if (position == board and position.chess960 == board.chess960
+                and position.move_stack == board.move_stack and not pending and not was_pending):
+            return None
+        return ScreenUpdate(position, pending_turn=pending)
+
+    def _follow_paths(self, crop, board):
+        probe = self.tracker
+        probe.labels(crop)
+        choices = probe.choices
+        if choices and fingerprint(choices) == probe.last_observation:
+            self.pending_position = None
+            self.unmatched = 0
+            self.message = uncertainty_message(probe.waiting)
+            return None
+        paths = advance(probe.waiting, choices) if choices else ()
+        if paths:
+            return self._confirm_paths(self.region, probe, board, paths)
+        self.pending_position = None
+        self.unmatched += 1
+        self.message = "تصویر با مسیر مهره‌ها سازگار نیست. آخرین موقعیت معتبر حفظ شد."
+        if self.unmatched >= 3:
+            # Search the whole screen again. Never replay a speculative line
+            # on a different board or train on an occluded frame.
+            if probe.reference is None:
+                self.tracker = None
+            else:
+                probe.waiting = ()
+                probe.last_observation = None
+            self.mode = "searching"
+        return None
+
     def _search(self, image, board):
         candidates = []
         local_profiles = self.tracker.learned_profiles() if self.tracker else ()
-        grids = find_boards(image)
+        # Otherwise a clean grid in our own window can terminate the
+        # multi-scale search before a textured external board is found.
+        search_image = image
+        excluded = self.exclude_rect() if self.exclude_rect else None
+        if excluded:
+            search_image = image.copy()
+            search_image.paste(0, excluded)
+        # Only reuse geometry for a byte-identical desktop during the
+        # confirmation pass. Still classify the newly captured board.
+        digest = hash((search_image.mode, search_image.size, search_image.tobytes()))
+        same = self.pending_position is not None and digest == self._grid_digest
+        self._grid_digest = digest
+        grids = [self.pending_position[0]] if same else find_boards(search_image)
         inspected = []
         had_tracker = self.tracker is not None
         for rough in grids:
-            region = _find_region(image, rough) or rough
+            region = rough if same else (_find_region(image, rough) or rough)
             if self._is_excluded(region):
                 continue
             if any(max(abs(a - b) for a, b in zip(region, prior)) < (region[2] - region[0]) / 28
@@ -948,16 +1189,32 @@ class ScreenSync:
             estimate = None
             if self.tracker is not None:
                 estimate = self.tracker.estimate(crop, board, unknown_turn=self.turn_pending, catch_up=True)
-            result = None if estimate is not None else self._read_position(crop, board, local_profiles)
-            if result or estimate is not None:
-                candidates.append((region, crop, result, estimate))
+            probe = self.tracker or BoardTracker()
+            result = None if estimate is not None else self._read_position(crop, board, local_profiles, probe=probe)
+            paths = ()
+            if result is None and self.tracker is None and probe._labels == {} and probe.choices:
+                choices = probe.choices
+                # A known position supplies rights, clocks and the identities
+                # of promoted pieces. Keep it only when every square agrees.
+                if (board.move_stack or board.chess960 or board.fen() != chess.STARTING_FEN) and (
+                        not self.force_960 or board.chess960):
+                    memory = PieceHistory.from_board(board)
+                    for flipped in (False, True):
+                        if memory.fits(oriented(choices, flipped)):
+                            paths = tuple(branch_roots(board, memory, flipped, self.turn_pending))
+                            break
+                if not paths:
+                    paths = initial_branches(choices, force_960=self.force_960 or board.chess960)
+            if result or estimate is not None or paths:
+                candidates.append((region, crop, result, estimate, probe, paths))
         if not candidates:
             self.pending_position = None
-            self.message = ("چیدمان واضح نیست. صفحه را بزرگ کن یا از شروع بازی اسکن کن."
-                            if grids else "در حال جست‌وجو. صفحهٔ دوبعدی شطرنج را کامل روی نمایشگر باز نگه دار.")
+            hint = ("چیدمان واضح نیست. در ورود FEN شمارهٔ شروع را مثل 960 123 وارد کن."
+                    if self.force_960 else "چیدمان واضح نیست. صفحه را بزرگ کن یا از شروع بازی اسکن کن.")
+            self.message = hint if grids else "در حال جست‌وجو. صفحهٔ دوبعدی شطرنج را کامل روی نمایشگر باز نگه دار."
             return None
         candidates.sort(key=lambda result: result[0][2] - result[0][0], reverse=True)
-        region, crop, result, estimate = candidates[0]
+        region, crop, result, estimate, probe, paths = candidates[0]
         # Do not silently import a thumbnail if the main board is obscured.
         # Aligned side-by-side boards can also produce a spurious grid
         # straddling both. Count unreadable grids only when disjoint.
@@ -968,11 +1225,13 @@ class ScreenSync:
             self.pending_position = None
             self.message = "چند صفحهٔ شطرنج پیدا شد. صفحهٔ موردنظر را بزرگ‌تر کن."
             return None
+        if paths:
+            return self._confirm_paths(region, probe, board, paths)
         if estimate is not None:
             self.region = region
             return self._accept_estimate(estimate, board)
         flipped, position, unknown_turn = result
-        key = (region, position.board_fen(), position.turn, flipped)
+        key = (region, position.fen(en_passant="fen"), position.chess960, flipped, len(position.move_stack))
         prior = self.pending_position
         if prior is None or prior[1:] != key[1:] or max(abs(a - b) for a, b in zip(region, prior[0])) > 5:
             self.pending_position = key
@@ -980,17 +1239,26 @@ class ScreenSync:
             return None
         return self._commit_position(
             region, crop, board, flipped, position, unknown_turn,
-            max_cont_plies=3 if had_tracker else 2,
+            max_cont_plies=3 if had_tracker else 2, probe=None if had_tracker else probe,
         )
 
     def _consume_frame(self, image, board, *, cropped=False):
         if self.mode == "watching":
             crop = image if cropped else image.crop(self.region)
+            if self.tracker.waiting:
+                return self._follow_paths(crop, board)
             estimate = self.tracker.estimate(crop, board, unknown_turn=self.turn_pending, catch_up=True)
             if estimate is not None:
                 return self._accept_estimate(estimate, board)
             self.tracker.pending = None
             self.tracker.pending_frame = None
+            if self.tracker.review and not self.tracker.possible:
+                self.tracker.possible = self.tracker.review.replay(
+                    board, self.tracker.history, self.tracker.flipped, self.tracker.choices,
+                    unknown_turn=self.turn_pending,
+                )
+            if self.tracker.possible:
+                return self._confirm_paths(self.region, self.tracker, board, self.tracker.possible)
             # Check for a takeback, new game, board flip or a missed sequence
             # before searching the entire desktop again.
             synced = self._sync_from_crop(crop, board)
@@ -1024,6 +1292,12 @@ class ScreenSync:
             snapshot.exclude_rect = lambda: rect
             if snapshot.region and snapshot._is_excluded(snapshot.region):
                 snapshot.mode = "searching"
+                snapshot.pending_position = None
+                if snapshot.tracker and snapshot.tracker.waiting:
+                    if snapshot.tracker.reference is None:
+                        snapshot.tracker = None
+                    else:
+                        snapshot.tracker.waiting = ()
         return snapshot
 
     def poll(self, board):
@@ -1035,12 +1309,13 @@ class ScreenSync:
                 if not self.future.done():
                     return None
                 future, self.future = self.future, None
-                if self._source != (board.fen(en_passant="fen"), len(board.move_stack), self.turn_pending):
+                if self._source != (board.fen(en_passant="fen"), board.chess960, len(board.move_stack), self.turn_pending):
                     self.next_frame = 0.0
                     return None
                 state, update = future.result()
                 self.mode, self.message = state.mode, state.message
                 self.region, self.tracker = state.region, state.tracker
+                self._grid_digest = state._grid_digest
                 self.unmatched, self.pending_position = state.unmatched, state.pending_position
                 self.last_san, self.turn_pending = state.last_san, state.turn_pending
                 confirming = (self.pending_position is not None
@@ -1048,10 +1323,11 @@ class ScreenSync:
                 interval = (CONFIRM_INTERVAL if confirming
                             else SCAN_INTERVAL if self.mode == "watching"
                             else SEARCH_INTERVAL)
-                self.next_frame = self.clock() + interval
+                self.next_frame = self._submitted + interval
                 return update
             if self.clock() >= self.next_frame:
-                self._source = (board.fen(en_passant="fen"), len(board.move_stack), self.turn_pending)
+                self._submitted = self.clock()
+                self._source = (board.fen(en_passant="fen"), board.chess960, len(board.move_stack), self.turn_pending)
                 self.future = self.pool.submit(self._snapshot()._capture_and_read, board.copy())
         except FileNotFoundError as error:
             LOGGER.exception("Missing screen capture component")

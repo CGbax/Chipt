@@ -525,6 +525,14 @@ def search_dark_forest(
             rank_score = hint_cp + 55.0 * heat + (30.0 if desperado else 0.0)
         finalists.append((rank_score, move))
     finalists.sort(key=lambda x: (x[0], x[1].uci()), reverse=True)
+    # Several attacking moves may all leave the same piece en prise.
+    # Check the strongest fresh sacrifice while there is still time for
+    # a full reply search. The acceptance and score limits below are unchanged.
+    for index, (_, move) in enumerate(finalists):
+        _, desperado, offers = meta[move]
+        if not desperado and any(capture.to_square == move.to_square for capture in offers):
+            finalists.insert(0, finalists.pop(index))
+            break
 
     results = []
     max_checks = 5 if detailed else 4

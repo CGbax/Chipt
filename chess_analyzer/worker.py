@@ -204,7 +204,7 @@ class AnalysisWorker:
         # fifty-move counter. Fresh opening transpositions share results.
         reversible = board.halfmove_clock
         history = (reversible, tuple(board.move_stack[-reversible:])) if reversible >= 4 else ()
-        return position_key(board), board.chess960, min(board.fullmove_number, 15), history
+        return position_key(board), min(board.fullmove_number, 15), history
 
     def _publish_lines(self, job, board, lines):
         if job.plan == INITIATIVE_PLAN:

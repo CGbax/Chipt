@@ -3,7 +3,7 @@
 from collections import defaultdict
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 
 def box_blur(pixels: np.ndarray, k: int) -> np.ndarray:
@@ -48,45 +48,42 @@ def _axis_runs(pixels, *, span=6, nms_radius=5, row_step=4, min_contrast=9.0):
     width = pixels.shape[1]
     groups = defaultdict(list)
 
-    for idx in range(len(sampled)):
-        xs = np.flatnonzero(peak_mask[idx])
-        if len(xs) < 5:
-            continue
-        edges = np.round(xs + shift).astype(np.int32)
+    # Test all five-edge windows in one pass. Discard windows crossing
+    # a scan line before evaluating the colors between the boundaries.
+    rows, xs = np.nonzero(peak_mask)
+    if len(xs) < 5:
+        return []
+    marks = np.lib.stride_tricks.sliding_window_view(np.rint(xs + shift).astype(np.int32), 5)
+    steps = (marks[:, -1] - marks[:, 0]) * .25
+    uniform = np.abs(np.diff(marks, axis=1) - steps[:, None]).max(axis=1)
+    valid = ((rows[:-4] == rows[4:]) & (steps >= 13) & (steps <= width / 8 + 1)
+             & (uniform <= np.maximum(2.2, steps * .072)))
+    if not valid.any():
+        return []
+    marks, rows, steps = marks[valid], rows[:-4][valid], steps[valid]
+    mids = (marks[:, 1:] + marks[:, :-1]) >> 1
+    colors = sampled[rows[:, None], mids]
+    contrast = np.abs(colors[:, 0] - colors[:, 1]).max(axis=1)
+    difference = np.abs(colors[:, :2] - colors[:, 2:]).max(axis=(1, 2))
+    match = (contrast >= min_contrast) & (difference <= np.clip(contrast * .58, 8, 32))
+    for edge, step, idx in zip(marks[match, 0].tolist(), steps[match].tolist(), rows[match].tolist()):
         row = 2 + idx * row_step
-        line = sampled[idx]
-        for i in range(len(edges) - 4):
-            marks = edges[i:i + 5]
-            step = (marks[-1] - marks[0]) * 0.25
-            if not 13.0 <= step <= width / 8.0 + 1.0:
+        for at in range(5):
+            start = round(edge - step * at)
+            end = round(start + step * 8.0)
+            if start < -2 or end > width + 2:
                 continue
-            widths = np.diff(marks)
-            if float(np.max(np.abs(widths - step))) > max(2.2, step * .072):
-                continue
-            mids = (marks[1:] + marks[:-1]) >> 1
-            swatches = line[mids]
-            contrast = float(np.max(np.abs(swatches[0] - swatches[1])))
-            if contrast < min_contrast:
-                continue
-            difference = float(np.max(np.abs(swatches[:2] - swatches[2:])))
-            if difference > min(32.0, max(8.0, contrast * .58)):
-                continue
-            for at in range(5):
-                start = round(marks[0] - step * at)
-                end = round(start + step * 8.0)
-                if start < -2 or end > width + 2:
-                    continue
-                key = round(start / 5.0), round(step / 2.0)
-                groups[key].append((start, step, row))
+            key = round(start / 5.0), round(step / 2.0)
+            groups[key].append((start, step, row))
     return sorted(groups.values(), key=len, reverse=True)[:24]
 
 
-def _checkerboard(smooth_pixels, box):
+def _checkerboard(smooth_pixels, box, *, corners=False):
     left, top, right, bottom = box
     width, height = right - left, bottom - top
     if not (0 <= left < right <= smooth_pixels.shape[1] and 0 <= top < bottom <= smooth_pixels.shape[0]):
         return 0
-    offsets = np.array([.18, .26, .74, .82])
+    offsets = np.array([.105, .16, .84, .895] if corners else [.18, .26, .74, .82])
     xs = np.clip(np.asarray(left + (np.arange(8)[:, None] + offsets) * width / 8, dtype=np.intp), 0, smooth_pixels.shape[1] - 1)
     ys = np.clip(np.asarray(top + (np.arange(8)[:, None] + offsets) * height / 8, dtype=np.intp), 0, smooth_pixels.shape[0] - 1)
     squares = smooth_pixels[ys[:, None, :, None], xs[None, :, None, :]]
@@ -107,14 +104,15 @@ def _checkerboard(smooth_pixels, box):
     return int(np.sum(good))
 
 
-def _match_runs(x_runs, y_runs, verify_pixels):
+def _match_runs(x_runs, y_runs, verify_pixels, *, corners=False):
     candidates = []
+    y_groups = [(data, np.median(data, axis=0)) for data in map(np.asarray, y_runs) if len(data) >= 3]
     for x_group in x_runs:
+        if len(x_group) < 3:
+            continue
         x_data = np.array(x_group)
         left, x_step, _ = np.median(x_data, axis=0)
-        for y_group in y_runs:
-            y_data = np.array(y_group)
-            top, y_step, _ = np.median(y_data, axis=0)
+        for y_data, (top, y_step, _) in y_groups:
             if abs(x_step - y_step) > max(1.8, x_step * .048):
                 continue
             right, bottom = left + x_step * 8, top + y_step * 8
@@ -122,7 +120,14 @@ def _match_runs(x_runs, y_runs, verify_pixels):
                     or np.count_nonzero((y_data[:, 2] >= left) & (y_data[:, 2] < right)) < 3):
                 continue
             box = tuple(round(v) for v in (left, top, right, bottom))
-            strength = _checkerboard(verify_pixels, box)
+            strength = _checkerboard(verify_pixels, box, corners=corners)
+            if not strength and corners and len(x_group) >= 6 and len(y_data) >= 6:
+                # Broad filtering shifts edges a few pixels. Try the common
+                # pitch in both directions before rejecting the grid.
+                pitch = round((x_step + y_step) * 4)
+                box = (round(left + 4 * x_step - pitch / 2), round(top + 4 * y_step - pitch / 2),
+                       round(left + 4 * x_step + pitch / 2), round(top + 4 * y_step + pitch / 2))
+                strength = _checkerboard(verify_pixels, box, corners=True)
             if strength >= 46:
                 candidates.append((strength + x_step / 5, box, x_step))
     return candidates
@@ -134,17 +139,25 @@ def _find_at_scale(image, limit):
     if scale < 1:
         resampling = Image.Resampling.BOX if scale <= 0.75 else Image.Resampling.BILINEAR
         sample = sample.resize(tuple(round(value * scale) for value in image.size), resampling)
-    pixels = np.asarray(sample, dtype=np.float32)
-    # 2-pass 5x5 triangle filter suppresses periodic diagonal hatching ripples to <4% while staying fast.
-    smooth = box_blur(box_blur(pixels, 5), 5)
+    # Two 5x5 means suppress diagonal hatching without full-size float scratch buffers.
+    smooth = np.asarray(sample.filter(ImageFilter.BoxBlur(2)).filter(ImageFilter.BoxBlur(2)), dtype=np.float32)
     candidates = _match_runs(
         _axis_runs(smooth, span=6, nms_radius=5, row_step=4),
         _axis_runs(smooth.swapaxes(0, 1), span=6, nms_radius=5, row_step=4),
         smooth,
     )
+    # Strong wood grain and diagonal patterns break up individual edges.
+    # Average them out and sample nearer the corners, clear of large icons.
+    if not candidates:
+        wide = np.asarray(sample.filter(ImageFilter.GaussianBlur(4.5)), dtype=np.float32)
+        candidates = _match_runs(
+            _axis_runs(wide, span=8, nms_radius=7, row_step=3, min_contrast=7),
+            _axis_runs(wide.swapaxes(0, 1), span=8, nms_radius=7, row_step=3, min_contrast=7),
+            smooth, corners=True,
+        )
     # Fallback pass for tiny sharp boards where tile size is small.
     if not candidates:
-        smooth3 = box_blur(pixels, 3)
+        smooth3 = np.asarray(sample.filter(ImageFilter.BoxBlur(1)), dtype=np.float32)
         candidates = _match_runs(
             _axis_runs(smooth3, span=2, nms_radius=4, row_step=3),
             _axis_runs(smooth3.swapaxes(0, 1), span=2, nms_radius=4, row_step=3),
@@ -204,7 +217,16 @@ def _grid_edges(pixels, start, end, cross_start, cross_end):
         boundary = .5 + np.mean(zeros) if len(zeros) and np.ptp(zeros) <= 2 else 1 + np.mean(indices)
         points.append((i + 1, xs[i, 0] + boundary))
     if len(points) < 5:
-        return None
+        # On hatched tiles consecutive pixels alternate. Average several
+        # pixels on both sides of each interior edge to locate the transition.
+        width = max(2, min(5, radius // 3))
+        csum = np.cumsum(signal, axis=1)
+        means = csum[:, width:] - csum[:, :-width]
+        response = np.linalg.norm(means[:, width:] - means[:, :-width], axis=-1) / width
+        points = [(i + 1, xs[i, 0] + int(line.argmax()) + width + 1)
+                  for i, line in enumerate(response) if line.max() > 15]
+        if len(points) < 5:
+            return None
     pitch = np.median([(b - a) / (j - i) for n, (i, a) in enumerate(points) for j, b in points[n + 1:]])
     origin = np.median([edge - i * pitch for i, edge in points])
     if abs(tile - pitch) > tile * .05 or sum(abs(edge - origin - i * pitch) < 1.6 for i, edge in points) < 5:

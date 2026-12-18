@@ -17,7 +17,7 @@ from .mixed import ENGINE_SOURCE
 from .opening_mates import ATTACK_EXAMPLES
 from .openai_settings import load_api_key, normalize_api_key, save_api_key
 from .pairing import PairingDialog
-from .pgn_input import LivePgn, file_stamp, read_pgn
+from .pgn_input import LivePgn, file_stamp, read_pgn, read_position
 from .session import (AMBER, BRILLIANT_BUSY, CARD_COUNT, CYAN, GREEN, MATE_EXAMPLE_COLOR, MUTED, RED,
                       AnalysisSession, DisplayMove, RecordedMove, grade_color, score_text)
 from .training import CREATIVE_STYLE, FREE_OPENING, OPENING_CHOICES, STYLE_CHOICES, WHITE_OPENING_CHOICES
@@ -159,6 +159,12 @@ class AnalyzerApp(AnalysisSession):
         self.screen_bar = tk.Frame(position, bg=PANEL)
         self.screen_button = button(self.screen_bar, "اسکن خودکار صفحه", self._toggle_screen_sync)
         self.screen_button.pack(side="right")
+        self.screen_960 = tk.BooleanVar(value=False)
+        self.variant_button = tk.Checkbutton(
+            self.screen_bar, text="Chess960", variable=self.screen_960, bg=PANEL, fg=CYAN,
+            activebackground=PANEL, activeforeground=CYAN, selectcolor=PANEL, disabledforeground=MUTED,
+        )
+        self.variant_button.pack(side="right", padx=5)
         self.screen_turn_white = button(self.screen_bar, "نوبت سفید", lambda: self._choose_screen_turn(chess.WHITE))
         self.screen_turn_black = button(self.screen_bar, "نوبت سیاه", lambda: self._choose_screen_turn(chess.BLACK))
         self.screen_status_label = label(self.screen_bar, color=MUTED, size=8, anchor="e")
@@ -340,6 +346,7 @@ class AnalyzerApp(AnalysisSession):
         if self.screen_sync.active:
             self.screen_sync.stop()
         else:
+            self.screen_sync.force_960 = self.screen_960.get()
             self.screen_sync.begin(unknown_turn=self.screen_turn_pending)
         self._render()
         self._publish_phone_state()
@@ -392,16 +399,14 @@ class AnalyzerApp(AnalysisSession):
             initial = clipboard if len(clipboard.split()) == 6 and clipboard.count("/") == 7 else ""
         except tk.TclError:
             initial = ""
-        entered = simpledialog.askstring("ورود FEN", "رشتهٔ FEN موقعیت را وارد کنید.", initialvalue=initial,
+        entered = simpledialog.askstring("ورود FEN", "رشتهٔ FEN یا شمارهٔ شروع Chess960 را مثل 960 123 وارد کنید.", initialvalue=initial,
                                         parent=self.window)
         if not entered:
             return
         try:
-            board = chess.Board(entered.strip())
-            if not board.is_valid():
-                raise ValueError
+            board = read_position(entered)
         except ValueError:
-            messagebox.showerror("موقعیت نامعتبر", "FEN یک موقعیت معتبر شطرنج استاندارد را مشخص نمی‌کند.",
+            messagebox.showerror("موقعیت نامعتبر", "موقعیت FEN یا شمارهٔ شروع Chess960 معتبر نیست.",
                                  parent=self.window)
             return
         self._install_main_line(board, (), "")
@@ -488,7 +493,8 @@ class AnalyzerApp(AnalysisSession):
             context = GameContext.from_headers(game.headers)
         except ValueError:
             context = None
-        same_game = not opening and root.fen() == self.board.root().fen() and context == self.fair_play_context
+        same_game = (not opening and root.chess960 == self.board.chess960
+                     and root.fen() == self.board.root().fen() and context == self.fair_play_context)
         self.fair_play_in_progress = game.headers["Result"] == "*"
         if same_game and earlier == moves and not self.fair_play_error:
             self._draw_fair_play()
@@ -646,7 +652,7 @@ class AnalyzerApp(AnalysisSession):
     def _poll(self):
         if not self.closing:
             self.poll()
-            self.window.after(35, self._poll)
+            self.window.after(16 if self.screen_sync and self.screen_sync.active else 35, self._poll)
 
     def _request_brilliant(self):
         if self.api_result.status in BRILLIANT_BUSY:
@@ -712,7 +718,8 @@ class AnalyzerApp(AnalysisSession):
             self.board_view.set_position(self.board, last_move, interactive=not self._outcome() and not self.fair_play_active and not self.screen_turn_pending)
             self.prev_button.configure(state="normal" if self.board.move_stack or self.claimed_draw else "disabled")
             self.next_button.configure(state="normal" if self.redo_moves or self.redo_claim else "disabled")
-            self.move_label.configure(text=f"حرکت {self.board.fullmove_number}")
+            variant = "Chess960 · " if self.board.chess960 else ""
+            self.move_label.configure(text=f"{variant}حرکت {self.board.fullmove_number}")
             if self.claimable:
                 self.claim_button.pack(side="left")
             else:
@@ -728,6 +735,9 @@ class AnalyzerApp(AnalysisSession):
             elif not self.screen_bar.winfo_manager():
                 self.screen_bar.pack(side="bottom", fill="x", padx=15, pady=(0, 4))
             active = self.screen_sync.active
+            if active:
+                self.screen_960.set(self.screen_sync.force_960)
+            self.variant_button.configure(state="disabled" if active else "normal")
             self.screen_button.configure(
                 text="توقف اسکن" if active else "اسکن خودکار صفحه",
                 fg=GREEN if active else TEXT,

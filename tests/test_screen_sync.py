@@ -161,6 +161,17 @@ class AutomaticScreenTests(TestCase):
         screen.paste(image(board, flipped=flipped), origin)
         return screen
 
+    def test_unknown_shuffled_theme_never_learns_a_false_standard_position(self):
+        sync = ScreenSync()
+        self.addCleanup(sync.close)
+        for index in (0, 3, 121, 519, 959):
+            start = chess.Board.from_chess960_pos(index)
+            frame = image(start)
+            self.assertIsNone(sync._read_position(frame, chess.Board(), ()), index)
+            flipped, seeded, pending = sync._read_position(frame, start, ())
+            self.assertIs(seeded, start)
+            self.assertFalse(flipped or pending)
+
     def test_scans_and_tracks_both_colors_after_the_board_moves(self):
         starting = chess.Board()
         screen = self.desktop(starting, flipped=True)

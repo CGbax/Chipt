@@ -25,7 +25,7 @@ from .opening_mates import (ATTACK_EXAMPLES, MateExampleLine, attacking_examples
                             mate_examples_for_phone, mating_examples)
 from .phone import PhoneBridge
 from .openai_settings import load_api_key, model_name
-from .pgn_input import read_pgn_text
+from .pgn_input import read_pgn_text, read_position
 from .practice import move_demand
 from .sacrifice_chains import describe_chain
 from .sacrifice_plans import UNDERPROMOTION_COSTS, sacrifice_plan
@@ -442,7 +442,9 @@ class AnalysisSession:
         self.phone_bridge.publish({
             "version": self.phone_version, "revision": self.revision,
             "phone_only": self.phone_only, "host_stopping": self.stop_at is not None,
+            "chess960": self.board.chess960,
             "screen_sync": {
+                "force_960": getattr(self.screen_sync, "force_960", False) is True,
                 "mode": self.screen_sync.mode, "active": self.screen_sync.active,
                 "message": self.screen_sync.message, "flipped": self.screen_sync.flipped,
                 "pending_turn": self.screen_turn_pending,
@@ -509,6 +511,11 @@ class AnalysisSession:
             if self.screen_sync is None:
                 return 422, {"error": "اسکن خودکار صفحه در این نشست در دسترس نیست."}
             if action == "screen_start":
+                force = payload.get("chess960", False)
+                if type(force) is not bool:
+                    return 422, {"error": "گزینهٔ Chess960 معتبر نیست."}
+                if not self.screen_sync.active:
+                    self.screen_sync.force_960 = force
                 self.screen_sync.begin(unknown_turn=self.screen_turn_pending)
             else:
                 self.screen_sync.stop()
@@ -552,9 +559,7 @@ class AnalysisSession:
                 return 422, {"error": "متن موقعیت خالی است یا از اندازهٔ مجاز بیشتر است."}
             try:
                 if action == "load_fen":
-                    board, moves = chess.Board(value.strip()), ()
-                    if not board.is_valid():
-                        raise ValueError
+                    board, moves = read_position(value), ()
                 else:
                     game = read_pgn_text(value)
                     board, moves = game.board(), tuple(game.mainline_moves())
@@ -764,7 +769,8 @@ class AnalysisSession:
             if position is not None:
                 self._set_fair_play(False)
                 count = len(position.move_stack)
-                if (position.root().fen() == self.board.root().fen()
+                if (position.chess960 == self.board.chess960
+                        and position.root().fen() == self.board.root().fen()
                         and position.move_stack == self.board.move_stack[:count]):
                     self.recorded_moves = self.recorded_moves[:count]
                 else:

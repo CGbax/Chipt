@@ -105,14 +105,25 @@ def known_pieces(frame, empty, local_profiles=None):
     return pieces
 
 
-def board_options(pieces):
+def starting_board(diagram, *, force_960=False):
+    """Recognize a complete, mirrored start including bishop parity and rook rights."""
+    index = diagram.chess960_pos(ignore_castling=True)
+    if index is None:
+        return None
+    # Position 518 looks exactly like standard chess.
+    root = chess.Board() if index == 518 and not force_960 else chess.Board.from_chess960_pos(index)
+    return root if root.board_fen() == diagram.board_fen() else None
+
+
+def board_options(pieces, *, force_960=False):
     """List plausible orientations and legal sides to move for a photographed diagram."""
     options = []
     for flipped in (False, True):
-        board = chess.Board(None)
+        board = chess.Board(None, chess960=force_960)
         board.set_piece_map({63 - square if flipped else square: piece for square, piece in pieces.items()})
-        if board.board_fen() == chess.Board().board_fen():
-            yield flipped, chess.Board(), False
+        root = starting_board(board, force_960=force_960)
+        if root is not None:
+            yield flipped, root, False
             return
         order = []
         for side in (chess.WHITE, chess.BLACK):

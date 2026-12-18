@@ -214,6 +214,16 @@ dialog::backdrop { background: #080808c5; }
   padding-block-start: 8px;
   border-block-start: 1px solid var(--edge);
 }
+.screen-variant {
+  display: inline-flex;
+  align-items: center;
+  min-height: 42px;
+  padding-inline: 5px;
+  gap: 5px;
+  color: var(--muted);
+  font-size: .85rem;
+}
+.screen-variant input { accent-color: var(--accent); width: 18px; height: 18px; }
 .screen-start:not(:disabled) { color: var(--accent); }
 #screen-status {
   flex-basis: 100%;

@@ -406,6 +406,9 @@ function renderControls() {
   const screenStart = byId("screen-start");
   byId("screen-controls").hidden = !screen;
   screenStart.disabled = !screen || !connected || submitting || state?.host_stopping;
+  const variant = byId("screen-960");
+  variant.disabled = screenStart.disabled || Boolean(screen?.active);
+  if (screen?.active) variant.checked = screen.force_960;
   screenStart.setAttribute("aria-pressed", String(Boolean(screen?.active)));
   for (const side of ["white", "black"]) {
     const turn = byId(`screen-turn-${side}`);
@@ -476,7 +479,7 @@ function accept(next) {
   updateText(byId("host-mode"), state.phone_only ? "نشست فقط گوشی" : "تحلیل روی کامپیوتر");
   updateText(byId("turn"), state.turn_label);
   updateText(byId("move-number"), Number.isInteger(state.fullmove_number)
-    ? `حرکت ${moveNumbers.format(state.fullmove_number)}` : "");
+    ? `${state.chess960 ? "Chess960 · " : ""}حرکت ${moveNumbers.format(state.fullmove_number)}` : "");
   updateText(byId("search-status"), state.analysis_label);
   byId("evaluation").hidden = !state.score;
   updateText(byId("evaluation-value"), state.score ?? "");
@@ -560,7 +563,7 @@ async function poll() {
     const phase = state?.brilliant?.status;
     const analysing = connected && (state?.analysis_status === "pending" || state?.analysis_status === "refining"
       || phase === "requesting" || phase === "verifying");
-    const interval = state?.screen_sync?.active ? 90 : analysing ? 180 : 450;
+    const interval = state?.screen_sync?.active ? 65 : analysing ? 180 : 450;
     if (!linkExpired && !state?.host_stopping) setTimeout(poll, document.hidden ? 1500 : interval);
   }
 }
@@ -695,7 +698,8 @@ opening.addEventListener("change", () => perform("preferences", { opening: openi
 whiteOpening.addEventListener("change", () => perform("preferences", { white_opening: whiteOpening.value }));
 newGame.addEventListener("click", () => perform("reset"));
 byId("screen-start").addEventListener("click", () => {
-  perform(state?.screen_sync?.active ? "screen_stop" : "screen_start");
+  if (state?.screen_sync?.active) perform("screen_stop");
+  else perform("screen_start", { chess960: byId("screen-960").checked });
 });
 for (const side of ["white", "black"]) {
   byId(`screen-turn-${side}`).addEventListener("click", () => perform("screen_turn", { side }));
@@ -720,7 +724,7 @@ function updateImportFormat() {
   byId("pgn-file-label").hidden = !isPgn;
   byId("pgn-file").value = "";
   positionText.maxLength = isPgn ? 45000 : 160;
-  updateText(byId("position-text-label"), isPgn ? "متن PGN" : "متن FEN");
+  updateText(byId("position-text-label"), isPgn ? "متن PGN" : "متن FEN یا شمارهٔ شروع، مثلاً 960 123");
   reportPositionError();
 }
 
