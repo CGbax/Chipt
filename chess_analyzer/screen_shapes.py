@@ -92,7 +92,7 @@ def read_shapes(crop, *, hint=None):
     rows = np.asarray(mono, dtype=np.int16).reshape(8, 32, 8, 32)
     variation = np.abs(np.diff(rows[:, 3:-3, :, 3:-3], axis=1)).mean(axis=(1, 3))
     if np.count_nonzero(variation > 25) >= 20:
-        smooth = _recognize(mono, blur=True)
+        smooth = _recognize(mono, blur=True, hint=hint)
         if smooth:
             return smooth
     primary = _recognize(mono, blur=False, hint=hint)
@@ -175,7 +175,7 @@ def _recognize(crop, *, blur, prior=None, hint=None):
     fit = .65 * np.median(strong, axis=0) + .35 * np.percentile(strong, 80, axis=0)
     best = int(fit.argmin())
     if fit[best] > .53:
-        return None if blur else _recognize(crop, blur=True)
+        return None if blur else _recognize(crop, blur=True, hint=hint)
     group = d[:, best]
     # Grain on wood, marble or paper has weak edges and is a poor match
     # to every piece. Require both tests before discarding such a square.
@@ -197,7 +197,7 @@ def _recognize(crop, *, blur, prior=None, hint=None):
             runner_up = np.partition(alt, 1, axis=1)[:, 1]
             conflict = alt.argmin(axis=1) != group.argmin(axis=1)
             if np.any(conflict & (runner_up - alt.min(axis=1) > .065)):
-                return {} if blur else _recognize(crop, blur=True, prior=possible)
+                return {} if blur else _recognize(crop, blur=True, prior=possible, hint=hint)
     if prior is not None and not np.isin(prior, occupied).all():
         return {}
     order = np.argsort(group, axis=1)
@@ -208,7 +208,7 @@ def _recognize(crop, *, blur, prior=None, hint=None):
     if first.max() > .60 or ambiguous.any() or len(occupied) > 32:
         if blur:
             return {}
-        smooth = _recognize(crop, blur=True, prior=possible)
+        smooth = _recognize(crop, blur=True, prior=possible, hint=hint)
         if not smooth and hint is not None and fit[best] < .35:
             hint.alternatives = _close_choices(occupied, group, first, ambiguous)
             if hint.alternatives:

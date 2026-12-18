@@ -570,3 +570,51 @@ class ThemeAndOnDemandScreenTests(TestCase):
                 self.assertFalse(session.screen_turn_pending)
             finally:
                 session.close()
+
+    def test_midgame_standard_scan_preserves_castling_and_tracks_castle_move(self):
+        from chess_analyzer.screen_pieces import board_options
+
+        mid = chess.Board()
+        for san in ("e4", "e5", "Nf3", "Nc6", "Bc4", "Bc5"):
+            mid.push_san(san)
+        flipped, imported, pending = next(board_options(mid.piece_map(), force_960=False))
+        self.assertFalse(flipped)
+        self.assertTrue(pending)
+        self.assertTrue(imported.has_kingside_castling_rights(chess.WHITE))
+        self.assertTrue(imported.has_queenside_castling_rights(chess.WHITE))
+        self.assertTrue(imported.has_kingside_castling_rights(chess.BLACK))
+        self.assertTrue(imported.has_queenside_castling_rights(chess.BLACK))
+        self.assertTrue(imported.is_legal(imported.parse_san("O-O")))
+
+        # Early 1-ply scan (1. e4) recovers turn, history, and full castling rights automatically
+        one_ply = chess.Board()
+        one_ply.push_san("e4")
+        sync = ScreenSync()
+        self.addCleanup(sync.close)
+        sync.begin()
+        with patch("chess_analyzer.screen_sync.read_shapes", return_value=one_ply.piece_map()):
+            _, recovered, is_pending = sync._read_position(None, chess.Board(), ())
+        self.assertFalse(is_pending)
+        self.assertEqual(recovered.castling_rights, chess.BB_CORNERS)
+        self.assertEqual(recovered.move_stack, one_ply.move_stack)
+
+    def test_desktop_board_supports_both_two_square_and_king_onto_rook_castling(self):
+        from chess_analyzer.board import ChessBoard
+
+        for board, king_sq, targets in (
+            (chess.Board("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1"), chess.E1, (chess.G1, chess.H1, chess.C1, chess.A1)),
+            (chess.Board("4k3/8/8/8/8/8/8/1K5R w H - 0 1", chess960=True), chess.B1, (chess.G1, chess.H1)),
+        ):
+            for dest in targets:
+                with self.subTest(chess960=board.chess960, dest=chess.square_name(dest)):
+                    played = []
+                    view = ChessBoard.__new__(ChessBoard)
+                    view._board = board.copy(stack=False)
+                    view._on_move = played.append
+                    view._clear_selection = lambda _e=None: None
+                    view._redraw = lambda: None
+                    view._choose_promotion = lambda _m: None
+                    view._select(king_sq)
+                    self.assertTrue(view._try_move(dest))
+                    self.assertEqual(len(played), 1)
+                    self.assertTrue(board.is_castling(played[0]))

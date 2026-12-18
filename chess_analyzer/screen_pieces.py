@@ -125,6 +125,9 @@ def board_options(pieces, *, force_960=False):
         if root is not None:
             yield flipped, root, False
             return
+        if not force_960:
+            board.castling_rights = chess.BB_CORNERS
+            board.castling_rights = board.clean_castling_rights()
         order = []
         for side in (chess.WHITE, chess.BLACK):
             board.turn = side

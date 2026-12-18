@@ -895,7 +895,7 @@ class ScreenSync:
             flipped, diagram, pending = result
             if self.tracker is None and pending and not board.move_stack:
                 early = _early_position(diagram, force_960=self.force_960)
-                if early is not None and (early.chess960 or board.chess960):
+                if early is not None:
                     return flipped, early, False
             if board.chess960 and diagram.chess960_pos() is None:
                 diagram.chess960 = True
@@ -1033,7 +1033,7 @@ class ScreenSync:
             return None
         if (self.tracker is None and tracker.visual and tracker._hint.runner_up
                 and position is not board and continuation is None and not position.move_stack
-                and not position.castling_rights and position.chess960_pos() is None):
+                and position.chess960_pos() is None):
             square, alternative = tracker._hint.runner_up
             tracker.review = Review(position.board_fen(), 63 - square if flipped else square, alternative)
         self.tracker = tracker
@@ -1323,7 +1323,7 @@ class ScreenSync:
                 interval = (CONFIRM_INTERVAL if confirming
                             else SCAN_INTERVAL if self.mode == "watching"
                             else SEARCH_INTERVAL)
-                self.next_frame = self._submitted + interval
+                self.next_frame = self.clock() + interval
                 return update
             if self.clock() >= self.next_frame:
                 self._submitted = self.clock()

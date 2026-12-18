@@ -468,10 +468,27 @@ class ChessBoard(tk.Canvas):
         self._drag_point = None
         self._redraw()
 
+    def _castling_alias(self, square: chess.Square | None) -> chess.Move | None:
+        if square is None or self._selected is None or self._board.piece_type_at(self._selected) != chess.KING:
+            return None
+        home = 0 if self._board.turn == chess.WHITE else 56
+        for move in self._selected_moves:
+            if not self._board.is_castling(move):
+                continue
+            short = self._board.is_kingside_castling(move)
+            king_dest = home + (6 if short else 2)
+            rook_sq = move.to_square if self._board.chess960 else home + (7 if short else 0)
+            if square in (king_dest, rook_sq):
+                return move
+        return None
+
     def _try_move(self, square: chess.Square | None) -> bool:
         moves = [move for move in self._selected_moves if move.to_square == square]
         if not moves:
-            return False
+            castle = self._castling_alias(square)
+            if castle is None:
+                return False
+            moves = [castle]
         if len(moves) == 1:
             self._clear_selection()
             self._on_move(moves[0])

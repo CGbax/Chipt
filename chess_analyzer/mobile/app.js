@@ -136,7 +136,29 @@ function arrowPoint([x, y]) {
 }
 
 function matchingMoves(from, to) {
-  return (state?.legal_moves ?? []).filter((move) => move.startsWith(from + to));
+  const legal = state?.legal_moves ?? [];
+  const direct = legal.filter((move) => move.startsWith(from + to));
+  if (direct.length) return direct;
+  const piece = state?.board?.[from];
+  if (!piece || piece.toLowerCase() !== "k") return [];
+  const rank = piece === "K" ? "1" : "8";
+  if (from[1] !== rank || to[1] !== rank) return [];
+  const fromFile = files.indexOf(from[0]);
+  const castleMoves = legal.filter((move) => {
+    if (move.slice(0, 2) !== from || move[3] !== rank) return false;
+    const dest = move.slice(2, 4);
+    const destPiece = state?.board?.[dest];
+    const isOwnRook = destPiece && destPiece.toLowerCase() === "r" && pieceColor(destPiece) === pieceColor(piece);
+    return isOwnRook || Math.abs(files.indexOf(dest[0]) - fromFile) === 2;
+  });
+  for (const move of castleMoves) {
+    const destFile = files.indexOf(move[2]);
+    const short = destFile > fromFile;
+    const kingDest = (short ? "g" : "c") + rank;
+    const rookSq = state?.chess960 ? move.slice(2, 4) : (short ? "h" : "a") + rank;
+    if (to === kingDest || to === rookSq) return [move];
+  }
+  return [];
 }
 
 function lastMoveGrade(last) {
