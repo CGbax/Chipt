@@ -167,7 +167,10 @@ class AnalysisWorker:
         backup = getattr(self, "berserk", None)
         if backup is None or getattr(self, "_fallback_to_berserk", False) or job.cancelled.is_set():
             return None
-        info = backup.start()
+        try:
+            info = backup.start()
+        except (OSError, RuntimeError, chess.engine.EngineError):
+            return None
         self._fallback_to_berserk = True
         self._primary_retry_at = monotonic() + 30.0
         self._emit(job, "engine", info)
@@ -251,7 +254,8 @@ class AnalysisWorker:
             deeper = self._search(job, board, depth=BRILLIANT_DEPTH + 1, seconds=1.4, count=len(lines))
             if len(deeper) == len(lines) and min(line.depth for line in deeper) > min(line.depth for line in lines):
                 lines = deeper
-        if lines and sum(line.depth >= MIN_REVIEW_DEPTH for line in lines) >= count:
+        if (not getattr(self, "_fallback_to_berserk", False)
+                and lines and sum(line.depth >= MIN_REVIEW_DEPTH for line in lines) >= count):
             self._cache[key] = lines
             self._preview_cache.pop(key, None)
             if len(self._cache) > 64:
@@ -447,7 +451,7 @@ class AnalysisWorker:
             mates = short_opening_mates(board, lines, job.cancelled)
             if mates:
                 self._emit(job, "opening_mates", mates)
-        if previous is not None and not graded and not preview and not job.plan and not job.cancelled.is_set():
+        if previous is not None and not graded and not preview and not job.cancelled.is_set():
             try:
                 preview = self._preview_grade(job, previous, move)
             except (OSError, RuntimeError, ValueError, chess.engine.EngineError):

@@ -334,11 +334,36 @@ class AnalyzerApp(AnalysisSession):
         win = getattr(self, "window", None)
         if win is None or not win.winfo_exists() or not win.winfo_viewable():
             return None
+        target = getattr(self, "board_view", None)
+        if target is None or not target.winfo_exists() or not target.winfo_viewable():
+            target = win
+        x0, y0 = target.winfo_rootx(), target.winfo_rooty()
+        w, h = target.winfo_width(), target.winfo_height()
+        if w < 64 or h < 64:
+            return None
+        if os.name == "nt":
+            try:
+                import ctypes
+                class _Point(ctypes.Structure):
+                    _fields_ = (("x", ctypes.c_long), ("y", ctypes.c_long))
+                user32 = ctypes.windll.user32
+                own_root = user32.GetAncestor(win.winfo_id(), 2)
+                samples = ((x0 + w // 2, y0 + h // 2), (x0 + w // 4, y0 + h // 4),
+                           (x0 + 3 * w // 4, y0 + h // 4), (x0 + w // 4, y0 + 3 * h // 4),
+                           (x0 + 3 * w // 4, y0 + 3 * h // 4))
+                visible = False
+                for sx, sy in samples:
+                    hit = user32.WindowFromPoint(_Point(int(sx), int(sy)))
+                    if hit and user32.GetAncestor(hit, 2) == own_root:
+                        visible = True
+                        break
+                if not visible:
+                    return None
+            except Exception:
+                pass
         from .screen_sync import virtual_screen_origin
         vx, vy = virtual_screen_origin()
-        x = win.winfo_rootx() - vx
-        y = win.winfo_rooty() - vy
-        return x, y, x + win.winfo_width(), y + win.winfo_height()
+        return x0 - vx, y0 - vy, x0 + w - vx, y0 + h - vy
 
     def _toggle_screen_sync(self):
         if self.screen_sync is None or self.fair_play_active:

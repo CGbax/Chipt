@@ -1093,3 +1093,35 @@ def test_tc18e_elo_wiring_plan_cache_and_berserk_direct_verification():
     sf_mock.analyse.return_value = (replace(candidate(after, "c6", -120), depth=17),)
     verdict_refuted = _berserk_arbiter(scout, after, chess.WHITE, sf_replies, {}, 0, 0, 1.0, Event(), engine=sf_mock)
     assert verdict_refuted[0] is True
+
+def test_tc19_sacrifice_prep_outranks_elo_choice_in_initiative():
+    from chess_analyzer.style_search import PlanOption, PlanReport
+    from chess_analyzer.practice import MoveDemand, Skill
+
+    board = chess.Board("4kb1r/p2n1ppp/4q3/4p1B1/4P3/1Q6/PPP2PPP/2K2R2 w k - 0 16")
+    rd1 = candidate(board, "Rd1 h6 Qb8+ Nxb8 Rd8#", 530)
+    f3 = candidate(board, "f3 h6", 510)
+    prep_opt = PlanOption(
+        review=review_played_move(board, rd1, rd1),
+        role="تدارک قربانی Brilliant · حرکت 17.Qb8+",
+        reason="Rd1 مسیر مات را آماده می‌کند.",
+        demand=MoveDemand("تدارک قربانی", "Rd1", Skill.CALCULATION, 5),
+        tier=5,
+        weight=6.0,
+        sacrifice_ply=2,
+        control=rd1,
+    )
+    elo_opt = PlanOption(
+        review=review_played_move(board, rd1, f3),
+        role="حرکت هم‌سطح · Elo 1500",
+        reason="انتخاب هم‌سطح",
+        demand=MoveDemand("هم‌سطح", "f3", Skill.PATTERNS, 3),
+        tier=2,
+        weight=0.0,
+        sacrifice_ply=-1,
+        control=rd1,
+        elo_matched=True,
+    )
+    rows, _ = rendered(board, (rd1, f3), PlanReport(INITIATIVE_PLAN, (elo_opt, prep_opt), target_elo=1500), INITIATIVE_PLAN)
+    assert rows and rows[0]["san"] == "Rd1" and "تدارک قربانی" in rows[0]["role"]
+

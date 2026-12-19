@@ -236,3 +236,19 @@ class TemporalScreenTests(TestCase):
         update = self.twice(evidence(old))
         self.assertEqual(update.position.shredder_fen(en_passant="fen"), old.shredder_fen(en_passant="fen"))
         self.assertEqual(self.sync.tracker.history.plies, 1)
+
+    def test_review_replay_cleans_stale_castling_rights_on_corner_correction(self):
+        # Corner h1 misread as Rook with castling rights; diagonal move corrects it to Bishop cleanly.
+        self.runner = (chess.H1, chess.Piece.from_symbol("B"))
+        start = chess.Board("4k3/p7/8/8/8/8/P7/4K2R w K - 0 1")
+        self.board = self.twice(evidence(start)).position
+        self.assertIsNotNone(self.sync.tracker.review)
+        self.runner = None
+        corrected = chess.Board("4k3/p7/8/8/8/8/P7/4K2B w - - 0 1")
+        corrected.push_uci("h1f3")
+        update = self.twice(evidence(corrected))
+        self.assertIsNotNone(update)
+        self.assertEqual(update.position.piece_at(chess.F3), chess.Piece.from_symbol("B"))
+        self.assertEqual(update.position.castling_rights, 0)
+        self.assertIn("اصلاح", self.sync.message)
+

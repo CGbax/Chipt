@@ -246,6 +246,7 @@ class Review:
                 or self.alternative.color != track.piece.color):
             return ()
         original.set_piece_at(self.origin, self.alternative)
+        original.castling_rights = original.clean_castling_rights()
         if not plausible_material(original.piece_map()):
             return ()
         if unknown_turn and not board.move_stack:

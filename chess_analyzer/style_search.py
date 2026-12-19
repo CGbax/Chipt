@@ -730,9 +730,10 @@ def search_plan(engine, scout, board, baseline, plan, cancelled, *, followup=Non
         found = next(item for item in frame if item.move == move)
         if _quality(board, control, found, offer=True, setup=True):
             pool[move], controls[move] = found, control
-    if cp >= -50 and board.fullmove_number <= 10:
+    if cp >= -50 and board.fullmove_number <= 14:
         for line in baseline[:3]:
-            if board.piece_type_at(line.move.from_square) != chess.BISHOP or not time_left():
+            piece_kind = board.piece_type_at(line.move.from_square)
+            if piece_kind not in (chess.BISHOP, chess.KNIGHT, chess.QUEEN) or not time_left():
                 continue
             placed = board.copy(stack=False)
             placed.push(line.move)
@@ -778,8 +779,9 @@ def search_plan(engine, scout, board, baseline, plan, cancelled, *, followup=Non
                 pass
     known_probes = {item.move: item for item in probes}
     promising = (move for move in direct
-                 if intents[move].sharp and _survives_shallow_probe(board, anchor, pool.get(move, known_probes.get(move))))
-    deep_roots = tuple(dict.fromkeys((*promotions, *promising)))[:6 if detailed else 3]
+                 if (intents[move].sharp or intents[move].strike >= 1.15 or board.gives_check(move))
+                 and _survives_shallow_probe(board, anchor, pool.get(move, known_probes.get(move))))
+    deep_roots = tuple(dict.fromkeys((*promotions, *promising)))[:8 if detailed else 5]
     for index, move in enumerate(deep_roots):
         if not time_left() or (index > 0 and not detailed and budget(5.2) < (2.0 if cp < -50 else 2.2)):
             break
@@ -963,11 +965,15 @@ def search_plan(engine, scout, board, baseline, plan, cancelled, *, followup=Non
             if option.tier == _WINNING_TACTIC and not (proven_mating_offer and
                     (option.review.score.pov(board.turn).mate() or 0) > 1):
                 options.setdefault(option.review.move, option)
-    if target_elo is not None and not any(o.sacrifice_ply == 0 for o in options.values()):
+    has_tactical_initiative = any(
+        o.sacrifice_ply != -1 or o.tier >= _WINNING_TACTIC
+        for o in options.values()
+    )
+    if target_elo is not None and not has_tactical_initiative:
         elo_opt = _elo_calibrated_option(engine, board, pool, fresh_anchor, refuted, target_elo, cancelled, deadline=deadline)
         if elo_opt is not None:
             existing = options.get(elo_opt.review.move)
-            if existing is not None and existing.sacrifice_ply != 0:
+            if existing is not None and existing.sacrifice_ply == -1 and existing.tier < _WINNING_TACTIC:
                 options[elo_opt.review.move] = replace(existing, elo_matched=True, role=elo_opt.role, reason=elo_opt.reason)
             elif existing is None:
                 options[elo_opt.review.move] = elo_opt

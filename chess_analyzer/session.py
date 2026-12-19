@@ -1270,7 +1270,10 @@ class AnalysisSession:
             if anchor is not None:
                 if option.proven and anchor > chess.engine.Cp(50):
                     continue
-                if not option.proven and not pressure_quality(anchor, review.score.pov(board.turn), bridge=option.bridge):
+                score_pov = review.score.pov(board.turn)
+                cliff_ok = (option.cliff_cp >= 110 and not anchor.is_mate() and not score_pov.is_mate()
+                            and anchor.score() - score_pov.score() <= 45 and score_pov.score() >= -45)
+                if not option.proven and not cliff_ok and not pressure_quality(anchor, score_pov, bridge=option.bridge):
                     continue
             if option.proven:
                 source = MoveSource("lesson", "اثبات روی صفحه", "همهٔ پاسخ‌های قانونی در شاخه‌های این کیش بررسی شدند.")
@@ -1343,8 +1346,9 @@ class AnalysisSession:
             direct_offer = ply == 0 and not speculative and (
                 review.label == "Brilliant" or proven or bool(option and option.counterintuitive))
             tal_rank = option.weight if speculative else 0
+            winning_conversion = bool(option and ply == -1 and option.tier >= 3)
             rank = ((mate == 1, mate > 0, direct_offer and mate > 0, -mate if mate > 0 else 0), proven, ply == 0,
-                    elo_choice, ply != -1,
+                    ply != -1, winning_conversion, elo_choice,
                     not speculative, bool(option and option.counterintuitive), tal_rank,
                     not bool(option and option.conditional),
                     bool(option and option.sustained_replies > 1),
@@ -2003,7 +2007,7 @@ class AnalysisSession:
                 status = f"مات قطعی در {first.mate_in} حرکت"
             elif first and first.pressure:
                 pressure = first.pressure
-                status = (pressure.role if pressure.proven else
+                status = (pressure.role if pressure.proven or pressure.sequence.checks < 2 else
                           f"{pressure.role} · {pressure.sequence.checks} کیش در خط بررسی‌شده")
             elif first and first.plan:
                 status = first.plan.role

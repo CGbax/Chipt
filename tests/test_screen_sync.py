@@ -618,3 +618,33 @@ class ThemeAndOnDemandScreenTests(TestCase):
                     self.assertTrue(view._try_move(dest))
                     self.assertEqual(len(played), 1)
                     self.assertTrue(board.is_castling(played[0]))
+
+    def test_worldchess_minimal_bw_and_subtle_contrast_board_detected_and_read(self):
+        from tools.extend_screen_shapes import _draw_piece
+        from chess_analyzer.screen_shapes import read_shapes
+
+        board = chess.Board()
+        tile = 80
+        canvas = Image.new("RGB", (tile * 8, tile * 8), (255, 255, 255))
+        draw = ImageDraw.Draw(canvas)
+        for sq in chess.SQUARES:
+            file, rank = chess.square_file(sq), chess.square_rank(sq)
+            col, row = file, 7 - rank
+            x, y = col * tile, row * tile
+            # Subtle WorldChess-style light gray vs pure white B&W board
+            bg = (232, 232, 232) if (col + row) % 2 == 1 else (255, 255, 255)
+            draw.rectangle((x, y, x + tile - 1, y + tile - 1), fill=bg, outline=(195, 195, 195), width=1)
+            piece = board.piece_at(sq)
+            if piece:
+                icon = _draw_piece("worldchess_bw", piece, tile)
+                canvas.paste(icon, (x, y), icon)
+        desktop = Image.new("RGB", (1280, 800), (24, 24, 24))
+        desktop.paste(canvas, (300, 80))
+        sync = ScreenSync()
+        self.addCleanup(sync.close)
+        sync.begin()
+        self.assertIsNone(sync._consume_frame(desktop, board))
+        self.assertIsNone(sync._consume_frame(desktop, board))
+        self.assertEqual(sync.mode, "watching", f"Failed on WorldChess B&W: {sync.message}")
+        self.assertEqual(read_shapes(canvas), board.piece_map())
+

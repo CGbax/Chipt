@@ -189,12 +189,15 @@ def _distance(before, after):
 
 
 def _looks_like_board(crop):
-    """Fast check (<1ms) verifying a cropped region still contains an 8x8 checkerboard."""
+    """Fast check verifying a cropped region still contains an 8x8 checkerboard (incl. hatched/B&W)."""
     if crop.width < 64 or crop.height < 64:
         return False
     thumb = np.asarray(crop.convert("RGB").resize((160, 160), Image.Resampling.BOX), dtype=np.float32)
     smooth = box_blur(thumb, 3)
-    return _checkerboard(smooth, (0, 0, 160, 160)) >= 40
+    if _checkerboard(smooth, (0, 0, 160, 160)) >= 38:
+        return True
+    wide = box_blur(box_blur(thumb, 5), 5)
+    return _checkerboard(wide, (0, 0, 160, 160), corners=True) >= 38
 
 
 def _smooth_palette(smooth_box):
@@ -1267,8 +1270,8 @@ class ScreenSync:
             self.unmatched += 1
             if self.unmatched == 2:
                 self.message = "تصویر نامطمئن است. آخرین موقعیت معتبر حفظ شد."
-            still_board = 1 <= self.tracker.last_change_count <= 12 and _looks_like_board(crop)
-            limit = 8 if still_board else 3
+            still_board = 1 <= self.tracker.last_change_count <= 16 and _looks_like_board(crop)
+            limit = 10 if still_board else 3
             if self.unmatched < limit:
                 return None
             self.mode = "searching"

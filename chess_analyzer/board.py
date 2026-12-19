@@ -238,6 +238,24 @@ class ChessBoard(tk.Canvas):
         file, rank = (7 - col, row) if self._flipped else (col, 7 - row)
         return chess.square(file, rank)
 
+    def _last_move_dest(self) -> chess.Square | None:
+        move = self._last_move
+        if move is None:
+            return None
+        if self._board.chess960:
+            mover = not self._board.turn
+            home_rank = 0 if mover == chess.WHITE else 7
+            if (chess.square_rank(move.from_square) == home_rank
+                    and chess.square_rank(move.to_square) == home_rank
+                    and self._board.piece_at(move.to_square) != chess.Piece(chess.KING, mover)):
+                short = chess.square_file(move.to_square) > chess.square_file(move.from_square)
+                king_dest = chess.square(6 if short else 2, home_rank)
+                rook_dest = chess.square(5 if short else 3, home_rank)
+                if (self._board.piece_at(king_dest) == chess.Piece(chess.KING, mover)
+                        and self._board.piece_at(rook_dest) == chess.Piece(chess.ROOK, mover)):
+                    return king_dest
+        return move.to_square
+
     def _center(self, square: chess.Square) -> tuple[float, float]:
         x, y = self._square_origin(square)
         return x + self._tile / 2, y + self._tile / 2
@@ -252,9 +270,8 @@ class ChessBoard(tk.Canvas):
             fill=_BOARD_BORDER, outline="",
         )
 
-        last_squares = ()
-        if self._last_move:
-            last_squares = (self._last_move.from_square, self._last_move.to_square)
+        last_dest = self._last_move_dest()
+        last_squares = (self._last_move.from_square, last_dest) if self._last_move and last_dest is not None else ()
         checked_king = self._board.king(self._board.turn) if self._board.is_check() else None
         for square in chess.SQUARES:
             self._draw_square(square, last_squares, checked_king)
@@ -267,9 +284,9 @@ class ChessBoard(tk.Canvas):
                 continue
             self._draw_piece(piece, *self._center(square))
 
-        if self._last_move and self._tile >= 24:
+        if self._last_move and last_dest is not None and self._tile >= 24:
             mark, color = _GRADE_MARKS.get(self._grade, ("…", "#465A54"))
-            x, y = self._square_origin(self._last_move.to_square)
+            x, y = self._square_origin(last_dest)
             size = max(12, round(self._tile * .35))
             x += self._tile - size - 2
             y += 2

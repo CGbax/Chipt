@@ -157,6 +157,17 @@
     14
    ],
    true
+  ],
+  [
+   "f2f4 e5f4 g1f3 g7g5 f1c4 g5g4 e1g1 g4f3 d1f3 d8f6 e4e5 f6e5 d2d3 f8h6 b1c3 g8e7 c1d2 b8c6 a1e1 e5f5",
+   "گامبی شاه · موتسیو",
+   "",
+   "قربانی اسب f3 برای حملهٔ برق‌آسا در ستون f و مرکز",
+   [
+    5,
+    14
+   ],
+   false
   ]
  ],
  "rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq -": [
@@ -511,6 +522,17 @@
     14
    ],
    true
+  ],
+  [
+   "g8f6 f2f4 d7d5 f4e5 f6e4 g1f3 f8c5 d2d4 c5b4 c1d2 c7c5 f1b5 b8c6 e1g1 e8g8",
+   "گامبی وین",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
   ]
  ],
  "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/2N5/PPPP1PPP/R1BQKBNR w KQkq -": [
@@ -737,6 +759,17 @@
     10
    ],
    false
+  ],
+  [
+   "b1c3 g8f6 c1f4 e7e6 c3b5 b8a6 e2e3 c7c6 b5c3 f8b4 f1d3 e8g8 g1f3 c6c5 e1g1 c5c4 d3e2",
+   "لندن جوباوا",
+   "",
+   "ورود تهاجمی Nc3–Nb5 و فشار به c7 و جناح شاه",
+   [
+    3,
+    11
+   ],
+   true
   ]
  ],
  "rnbqkbnr/ppp1pppp/8/3p4/3PP3/8/PPP2PPP/RNBQKBNR b KQkq -": [
@@ -1021,6 +1054,17 @@
    [
     9,
     14
+   ],
+   true
+  ],
+  [
+   "d2d4 c5d4 c2c3 d4c3 b1c3 b8c6 g1f3 d7d6 f1c4 e7e6 e1g1 g8f6 d1e2 a7a6 f1d1 d8c7 c1f4 f8e7 a1c1 e8g8",
+   "گامبی اسمیت–مورا",
+   "",
+   "واگذاری پیادهٔ c برای ستون‌های باز c و d و قربانی در d5/f7",
+   [
+    3,
+    13
    ],
    true
   ]
@@ -1958,6 +2002,17 @@
     14
    ],
    true
+  ],
+  [
+   "g8e7 d1g4 e8g8 f1d3 b8c6 g4h5 e7g6 g1f3 d8c7 c1e3",
+   "فرانسوی ویناور · یورش جناح شاه",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
   ]
  ],
  "rnb1k1nr/ppq2ppp/4p3/2ppP3/3P4/P1P5/2P2PPP/R1BQKBNR w KQkq -": [
@@ -2199,6 +2254,28 @@
     14
    ],
    true
+  ],
+  [
+   "e7e5 d4e5 f6g4 c1f4 b8c6 g1f3 f8b4 b1d2 d8e7 a2a3 g4e5 f3e5 c6e5 e2e3 b4d2 d1d2 d7d6",
+   "گامبی بوداپست",
+   "",
+   "ضدحملهٔ سریع در مرکز با فشار فیل b4 و اسب e5",
+   [
+    2,
+    12
+   ],
+   false
+  ],
+  [
+   "c7c5 d4d5 b7b5 c4b5 a7a6 b5a6 c8a6 b1c3 d7d6 e2e4 a6f1 e1f1 g7g6 g1f3 f8g7 g2g3 e8g8 f1g2 b8d7",
+   "گامبی بنکو",
+   "",
+   "واگذاری پیاده برای ستون‌های نیمه‌باز a و b و ابتکار پایدار",
+   [
+    3,
+    13
+   ],
+   false
   ]
  ],
  "rnbqkb1r/pp1ppppp/5n2/2p5/2PP4/8/PP2PPPP/RNBQKBNR w KQkq -": [
@@ -3214,6 +3291,17 @@
     14
    ],
    true
+  ],
+  [
+   "e4e5 c8f5 h2h4 h7h5 f1d3 f5d3 d1d3 e7e6 c1g5 d8b6 b1d2 c6c5 c2c4 b6b2 a1b1 b2d4 d3d4 c5d4 b1b7",
+   "کاروکان · شاخهٔ تال",
+   "",
+   "طوفان h4–h5 و حملهٔ مستقیم به ساختار شاه حریف",
+   [
+    4,
+    13
+   ],
+   true
   ]
  ],
  "rnbqkbnr/pp2pppp/2p5/3p4/3PP3/2N5/PPP2PPP/R1BQKBNR b KQkq -": [
@@ -4094,6 +4182,17 @@
   [
    "f2f3 e8g8 c1e3 e7e5 d4d5 c7c6 d1d2 c6d5 c4d5 a7a6 g2g4 b8d7 g1e2 h7h5 e3g5 h5g4 f3g4 d7c5 e2g3 c8g4",
    "بوتوینیک–تال · بازی ۱۰، مسکو ۱۹۶۰",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ],
+  [
+   "g1f3 e8g8 f1e2 e7e5 e1g1 b8c6 d4d5 c6e7 f3e1 f6d7 c1e3 f7f5 f2f3 f5f4 e3f2 g6g5",
+   "هندی شاه · مار دل پلاتا",
    "",
    "",
    [
@@ -9035,6 +9134,17 @@
     14
    ],
    true
+  ],
+  [
+   "f8e7 f1e1 b7b5 a4b3 e8g8 c2c3 d7d5 e4d5 f6d5 f3e5 c6e5 e1e5 c7c6 d2d4 e7d6 e5e1 d8h4 g2g3 h4h3",
+   "حملهٔ مارشال · اسپانیایی",
+   "",
+   "قربانی پیادهٔ d5 برای حملهٔ سهمگین به شاه سفید",
+   [
+    8,
+    14
+   ],
+   true
   ]
  ],
  "r1bqkb1r/1ppp1ppp/p1n5/4p3/B3n3/5N2/PPPP1PPP/RNBQ1RK1 w kq -": [
@@ -9635,6 +9745,17 @@
    "Nakamura–Duda · Candidates 2022 R13",
    "",
    "",
+   [
+    6,
+    14
+   ],
+   true
+  ],
+  [
+   "d4b3 c8e6 f2f3 f8e7 d1d2 e8g8 e1c1 b8d7 g2g4 b7b5 g4g5 b5b4 c3e2 f6e8 f3f4",
+   "سیسیلی نایدورف · حملهٔ انگلیسی",
+   "",
+   "طوفان پیاده‌ای g4–g5 و f4 پس از قلعهٔ بلند",
    [
     6,
     14
@@ -15019,6 +15140,17 @@
     14
    ],
    true
+  ],
+  [
+   "c2c3 d4c3 f1c4 c3b2 c1b2 g8f6 b1c3 f8b4 g1e2 e8g8 e1g1 d7d6 c3d5 f6d5 e4d5",
+   "گامبی دانمارکی",
+   "",
+   "واگذاری دو پیاده برای جفت فیل ضربدری و حملهٔ سریع",
+   [
+    3,
+    12
+   ],
+   true
   ]
  ],
  "rnbqkbnr/pppp1ppp/8/8/3pP3/5N2/PPP2PPP/RNBQKB1R b KQkq -": [
@@ -17189,6 +17321,17 @@
     14
    ],
    true
+  ],
+  [
+   "f8c5 g5f7 c5f2 e1f2 f6e4 f2g1 d8h4 g2g3 e4g3 h2g3 h4g3 g1f1 h8f8",
+   "ضدحملهٔ تراکسلر",
+   "در خط ثبت‌شده، 5...Bxf2+ با Kxf2 پذیرفته شد.",
+   "قربانی درخشان Bxf2+ و کشاندن شاه سفید به مرکز",
+   [
+    4,
+    12
+   ],
+   false
   ]
  ],
  "r1bqkb1r/ppp2ppp/2n2n2/3pp1N1/2B1P3/8/PPPP1PPP/RNBQK2R w KQkq -": [
@@ -17507,6 +17650,17 @@
   [
    "c6d4 e3d4 c8e6 c4b3 d8a5 e1c1 b7b5 c1b1 b5b4 c3d5 e6d5 b3d5",
    "سیسیلی دراگون",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ],
+  [
+   "c8d7 e1c1 a8c8 c4b3 c6e5 h2h4 h7h5 e3h6 g7h6 d2h6 c8c3 b2c3",
+   "سیسیلی اژدها · حملهٔ یوگسلاوی",
    "",
    "",
    [
@@ -19536,6 +19690,17 @@
     14
    ],
    true
+  ],
+  [
+   "f2f4 d7d5 f4e5 f6e4 g1f3 f8c5 d2d4 c5b4 c1d2 c7c5 f1b5 b8c6 e1g1 e8g8",
+   "گامبی وین",
+   "",
+   "اهرم تهاجمی f4 و کنترل ستون f علیه مرکز سیاه",
+   [
+    3,
+    12
+   ],
+   true
   ]
  ],
  "rnbqkbnr/pp1ppppp/8/2p5/8/2N5/PPPPPPPP/R1BQKBNR w KQkq -": [
@@ -20464,6 +20629,3100 @@
     12
    ],
    false
+  ]
+ ],
+ "rnbqkbnr/pppp1ppp/8/4p3/4PP2/8/PPPP2PP/RNBQKBNR b KQkq -": [
+  [
+   "e5f4 g1f3 g7g5 f1c4 g5g4 e1g1 g4f3 d1f3 d8f6 e4e5 f6e5 d2d3 f8h6 b1c3 g8e7 c1d2 b8c6 a1e1 e5f5 c3d5",
+   "گامبی شاه · موتسیو",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqkbnr/pppp1ppp/8/8/4Pp2/8/PPPP2PP/RNBQKBNR w KQkq -": [
+  [
+   "g1f3 g7g5 f1c4 g5g4 e1g1 g4f3 d1f3 d8f6 e4e5 f6e5 d2d3 f8h6 b1c3 g8e7 c1d2 b8c6 a1e1 e5f5 c3d5 e8d8",
+   "گامبی شاه · موتسیو",
+   "",
+   "قربانی اسب f3 برای حملهٔ برق‌آسا در ستون f و مرکز",
+   [
+    5,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqkbnr/pppp1ppp/8/8/4Pp2/5N2/PPPP2PP/RNBQKB1R b KQkq -": [
+  [
+   "g7g5 f1c4 g5g4 e1g1 g4f3 d1f3 d8f6 e4e5 f6e5 d2d3 f8h6 b1c3 g8e7 c1d2 b8c6 a1e1 e5f5 c3d5 e8d8 d2c3",
+   "گامبی شاه · موتسیو",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqkbnr/pppp1p1p/8/6p1/4Pp2/5N2/PPPP2PP/RNBQKB1R w KQkq -": [
+  [
+   "f1c4 g5g4 e1g1 g4f3 d1f3 d8f6 e4e5 f6e5 d2d3 f8h6 b1c3 g8e7 c1d2 b8c6 a1e1 e5f5 c3d5 e8d8 d2c3 h8e8",
+   "گامبی شاه · موتسیو",
+   "",
+   "قربانی اسب f3 برای حملهٔ برق‌آسا در ستون f و مرکز",
+   [
+    5,
+    14
+   ],
+   false
+  ]
+ ],
+ "rnbqkbnr/pppp1p1p/8/6p1/2B1Pp2/5N2/PPPP2PP/RNBQK2R b KQkq -": [
+  [
+   "g5g4 e1g1 g4f3 d1f3 d8f6 e4e5 f6e5 d2d3 f8h6 b1c3 g8e7 c1d2 b8c6 a1e1 e5f5 c3d5 e8d8 d2c3 h8e8 d5f6",
+   "گامبی شاه · موتسیو",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqkbnr/pppp1p1p/8/8/2B1Ppp1/5N2/PPPP2PP/RNBQK2R w KQkq -": [
+  [
+   "e1g1 g4f3 d1f3 d8f6 e4e5 f6e5 d2d3 f8h6 b1c3 g8e7 c1d2 b8c6 a1e1 e5f5 c3d5 e8d8 d2c3 h8e8 d5f6",
+   "گامبی شاه · موتسیو",
+   "",
+   "قربانی اسب f3 برای حملهٔ برق‌آسا در ستون f و مرکز",
+   [
+    5,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqkbnr/pppp1p1p/8/8/2B1Ppp1/5N2/PPPP2PP/RNBQ1RK1 b kq -": [
+  [
+   "g4f3 d1f3 d8f6 e4e5 f6e5 d2d3 f8h6 b1c3 g8e7 c1d2 b8c6 a1e1 e5f5 c3d5 e8d8 d2c3 h8e8 d5f6",
+   "گامبی شاه · موتسیو",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqkbnr/pppp1p1p/8/8/2B1Pp2/5p2/PPPP2PP/RNBQ1RK1 w kq -": [
+  [
+   "d1f3 d8f6 e4e5 f6e5 d2d3 f8h6 b1c3 g8e7 c1d2 b8c6 a1e1 e5f5 c3d5 e8d8 d2c3 h8e8 d5f6",
+   "گامبی شاه · موتسیو",
+   "",
+   "قربانی اسب f3 برای حملهٔ برق‌آسا در ستون f و مرکز",
+   [
+    5,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqkbnr/pppp1p1p/8/8/2B1Pp2/5Q2/PPPP2PP/RNB2RK1 b kq -": [
+  [
+   "d8f6 e4e5 f6e5 d2d3 f8h6 b1c3 g8e7 c1d2 b8c6 a1e1 e5f5 c3d5 e8d8 d2c3 h8e8 d5f6",
+   "گامبی شاه · موتسیو",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnb1kbnr/pppp1p1p/5q2/8/2B1Pp2/5Q2/PPPP2PP/RNB2RK1 w kq -": [
+  [
+   "e4e5 f6e5 d2d3 f8h6 b1c3 g8e7 c1d2 b8c6 a1e1 e5f5 c3d5 e8d8 d2c3 h8e8 d5f6",
+   "گامبی شاه · موتسیو",
+   "",
+   "قربانی اسب f3 برای حملهٔ برق‌آسا در ستون f و مرکز",
+   [
+    5,
+    14
+   ],
+   false
+  ]
+ ],
+ "rnb1kbnr/pppp1p1p/5q2/4P3/2B2p2/5Q2/PPPP2PP/RNB2RK1 b kq -": [
+  [
+   "f6e5 d2d3 f8h6 b1c3 g8e7 c1d2 b8c6 a1e1 e5f5 c3d5 e8d8 d2c3 h8e8 d5f6",
+   "گامبی شاه · موتسیو",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnb1kbnr/pppp1p1p/8/4q3/2B2p2/5Q2/PPPP2PP/RNB2RK1 w kq -": [
+  [
+   "d2d3 f8h6 b1c3 g8e7 c1d2 b8c6 a1e1 e5f5 c3d5 e8d8 d2c3 h8e8 d5f6",
+   "گامبی شاه · موتسیو",
+   "",
+   "قربانی اسب f3 برای حملهٔ برق‌آسا در ستون f و مرکز",
+   [
+    5,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnb1kbnr/pppp1p1p/8/4q3/2B2p2/3P1Q2/PPP3PP/RNB2RK1 b kq -": [
+  [
+   "f8h6 b1c3 g8e7 c1d2 b8c6 a1e1 e5f5 c3d5 e8d8 d2c3 h8e8 d5f6",
+   "گامبی شاه · موتسیو",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnb1k1nr/pppp1p1p/7b/4q3/2B2p2/3P1Q2/PPP3PP/RNB2RK1 w kq -": [
+  [
+   "b1c3 g8e7 c1d2 b8c6 a1e1 e5f5 c3d5 e8d8 d2c3 h8e8 d5f6",
+   "گامبی شاه · موتسیو",
+   "",
+   "قربانی اسب f3 برای حملهٔ برق‌آسا در ستون f و مرکز",
+   [
+    5,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnb1k1nr/pppp1p1p/7b/4q3/2B2p2/2NP1Q2/PPP3PP/R1B2RK1 b kq -": [
+  [
+   "g8e7 c1d2 b8c6 a1e1 e5f5 c3d5 e8d8 d2c3 h8e8 d5f6",
+   "گامبی شاه · موتسیو",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnb1k2r/ppppnp1p/7b/4q3/2B2p2/2NP1Q2/PPP3PP/R1B2RK1 w kq -": [
+  [
+   "c1d2 b8c6 a1e1 e5f5 c3d5 e8d8 d2c3 h8e8 d5f6",
+   "گامبی شاه · موتسیو",
+   "",
+   "قربانی اسب f3 برای حملهٔ برق‌آسا در ستون f و مرکز",
+   [
+    5,
+    14
+   ],
+   false
+  ]
+ ],
+ "rnb1k2r/ppppnp1p/7b/4q3/2B2p2/2NP1Q2/PPPB2PP/R4RK1 b kq -": [
+  [
+   "b8c6 a1e1 e5f5 c3d5 e8d8 d2c3 h8e8 d5f6",
+   "گامبی شاه · موتسیو",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1b1k2r/ppppnp1p/2n4b/4q3/2B2p2/2NP1Q2/PPPB2PP/R4RK1 w kq -": [
+  [
+   "a1e1 e5f5 c3d5 e8d8 d2c3 h8e8 d5f6",
+   "گامبی شاه · موتسیو",
+   "",
+   "قربانی اسب f3 برای حملهٔ برق‌آسا در ستون f و مرکز",
+   [
+    5,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1b1k2r/ppppnp1p/2n4b/5q2/2B2p2/2NP1Q2/PPPB2PP/4RRK1 w kq -": [
+  [
+   "c3d5 e8d8 d2c3 h8e8 d5f6",
+   "گامبی شاه · موتسیو",
+   "",
+   "قربانی اسب f3 برای حملهٔ برق‌آسا در ستون f و مرکز",
+   [
+    5,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1b1k2r/ppppnp1p/2n4b/3N1q2/2B2p2/3P1Q2/PPPB2PP/4RRK1 b kq -": [
+  [
+   "e8d8 d2c3 h8e8 d5f6",
+   "گامبی شاه · موتسیو",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bk3r/ppppnp1p/2n4b/3N1q2/2B2p2/3P1Q2/PPPB2PP/4RRK1 w - -": [
+  [
+   "d2c3 h8e8 d5f6",
+   "گامبی شاه · موتسیو",
+   "",
+   "قربانی اسب f3 برای حملهٔ برق‌آسا در ستون f و مرکز",
+   [
+    5,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bk3r/ppppnp1p/2n4b/3N1q2/2B2p2/2BP1Q2/PPP3PP/4RRK1 b - -": [
+  [
+   "h8e8 d5f6",
+   "گامبی شاه · موتسیو",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bkr3/ppppnp1p/2n4b/3N1q2/2B2p2/2BP1Q2/PPP3PP/4RRK1 w - -": [
+  [
+   "d5f6",
+   "گامبی شاه · موتسیو",
+   "",
+   "قربانی اسب f3 برای حملهٔ برق‌آسا در ستون f و مرکز",
+   [
+    5,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqkbnr/pppp1ppp/8/8/4P3/2p5/PP3PPP/RNBQKBNR w KQkq -": [
+  [
+   "f1c4 c3b2 c1b2 g8f6 b1c3 f8b4 g1e2 e8g8 e1g1 d7d6 c3d5 f6d5 e4d5",
+   "گامبی دانمارکی",
+   "",
+   "واگذاری دو پیاده برای جفت فیل ضربدری و حملهٔ سریع",
+   [
+    3,
+    12
+   ],
+   false
+  ]
+ ],
+ "rnbqkbnr/pppp1ppp/8/8/2B1P3/2p5/PP3PPP/RNBQK1NR b KQkq -": [
+  [
+   "c3b2 c1b2 g8f6 b1c3 f8b4 g1e2 e8g8 e1g1 d7d6 c3d5 f6d5 e4d5",
+   "گامبی دانمارکی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqkbnr/pppp1ppp/8/8/2B1P3/8/Pp3PPP/RNBQK1NR w KQkq -": [
+  [
+   "c1b2 g8f6 b1c3 f8b4 g1e2 e8g8 e1g1 d7d6 c3d5 f6d5 e4d5",
+   "گامبی دانمارکی",
+   "",
+   "واگذاری دو پیاده برای جفت فیل ضربدری و حملهٔ سریع",
+   [
+    3,
+    12
+   ],
+   true
+  ]
+ ],
+ "rnbqkbnr/pppp1ppp/8/8/2B1P3/8/PB3PPP/RN1QK1NR b KQkq -": [
+  [
+   "g8f6 b1c3 f8b4 g1e2 e8g8 e1g1 d7d6 c3d5 f6d5 e4d5",
+   "گامبی دانمارکی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqkb1r/pppp1ppp/5n2/8/2B1P3/8/PB3PPP/RN1QK1NR w KQkq -": [
+  [
+   "b1c3 f8b4 g1e2 e8g8 e1g1 d7d6 c3d5 f6d5 e4d5",
+   "گامبی دانمارکی",
+   "",
+   "واگذاری دو پیاده برای جفت فیل ضربدری و حملهٔ سریع",
+   [
+    3,
+    12
+   ],
+   true
+  ]
+ ],
+ "rnbqkb1r/pppp1ppp/5n2/8/2B1P3/2N5/PB3PPP/R2QK1NR b KQkq -": [
+  [
+   "f8b4 g1e2 e8g8 e1g1 d7d6 c3d5 f6d5 e4d5",
+   "گامبی دانمارکی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqk2r/pppp1ppp/5n2/8/1bB1P3/2N5/PB3PPP/R2QK1NR w KQkq -": [
+  [
+   "g1e2 e8g8 e1g1 d7d6 c3d5 f6d5 e4d5",
+   "گامبی دانمارکی",
+   "",
+   "واگذاری دو پیاده برای جفت فیل ضربدری و حملهٔ سریع",
+   [
+    3,
+    12
+   ],
+   true
+  ]
+ ],
+ "rnbqk2r/pppp1ppp/5n2/8/1bB1P3/2N5/PB2NPPP/R2QK2R b KQkq -": [
+  [
+   "e8g8 e1g1 d7d6 c3d5 f6d5 e4d5",
+   "گامبی دانمارکی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbq1rk1/pppp1ppp/5n2/8/1bB1P3/2N5/PB2NPPP/R2QK2R w KQ -": [
+  [
+   "e1g1 d7d6 c3d5 f6d5 e4d5",
+   "گامبی دانمارکی",
+   "",
+   "واگذاری دو پیاده برای جفت فیل ضربدری و حملهٔ سریع",
+   [
+    3,
+    12
+   ],
+   true
+  ]
+ ],
+ "rnbq1rk1/pppp1ppp/5n2/8/1bB1P3/2N5/PB2NPPP/R2Q1RK1 b - -": [
+  [
+   "d7d6 c3d5 f6d5 e4d5",
+   "گامبی دانمارکی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbq1rk1/ppp2ppp/3p1n2/8/1bB1P3/2N5/PB2NPPP/R2Q1RK1 w - -": [
+  [
+   "c3d5 f6d5 e4d5",
+   "گامبی دانمارکی",
+   "",
+   "واگذاری دو پیاده برای جفت فیل ضربدری و حملهٔ سریع",
+   [
+    3,
+    12
+   ],
+   true
+  ]
+ ],
+ "rnbq1rk1/ppp2ppp/3p1n2/3N4/1bB1P3/8/PB2NPPP/R2Q1RK1 b - -": [
+  [
+   "f6d5 e4d5",
+   "گامبی دانمارکی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbq1rk1/ppp2ppp/3p4/3n4/1bB1P3/8/PB2NPPP/R2Q1RK1 w - -": [
+  [
+   "e4d5",
+   "گامبی دانمارکی",
+   "",
+   "واگذاری دو پیاده برای جفت فیل ضربدری و حملهٔ سریع",
+   [
+    3,
+    12
+   ],
+   false
+  ]
+ ],
+ "rnbqkbnr/pp1ppppp/8/2p5/3PP3/8/PPP2PPP/RNBQKBNR b KQkq -": [
+  [
+   "c5d4 c2c3 d4c3 b1c3 b8c6 g1f3 d7d6 f1c4 e7e6 e1g1 g8f6 d1e2 a7a6 f1d1 d8c7 c1f4 f8e7 a1c1 e8g8 c4b3",
+   "گامبی اسمیت–مورا",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqkbnr/pp1ppppp/8/8/3pP3/8/PPP2PPP/RNBQKBNR w KQkq -": [
+  [
+   "c2c3 d4c3 b1c3 b8c6 g1f3 d7d6 f1c4 e7e6 e1g1 g8f6 d1e2 a7a6 f1d1 d8c7 c1f4 f8e7 a1c1 e8g8 c4b3",
+   "گامبی اسمیت–مورا",
+   "",
+   "واگذاری پیادهٔ c برای ستون‌های باز c و d و قربانی در d5/f7",
+   [
+    3,
+    13
+   ],
+   false
+  ]
+ ],
+ "rnbqkbnr/pp1ppppp/8/8/3pP3/2P5/PP3PPP/RNBQKBNR b KQkq -": [
+  [
+   "d4c3 b1c3 b8c6 g1f3 d7d6 f1c4 e7e6 e1g1 g8f6 d1e2 a7a6 f1d1 d8c7 c1f4 f8e7 a1c1 e8g8 c4b3",
+   "گامبی اسمیت–مورا",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqkbnr/pp1ppppp/8/8/4P3/2p5/PP3PPP/RNBQKBNR w KQkq -": [
+  [
+   "b1c3 b8c6 g1f3 d7d6 f1c4 e7e6 e1g1 g8f6 d1e2 a7a6 f1d1 d8c7 c1f4 f8e7 a1c1 e8g8 c4b3",
+   "گامبی اسمیت–مورا",
+   "",
+   "واگذاری پیادهٔ c برای ستون‌های باز c و d و قربانی در d5/f7",
+   [
+    3,
+    13
+   ],
+   true
+  ]
+ ],
+ "rnbqkbnr/pp1ppppp/8/8/4P3/2N5/PP3PPP/R1BQKBNR b KQkq -": [
+  [
+   "b8c6 g1f3 d7d6 f1c4 e7e6 e1g1 g8f6 d1e2 a7a6 f1d1 d8c7 c1f4 f8e7 a1c1 e8g8 c4b3",
+   "گامبی اسمیت–مورا",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bqkbnr/pp1ppppp/2n5/8/4P3/2N5/PP3PPP/R1BQKBNR w KQkq -": [
+  [
+   "g1f3 d7d6 f1c4 e7e6 e1g1 g8f6 d1e2 a7a6 f1d1 d8c7 c1f4 f8e7 a1c1 e8g8 c4b3",
+   "گامبی اسمیت–مورا",
+   "",
+   "واگذاری پیادهٔ c برای ستون‌های باز c و d و قربانی در d5/f7",
+   [
+    3,
+    13
+   ],
+   true
+  ]
+ ],
+ "r1bqkbnr/pp1ppppp/2n5/8/4P3/2N2N2/PP3PPP/R1BQKB1R b KQkq -": [
+  [
+   "d7d6 f1c4 e7e6 e1g1 g8f6 d1e2 a7a6 f1d1 d8c7 c1f4 f8e7 a1c1 e8g8 c4b3",
+   "گامبی اسمیت–مورا",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bqkbnr/pp2pppp/2np4/8/4P3/2N2N2/PP3PPP/R1BQKB1R w KQkq -": [
+  [
+   "f1c4 e7e6 e1g1 g8f6 d1e2 a7a6 f1d1 d8c7 c1f4 f8e7 a1c1 e8g8 c4b3",
+   "گامبی اسمیت–مورا",
+   "",
+   "واگذاری پیادهٔ c برای ستون‌های باز c و d و قربانی در d5/f7",
+   [
+    3,
+    13
+   ],
+   true
+  ]
+ ],
+ "r1bqkbnr/pp2pppp/2np4/8/2B1P3/2N2N2/PP3PPP/R1BQK2R b KQkq -": [
+  [
+   "e7e6 e1g1 g8f6 d1e2 a7a6 f1d1 d8c7 c1f4 f8e7 a1c1 e8g8 c4b3",
+   "گامبی اسمیت–مورا",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bqkbnr/pp3ppp/2npp3/8/2B1P3/2N2N2/PP3PPP/R1BQK2R w KQkq -": [
+  [
+   "e1g1 g8f6 d1e2 a7a6 f1d1 d8c7 c1f4 f8e7 a1c1 e8g8 c4b3",
+   "گامبی اسمیت–مورا",
+   "",
+   "واگذاری پیادهٔ c برای ستون‌های باز c و d و قربانی در d5/f7",
+   [
+    3,
+    13
+   ],
+   true
+  ]
+ ],
+ "r1bqkbnr/pp3ppp/2npp3/8/2B1P3/2N2N2/PP3PPP/R1BQ1RK1 b kq -": [
+  [
+   "g8f6 d1e2 a7a6 f1d1 d8c7 c1f4 f8e7 a1c1 e8g8 c4b3",
+   "گامبی اسمیت–مورا",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bqkb1r/pp3ppp/2nppn2/8/2B1P3/2N2N2/PP3PPP/R1BQ1RK1 w kq -": [
+  [
+   "d1e2 a7a6 f1d1 d8c7 c1f4 f8e7 a1c1 e8g8 c4b3",
+   "گامبی اسمیت–مورا",
+   "",
+   "واگذاری پیادهٔ c برای ستون‌های باز c و d و قربانی در d5/f7",
+   [
+    3,
+    13
+   ],
+   true
+  ]
+ ],
+ "r1bqkb1r/pp3ppp/2nppn2/8/2B1P3/2N2N2/PP2QPPP/R1B2RK1 b kq -": [
+  [
+   "a7a6 f1d1 d8c7 c1f4 f8e7 a1c1 e8g8 c4b3",
+   "گامبی اسمیت–مورا",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bqkb1r/1p3ppp/p1nppn2/8/2B1P3/2N2N2/PP2QPPP/R1B2RK1 w kq -": [
+  [
+   "f1d1 d8c7 c1f4 f8e7 a1c1 e8g8 c4b3",
+   "گامبی اسمیت–مورا",
+   "",
+   "واگذاری پیادهٔ c برای ستون‌های باز c و d و قربانی در d5/f7",
+   [
+    3,
+    13
+   ],
+   true
+  ]
+ ],
+ "r1bqkb1r/1p3ppp/p1nppn2/8/2B1P3/2N2N2/PP2QPPP/R1BR2K1 b kq -": [
+  [
+   "d8c7 c1f4 f8e7 a1c1 e8g8 c4b3",
+   "گامبی اسمیت–مورا",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1b1kb1r/1pq2ppp/p1nppn2/8/2B1P3/2N2N2/PP2QPPP/R1BR2K1 w kq -": [
+  [
+   "c1f4 f8e7 a1c1 e8g8 c4b3",
+   "گامبی اسمیت–مورا",
+   "",
+   "واگذاری پیادهٔ c برای ستون‌های باز c و d و قربانی در d5/f7",
+   [
+    3,
+    13
+   ],
+   true
+  ]
+ ],
+ "r1b1kb1r/1pq2ppp/p1nppn2/8/2B1PB2/2N2N2/PP2QPPP/R2R2K1 b kq -": [
+  [
+   "f8e7 a1c1 e8g8 c4b3",
+   "گامبی اسمیت–مورا",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1b1k2r/1pq1bppp/p1nppn2/8/2B1PB2/2N2N2/PP2QPPP/R2R2K1 w kq -": [
+  [
+   "a1c1 e8g8 c4b3",
+   "گامبی اسمیت–مورا",
+   "",
+   "واگذاری پیادهٔ c برای ستون‌های باز c و d و قربانی در d5/f7",
+   [
+    3,
+    13
+   ],
+   true
+  ]
+ ],
+ "r1b1k2r/1pq1bppp/p1nppn2/8/2B1PB2/2N2N2/PP2QPPP/2RR2K1 b kq -": [
+  [
+   "e8g8 c4b3",
+   "گامبی اسمیت–مورا",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1b2rk1/1pq1bppp/p1nppn2/8/2B1PB2/2N2N2/PP2QPPP/2RR2K1 w - -": [
+  [
+   "c4b3",
+   "گامبی اسمیت–مورا",
+   "",
+   "واگذاری پیادهٔ c برای ستون‌های باز c و d و قربانی در d5/f7",
+   [
+    3,
+    13
+   ],
+   true
+  ]
+ ],
+ "rnbqkb1r/pppp1ppp/5n2/4p3/4PP2/2N5/PPPP2PP/R1BQKBNR b KQkq -": [
+  [
+   "d7d5 f4e5 f6e4 g1f3 f8c5 d2d4 c5b4 c1d2 c7c5 f1b5 b8c6 e1g1 e8g8",
+   "گامبی وین",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqkb1r/ppp2ppp/5n2/3pp3/4PP2/2N5/PPPP2PP/R1BQKBNR w KQkq -": [
+  [
+   "f4e5 f6e4 g1f3 f8c5 d2d4 c5b4 c1d2 c7c5 f1b5 b8c6 e1g1 e8g8",
+   "گامبی وین",
+   "",
+   "اهرم تهاجمی f4 و کنترل ستون f علیه مرکز سیاه",
+   [
+    3,
+    12
+   ],
+   true
+  ]
+ ],
+ "rnbqkb1r/ppp2ppp/5n2/3pP3/4P3/2N5/PPPP2PP/R1BQKBNR b KQkq -": [
+  [
+   "f6e4 g1f3 f8c5 d2d4 c5b4 c1d2 c7c5 f1b5 b8c6 e1g1 e8g8",
+   "گامبی وین",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqkb1r/ppp2ppp/8/3pP3/4n3/2N5/PPPP2PP/R1BQKBNR w KQkq -": [
+  [
+   "g1f3 f8c5 d2d4 c5b4 c1d2 c7c5 f1b5 b8c6 e1g1 e8g8",
+   "گامبی وین",
+   "",
+   "اهرم تهاجمی f4 و کنترل ستون f علیه مرکز سیاه",
+   [
+    3,
+    12
+   ],
+   true
+  ]
+ ],
+ "rnbqkb1r/ppp2ppp/8/3pP3/4n3/2N2N2/PPPP2PP/R1BQKB1R b KQkq -": [
+  [
+   "f8c5 d2d4 c5b4 c1d2 c7c5 f1b5 b8c6 e1g1 e8g8",
+   "گامبی وین",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqk2r/ppp2ppp/8/2bpP3/4n3/2N2N2/PPPP2PP/R1BQKB1R w KQkq -": [
+  [
+   "d2d4 c5b4 c1d2 c7c5 f1b5 b8c6 e1g1 e8g8",
+   "گامبی وین",
+   "",
+   "اهرم تهاجمی f4 و کنترل ستون f علیه مرکز سیاه",
+   [
+    3,
+    12
+   ],
+   true
+  ]
+ ],
+ "rnbqk2r/ppp2ppp/8/2bpP3/3Pn3/2N2N2/PPP3PP/R1BQKB1R b KQkq -": [
+  [
+   "c5b4 c1d2 c7c5 f1b5 b8c6 e1g1 e8g8",
+   "گامبی وین",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqk2r/ppp2ppp/8/3pP3/1b1Pn3/2N2N2/PPP3PP/R1BQKB1R w KQkq -": [
+  [
+   "c1d2 c7c5 f1b5 b8c6 e1g1 e8g8",
+   "گامبی وین",
+   "",
+   "اهرم تهاجمی f4 و کنترل ستون f علیه مرکز سیاه",
+   [
+    3,
+    12
+   ],
+   true
+  ]
+ ],
+ "rnbqk2r/ppp2ppp/8/3pP3/1b1Pn3/2N2N2/PPPB2PP/R2QKB1R b KQkq -": [
+  [
+   "c7c5 f1b5 b8c6 e1g1 e8g8",
+   "گامبی وین",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqk2r/pp3ppp/8/2ppP3/1b1Pn3/2N2N2/PPPB2PP/R2QKB1R w KQkq -": [
+  [
+   "f1b5 b8c6 e1g1 e8g8",
+   "گامبی وین",
+   "",
+   "اهرم تهاجمی f4 و کنترل ستون f علیه مرکز سیاه",
+   [
+    3,
+    12
+   ],
+   true
+  ]
+ ],
+ "rnbqk2r/pp3ppp/8/1BppP3/1b1Pn3/2N2N2/PPPB2PP/R2QK2R b KQkq -": [
+  [
+   "b8c6 e1g1 e8g8",
+   "گامبی وین",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bqk2r/pp3ppp/2n5/1BppP3/1b1Pn3/2N2N2/PPPB2PP/R2QK2R w KQkq -": [
+  [
+   "e1g1 e8g8",
+   "گامبی وین",
+   "",
+   "اهرم تهاجمی f4 و کنترل ستون f علیه مرکز سیاه",
+   [
+    3,
+    12
+   ],
+   true
+  ]
+ ],
+ "r1bqk2r/pp3ppp/2n5/1BppP3/1b1Pn3/2N2N2/PPPB2PP/R2Q1RK1 b kq -": [
+  [
+   "e8g8",
+   "گامبی وین",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqkbnr/pp2pppp/2p5/3pP3/3P4/8/PPP2PPP/RNBQKBNR b KQkq -": [
+  [
+   "c8f5 h2h4 h7h5 f1d3 f5d3 d1d3 e7e6 c1g5 d8b6 b1d2 c6c5 c2c4 b6b2 a1b1 b2d4 d3d4 c5d4 b1b7",
+   "کاروکان · شاخهٔ تال",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rn1qkbnr/pp2pppp/2p5/3pPb2/3P4/8/PPP2PPP/RNBQKBNR w KQkq -": [
+  [
+   "h2h4 h7h5 f1d3 f5d3 d1d3 e7e6 c1g5 d8b6 b1d2 c6c5 c2c4 b6b2 a1b1 b2d4 d3d4 c5d4 b1b7",
+   "کاروکان · شاخهٔ تال",
+   "",
+   "طوفان h4–h5 و حملهٔ مستقیم به ساختار شاه حریف",
+   [
+    4,
+    13
+   ],
+   true
+  ]
+ ],
+ "rn1qkbnr/pp2pppp/2p5/3pPb2/3P3P/8/PPP2PP1/RNBQKBNR b KQkq -": [
+  [
+   "h7h5 f1d3 f5d3 d1d3 e7e6 c1g5 d8b6 b1d2 c6c5 c2c4 b6b2 a1b1 b2d4 d3d4 c5d4 b1b7",
+   "کاروکان · شاخهٔ تال",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rn1qkbnr/pp2ppp1/2p5/3pPb1p/3P3P/8/PPP2PP1/RNBQKBNR w KQkq -": [
+  [
+   "f1d3 f5d3 d1d3 e7e6 c1g5 d8b6 b1d2 c6c5 c2c4 b6b2 a1b1 b2d4 d3d4 c5d4 b1b7",
+   "کاروکان · شاخهٔ تال",
+   "",
+   "طوفان h4–h5 و حملهٔ مستقیم به ساختار شاه حریف",
+   [
+    4,
+    13
+   ],
+   true
+  ]
+ ],
+ "rn1qkbnr/pp2ppp1/2p5/3pPb1p/3P3P/3B4/PPP2PP1/RNBQK1NR b KQkq -": [
+  [
+   "f5d3 d1d3 e7e6 c1g5 d8b6 b1d2 c6c5 c2c4 b6b2 a1b1 b2d4 d3d4 c5d4 b1b7",
+   "کاروکان · شاخهٔ تال",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rn1qkbnr/pp2ppp1/2p5/3pP2p/3P3P/3b4/PPP2PP1/RNBQK1NR w KQkq -": [
+  [
+   "d1d3 e7e6 c1g5 d8b6 b1d2 c6c5 c2c4 b6b2 a1b1 b2d4 d3d4 c5d4 b1b7",
+   "کاروکان · شاخهٔ تال",
+   "",
+   "طوفان h4–h5 و حملهٔ مستقیم به ساختار شاه حریف",
+   [
+    4,
+    13
+   ],
+   true
+  ]
+ ],
+ "rn1qkbnr/pp2ppp1/2p5/3pP2p/3P3P/3Q4/PPP2PP1/RNB1K1NR b KQkq -": [
+  [
+   "e7e6 c1g5 d8b6 b1d2 c6c5 c2c4 b6b2 a1b1 b2d4 d3d4 c5d4 b1b7",
+   "کاروکان · شاخهٔ تال",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rn1qkbnr/pp3pp1/2p1p3/3pP2p/3P3P/3Q4/PPP2PP1/RNB1K1NR w KQkq -": [
+  [
+   "c1g5 d8b6 b1d2 c6c5 c2c4 b6b2 a1b1 b2d4 d3d4 c5d4 b1b7",
+   "کاروکان · شاخهٔ تال",
+   "",
+   "طوفان h4–h5 و حملهٔ مستقیم به ساختار شاه حریف",
+   [
+    4,
+    13
+   ],
+   true
+  ]
+ ],
+ "rn1qkbnr/pp3pp1/2p1p3/3pP1Bp/3P3P/3Q4/PPP2PP1/RN2K1NR b KQkq -": [
+  [
+   "d8b6 b1d2 c6c5 c2c4 b6b2 a1b1 b2d4 d3d4 c5d4 b1b7",
+   "کاروکان · شاخهٔ تال",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rn2kbnr/pp3pp1/1qp1p3/3pP1Bp/3P3P/3Q4/PPP2PP1/RN2K1NR w KQkq -": [
+  [
+   "b1d2 c6c5 c2c4 b6b2 a1b1 b2d4 d3d4 c5d4 b1b7",
+   "کاروکان · شاخهٔ تال",
+   "",
+   "طوفان h4–h5 و حملهٔ مستقیم به ساختار شاه حریف",
+   [
+    4,
+    13
+   ],
+   true
+  ]
+ ],
+ "rn2kbnr/pp3pp1/1qp1p3/3pP1Bp/3P3P/3Q4/PPPN1PP1/R3K1NR b KQkq -": [
+  [
+   "c6c5 c2c4 b6b2 a1b1 b2d4 d3d4 c5d4 b1b7",
+   "کاروکان · شاخهٔ تال",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rn2kbnr/pp3pp1/1q2p3/2ppP1Bp/3P3P/3Q4/PPPN1PP1/R3K1NR w KQkq -": [
+  [
+   "c2c4 b6b2 a1b1 b2d4 d3d4 c5d4 b1b7",
+   "کاروکان · شاخهٔ تال",
+   "",
+   "طوفان h4–h5 و حملهٔ مستقیم به ساختار شاه حریف",
+   [
+    4,
+    13
+   ],
+   true
+  ]
+ ],
+ "rn2kbnr/pp3pp1/1q2p3/2ppP1Bp/2PP3P/3Q4/PP1N1PP1/R3K1NR b KQkq -": [
+  [
+   "b6b2 a1b1 b2d4 d3d4 c5d4 b1b7",
+   "کاروکان · شاخهٔ تال",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rn2kbnr/pp3pp1/4p3/2ppP1Bp/2PP3P/3Q4/Pq1N1PP1/R3K1NR w KQkq -": [
+  [
+   "a1b1 b2d4 d3d4 c5d4 b1b7",
+   "کاروکان · شاخهٔ تال",
+   "",
+   "طوفان h4–h5 و حملهٔ مستقیم به ساختار شاه حریف",
+   [
+    4,
+    13
+   ],
+   true
+  ]
+ ],
+ "rn2kbnr/pp3pp1/4p3/2ppP1Bp/2PP3P/3Q4/Pq1N1PP1/1R2K1NR b Kkq -": [
+  [
+   "b2d4 d3d4 c5d4 b1b7",
+   "کاروکان · شاخهٔ تال",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rn2kbnr/pp3pp1/4p3/2ppP1Bp/2Pq3P/3Q4/P2N1PP1/1R2K1NR w Kkq -": [
+  [
+   "d3d4 c5d4 b1b7",
+   "کاروکان · شاخهٔ تال",
+   "",
+   "طوفان h4–h5 و حملهٔ مستقیم به ساختار شاه حریف",
+   [
+    4,
+    13
+   ],
+   true
+  ]
+ ],
+ "rn2kbnr/pp3pp1/4p3/2ppP1Bp/2PQ3P/8/P2N1PP1/1R2K1NR b Kkq -": [
+  [
+   "c5d4 b1b7",
+   "کاروکان · شاخهٔ تال",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rn2kbnr/pp3pp1/4p3/3pP1Bp/2Pp3P/8/P2N1PP1/1R2K1NR w Kkq -": [
+  [
+   "b1b7",
+   "کاروکان · شاخهٔ تال",
+   "",
+   "طوفان h4–h5 و حملهٔ مستقیم به ساختار شاه حریف",
+   [
+    4,
+    13
+   ],
+   false
+  ]
+ ],
+ "r2q1rk1/pp1bppbp/2np1np1/8/2BNP3/2N1BP2/PPPQ2PP/R3K2R w KQ -": [
+  [
+   "e1c1 a8c8 c4b3 c6e5 h2h4 h7h5 e3h6 g7h6 d2h6 c8c3 b2c3",
+   "سیسیلی اژدها · حملهٔ یوگسلاوی",
+   "",
+   "قلعهٔ بلند و طوفان h4 با قربانی کیفیت در c3",
+   [
+    9,
+    14
+   ],
+   true
+  ]
+ ],
+ "r2q1rk1/pp1bppbp/2np1np1/8/2BNP3/2N1BP2/PPPQ2PP/2KR3R b - -": [
+  [
+   "a8c8 c4b3 c6e5 h2h4 h7h5 e3h6 g7h6 d2h6 c8c3 b2c3",
+   "سیسیلی اژدها · حملهٔ یوگسلاوی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "2rq1rk1/pp1bppbp/2np1np1/8/2BNP3/2N1BP2/PPPQ2PP/2KR3R w - -": [
+  [
+   "c4b3 c6e5 h2h4 h7h5 e3h6 g7h6 d2h6 c8c3 b2c3",
+   "سیسیلی اژدها · حملهٔ یوگسلاوی",
+   "",
+   "قلعهٔ بلند و طوفان h4 با قربانی کیفیت در c3",
+   [
+    9,
+    14
+   ],
+   true
+  ]
+ ],
+ "2rq1rk1/pp1bppbp/3p1np1/4n3/3NP3/1BN1BP2/PPPQ2PP/2KR3R w - -": [
+  [
+   "h2h4 h7h5 e3h6 g7h6 d2h6 c8c3 b2c3",
+   "سیسیلی اژدها · حملهٔ یوگسلاوی",
+   "",
+   "قلعهٔ بلند و طوفان h4 با قربانی کیفیت در c3",
+   [
+    9,
+    14
+   ],
+   true
+  ]
+ ],
+ "2rq1rk1/pp1bppbp/3p1np1/4n3/3NP2P/1BN1BP2/PPPQ2P1/2KR3R b - -": [
+  [
+   "h7h5 e3h6 g7h6 d2h6 c8c3 b2c3",
+   "سیسیلی اژدها · حملهٔ یوگسلاوی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "2rq1rk1/pp1bppb1/3p1np1/4n2p/3NP2P/1BN1BP2/PPPQ2P1/2KR3R w - -": [
+  [
+   "e3h6 g7h6 d2h6 c8c3 b2c3",
+   "سیسیلی اژدها · حملهٔ یوگسلاوی",
+   "",
+   "قلعهٔ بلند و طوفان h4 با قربانی کیفیت در c3",
+   [
+    9,
+    14
+   ],
+   true
+  ]
+ ],
+ "2rq1rk1/pp1bpp2/3p1npb/4n2p/3NP2P/1BN2P2/PPPQ2P1/2KR3R w - -": [
+  [
+   "d2h6 c8c3 b2c3",
+   "سیسیلی اژدها · حملهٔ یوگسلاوی",
+   "",
+   "قلعهٔ بلند و طوفان h4 با قربانی کیفیت در c3",
+   [
+    9,
+    14
+   ],
+   true
+  ]
+ ],
+ "2rq1rk1/pp1bpp2/3p1npQ/4n2p/3NP2P/1BN2P2/PPP3P1/2KR3R b - -": [
+  [
+   "c8c3 b2c3",
+   "سیسیلی اژدها · حملهٔ یوگسلاوی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqkb1r/1p3ppp/p2p1n2/4p3/4P3/1NN1B3/PPP2PPP/R2QKB1R b KQkq -": [
+  [
+   "c8e6 f2f3 f8e7 d1d2 e8g8 e1c1 b8d7 g2g4 b7b5 g4g5 b5b4 c3e2 f6e8 f3f4",
+   "سیسیلی نایدورف · حملهٔ انگلیسی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rn1qkb1r/1p3ppp/p2pbn2/4p3/4P3/1NN1B3/PPP2PPP/R2QKB1R w KQkq -": [
+  [
+   "f2f3 f8e7 d1d2 e8g8 e1c1 b8d7 g2g4 b7b5 g4g5 b5b4 c3e2 f6e8 f3f4",
+   "سیسیلی نایدورف · حملهٔ انگلیسی",
+   "",
+   "طوفان پیاده‌ای g4–g5 و f4 پس از قلعهٔ بلند",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rn1qkb1r/1p3ppp/p2pbn2/4p3/4P3/1NN1BP2/PPP3PP/R2QKB1R b KQkq -": [
+  [
+   "f8e7 d1d2 e8g8 e1c1 b8d7 g2g4 b7b5 g4g5 b5b4 c3e2 f6e8 f3f4",
+   "سیسیلی نایدورف · حملهٔ انگلیسی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rn1qk2r/1p2bppp/p2pbn2/4p3/4P3/1NN1BP2/PPP3PP/R2QKB1R w KQkq -": [
+  [
+   "d1d2 e8g8 e1c1 b8d7 g2g4 b7b5 g4g5 b5b4 c3e2 f6e8 f3f4",
+   "سیسیلی نایدورف · حملهٔ انگلیسی",
+   "",
+   "طوفان پیاده‌ای g4–g5 و f4 پس از قلعهٔ بلند",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rn1qk2r/1p2bppp/p2pbn2/4p3/4P3/1NN1BP2/PPPQ2PP/R3KB1R b KQkq -": [
+  [
+   "e8g8 e1c1 b8d7 g2g4 b7b5 g4g5 b5b4 c3e2 f6e8 f3f4",
+   "سیسیلی نایدورف · حملهٔ انگلیسی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rn1q1rk1/1p2bppp/p2pbn2/4p3/4P3/1NN1BP2/PPPQ2PP/R3KB1R w KQ -": [
+  [
+   "e1c1 b8d7 g2g4 b7b5 g4g5 b5b4 c3e2 f6e8 f3f4",
+   "سیسیلی نایدورف · حملهٔ انگلیسی",
+   "",
+   "طوفان پیاده‌ای g4–g5 و f4 پس از قلعهٔ بلند",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rn1q1rk1/1p2bppp/p2pbn2/4p3/4P3/1NN1BP2/PPPQ2PP/2KR1B1R b - -": [
+  [
+   "b8d7 g2g4 b7b5 g4g5 b5b4 c3e2 f6e8 f3f4",
+   "سیسیلی نایدورف · حملهٔ انگلیسی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r2q1rk1/1p1nbppp/p2pbn2/4p3/4P3/1NN1BP2/PPPQ2PP/2KR1B1R w - -": [
+  [
+   "g2g4 b7b5 g4g5 b5b4 c3e2 f6e8 f3f4",
+   "سیسیلی نایدورف · حملهٔ انگلیسی",
+   "",
+   "طوفان پیاده‌ای g4–g5 و f4 پس از قلعهٔ بلند",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r2q1rk1/1p1nbppp/p2pbn2/4p3/4P1P1/1NN1BP2/PPPQ3P/2KR1B1R b - -": [
+  [
+   "b7b5 g4g5 b5b4 c3e2 f6e8 f3f4",
+   "سیسیلی نایدورف · حملهٔ انگلیسی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r2q1rk1/3nbppp/p2pbn2/1p2p3/4P1P1/1NN1BP2/PPPQ3P/2KR1B1R w - -": [
+  [
+   "g4g5 b5b4 c3e2 f6e8 f3f4",
+   "سیسیلی نایدورف · حملهٔ انگلیسی",
+   "",
+   "طوفان پیاده‌ای g4–g5 و f4 پس از قلعهٔ بلند",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r2q1rk1/3nbppp/p2pbn2/1p2p1P1/4P3/1NN1BP2/PPPQ3P/2KR1B1R b - -": [
+  [
+   "b5b4 c3e2 f6e8 f3f4",
+   "سیسیلی نایدورف · حملهٔ انگلیسی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r2q1rk1/3nbppp/p2pbn2/4p1P1/1p2P3/1NN1BP2/PPPQ3P/2KR1B1R w - -": [
+  [
+   "c3e2 f6e8 f3f4",
+   "سیسیلی نایدورف · حملهٔ انگلیسی",
+   "",
+   "طوفان پیاده‌ای g4–g5 و f4 پس از قلعهٔ بلند",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r2q1rk1/3nbppp/p2pbn2/4p1P1/1p2P3/1N2BP2/PPPQN2P/2KR1B1R b - -": [
+  [
+   "f6e8 f3f4",
+   "سیسیلی نایدورف · حملهٔ انگلیسی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r2qnrk1/3nbppp/p2pb3/4p1P1/1p2P3/1N2BP2/PPPQN2P/2KR1B1R w - -": [
+  [
+   "f3f4",
+   "سیسیلی نایدورف · حملهٔ انگلیسی",
+   "",
+   "طوفان پیاده‌ای g4–g5 و f4 پس از قلعهٔ بلند",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqkbnr/ppp2ppp/4p3/3p4/3PP3/2N5/PPP2PPP/R1BQKBNR b KQkq -": [
+  [
+   "g8f6 c1g5 f8e7 e4e5 f6d7 h2h4 e7g5 h4g5 d8g5 g1h3 g5e7 h3f4 a7a6 d1g4 g7g6 e1c1 c7c5 c3d5 e6d5 f4d5",
+   "فرانسوی کلاسیک · هدیهٔ یونانی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqk2r/pp2nppp/4p3/2ppP3/3P4/P1P5/2P2PPP/R1BQKBNR w KQkq -": [
+  [
+   "d1g4 e8g8 f1d3 b8c6 g4h5 e7g6 g1f3 d8c7 c1e3",
+   "فرانسوی ویناور · یورش جناح شاه",
+   "",
+   "ورود وزیر به g4/h5 و فشار مستقیم به جناح شاه",
+   [
+    7,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqk2r/pp2nppp/4p3/2ppP3/3P2Q1/P1P5/2P2PPP/R1B1KBNR b KQkq -": [
+  [
+   "e8g8 f1d3 b8c6 g4h5 e7g6 g1f3 d8c7 c1e3",
+   "فرانسوی ویناور · یورش جناح شاه",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbq1rk1/pp2nppp/4p3/2ppP3/3P2Q1/P1P5/2P2PPP/R1B1KBNR w KQ -": [
+  [
+   "f1d3 b8c6 g4h5 e7g6 g1f3 d8c7 c1e3",
+   "فرانسوی ویناور · یورش جناح شاه",
+   "",
+   "ورود وزیر به g4/h5 و فشار مستقیم به جناح شاه",
+   [
+    7,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbq1rk1/pp2nppp/4p3/2ppP3/3P2Q1/P1PB4/2P2PPP/R1B1K1NR b KQ -": [
+  [
+   "b8c6 g4h5 e7g6 g1f3 d8c7 c1e3",
+   "فرانسوی ویناور · یورش جناح شاه",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bq1rk1/pp2nppp/2n1p3/2ppP3/3P2Q1/P1PB4/2P2PPP/R1B1K1NR w KQ -": [
+  [
+   "g4h5 e7g6 g1f3 d8c7 c1e3",
+   "فرانسوی ویناور · یورش جناح شاه",
+   "",
+   "ورود وزیر به g4/h5 و فشار مستقیم به جناح شاه",
+   [
+    7,
+    14
+   ],
+   false
+  ]
+ ],
+ "r1bq1rk1/pp2nppp/2n1p3/2ppP2Q/3P4/P1PB4/2P2PPP/R1B1K1NR b KQ -": [
+  [
+   "e7g6 g1f3 d8c7 c1e3",
+   "فرانسوی ویناور · یورش جناح شاه",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bq1rk1/pp3ppp/2n1p1n1/2ppP2Q/3P4/P1PB4/2P2PPP/R1B1K1NR w KQ -": [
+  [
+   "g1f3 d8c7 c1e3",
+   "فرانسوی ویناور · یورش جناح شاه",
+   "",
+   "ورود وزیر به g4/h5 و فشار مستقیم به جناح شاه",
+   [
+    7,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bq1rk1/pp3ppp/2n1p1n1/2ppP2Q/3P4/P1PB1N2/2P2PPP/R1B1K2R b KQ -": [
+  [
+   "d8c7 c1e3",
+   "فرانسوی ویناور · یورش جناح شاه",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1b2rk1/ppq2ppp/2n1p1n1/2ppP2Q/3P4/P1PB1N2/2P2PPP/R1B1K2R w KQ -": [
+  [
+   "c1e3",
+   "فرانسوی ویناور · یورش جناح شاه",
+   "",
+   "ورود وزیر به g4/h5 و فشار مستقیم به جناح شاه",
+   [
+    7,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqkb1r/ppp2ppp/4pn2/3p4/3PP3/2N5/PPP2PPP/R1BQKBNR w KQkq -": [
+  [
+   "c1g5 f8e7 e4e5 f6d7 h2h4 e7g5 h4g5 d8g5 g1h3 g5e7 h3f4 a7a6 d1g4 g7g6 e1c1 c7c5 c3d5 e6d5 f4d5",
+   "فرانسوی کلاسیک · هدیهٔ یونانی",
+   "",
+   "طوفان h4 و قربانی اسب در d5 برای ویرانی مرکز",
+   [
+    7,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqk2r/ppp1bppp/4pn2/3p2B1/3PP3/2N5/PPP2PPP/R2QKBNR w KQkq -": [
+  [
+   "e4e5 f6d7 h2h4 e7g5 h4g5 d8g5 g1h3 g5e7 h3f4 a7a6 d1g4 g7g6 e1c1 c7c5 c3d5 e6d5 f4d5",
+   "فرانسوی کلاسیک · هدیهٔ یونانی",
+   "",
+   "طوفان h4 و قربانی اسب در d5 برای ویرانی مرکز",
+   [
+    7,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqk2r/ppp1bppp/4pn2/3pP1B1/3P4/2N5/PPP2PPP/R2QKBNR b KQkq -": [
+  [
+   "f6d7 h2h4 e7g5 h4g5 d8g5 g1h3 g5e7 h3f4 a7a6 d1g4 g7g6 e1c1 c7c5 c3d5 e6d5 f4d5",
+   "فرانسوی کلاسیک · هدیهٔ یونانی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqk2r/pppnbppp/4p3/3pP1B1/3P4/2N5/PPP2PPP/R2QKBNR w KQkq -": [
+  [
+   "h2h4 e7g5 h4g5 d8g5 g1h3 g5e7 h3f4 a7a6 d1g4 g7g6 e1c1 c7c5 c3d5 e6d5 f4d5",
+   "فرانسوی کلاسیک · هدیهٔ یونانی",
+   "",
+   "طوفان h4 و قربانی اسب در d5 برای ویرانی مرکز",
+   [
+    7,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqk2r/pppn1ppp/4p3/3pP1b1/3P3P/2N5/PPP2PP1/R2QKBNR w KQkq -": [
+  [
+   "h4g5 d8g5 g1h3 g5e7 h3f4 a7a6 d1g4 g7g6 e1c1 c7c5 c3d5 e6d5 f4d5",
+   "فرانسوی کلاسیک · هدیهٔ یونانی",
+   "",
+   "طوفان h4 و قربانی اسب در d5 برای ویرانی مرکز",
+   [
+    7,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqk2r/pppn1ppp/4p3/3pP1P1/3P4/2N5/PPP2PP1/R2QKBNR b KQkq -": [
+  [
+   "d8g5 g1h3 g5e7 h3f4 a7a6 d1g4 g7g6 e1c1 c7c5 c3d5 e6d5 f4d5",
+   "فرانسوی کلاسیک · هدیهٔ یونانی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnb1k2r/pppn1ppp/4p3/3pP1q1/3P4/2N5/PPP2PP1/R2QKBNR w KQkq -": [
+  [
+   "g1h3 g5e7 h3f4 a7a6 d1g4 g7g6 e1c1 c7c5 c3d5 e6d5 f4d5",
+   "فرانسوی کلاسیک · هدیهٔ یونانی",
+   "",
+   "طوفان h4 و قربانی اسب در d5 برای ویرانی مرکز",
+   [
+    7,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnb1k2r/pppn1ppp/4p3/3pP1q1/3P4/2N4N/PPP2PP1/R2QKB1R b KQkq -": [
+  [
+   "g5e7 h3f4 a7a6 d1g4 g7g6 e1c1 c7c5 c3d5 e6d5 f4d5",
+   "فرانسوی کلاسیک · هدیهٔ یونانی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnb1k2r/pppnqppp/4p3/3pP3/3P4/2N4N/PPP2PP1/R2QKB1R w KQkq -": [
+  [
+   "h3f4 a7a6 d1g4 g7g6 e1c1 c7c5 c3d5 e6d5 f4d5",
+   "فرانسوی کلاسیک · هدیهٔ یونانی",
+   "",
+   "طوفان h4 و قربانی اسب در d5 برای ویرانی مرکز",
+   [
+    7,
+    14
+   ],
+   false
+  ]
+ ],
+ "rnb1k2r/pppnqppp/4p3/3pP3/3P1N2/2N5/PPP2PP1/R2QKB1R b KQkq -": [
+  [
+   "a7a6 d1g4 g7g6 e1c1 c7c5 c3d5 e6d5 f4d5",
+   "فرانسوی کلاسیک · هدیهٔ یونانی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnb1k2r/1ppnqppp/p3p3/3pP3/3P1N2/2N5/PPP2PP1/R2QKB1R w KQkq -": [
+  [
+   "d1g4 g7g6 e1c1 c7c5 c3d5 e6d5 f4d5",
+   "فرانسوی کلاسیک · هدیهٔ یونانی",
+   "",
+   "طوفان h4 و قربانی اسب در d5 برای ویرانی مرکز",
+   [
+    7,
+    14
+   ],
+   false
+  ]
+ ],
+ "rnb1k2r/1ppnqppp/p3p3/3pP3/3P1NQ1/2N5/PPP2PP1/R3KB1R b KQkq -": [
+  [
+   "g7g6 e1c1 c7c5 c3d5 e6d5 f4d5",
+   "فرانسوی کلاسیک · هدیهٔ یونانی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnb1k2r/1ppnqp1p/p3p1p1/3pP3/3P1NQ1/2N5/PPP2PP1/R3KB1R w KQkq -": [
+  [
+   "e1c1 c7c5 c3d5 e6d5 f4d5",
+   "فرانسوی کلاسیک · هدیهٔ یونانی",
+   "",
+   "طوفان h4 و قربانی اسب در d5 برای ویرانی مرکز",
+   [
+    7,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnb1k2r/1ppnqp1p/p3p1p1/3pP3/3P1NQ1/2N5/PPP2PP1/2KR1B1R b kq -": [
+  [
+   "c7c5 c3d5 e6d5 f4d5",
+   "فرانسوی کلاسیک · هدیهٔ یونانی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnb1k2r/1p1nqp1p/p3p1p1/2ppP3/3P1NQ1/2N5/PPP2PP1/2KR1B1R w kq -": [
+  [
+   "c3d5 e6d5 f4d5",
+   "فرانسوی کلاسیک · هدیهٔ یونانی",
+   "",
+   "طوفان h4 و قربانی اسب در d5 برای ویرانی مرکز",
+   [
+    7,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnb1k2r/1p1nqp1p/p3p1p1/2pNP3/3P1NQ1/8/PPP2PP1/2KR1B1R b kq -": [
+  [
+   "e6d5 f4d5",
+   "فرانسوی کلاسیک · هدیهٔ یونانی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnb1k2r/1p1nqp1p/p5p1/2ppP3/3P1NQ1/8/PPP2PP1/2KR1B1R w kq -": [
+  [
+   "f4d5",
+   "فرانسوی کلاسیک · هدیهٔ یونانی",
+   "",
+   "طوفان h4 و قربانی اسب در d5 برای ویرانی مرکز",
+   [
+    7,
+    14
+   ],
+   false
+  ]
+ ],
+ "rnbqkbnr/ppp1pppp/8/3p4/3P4/2N5/PPP1PPPP/R1BQKBNR b KQkq -": [
+  [
+   "g8f6 c1f4 e7e6 c3b5 b8a6 e2e3 c7c6 b5c3 f8b4 f1d3 e8g8 g1f3 c6c5 e1g1 c5c4 d3e2",
+   "لندن جوباوا",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqkb1r/ppp1pppp/5n2/3p4/3P4/2N5/PPP1PPPP/R1BQKBNR w KQkq -": [
+  [
+   "c1f4 e7e6 c3b5 b8a6 e2e3 c7c6 b5c3 f8b4 f1d3 e8g8 g1f3 c6c5 e1g1 c5c4 d3e2",
+   "لندن جوباوا",
+   "",
+   "ورود تهاجمی Nc3–Nb5 و فشار به c7 و جناح شاه",
+   [
+    3,
+    11
+   ],
+   true
+  ]
+ ],
+ "rnbqkb1r/ppp1pppp/5n2/3p4/3P1B2/2N5/PPP1PPPP/R2QKBNR b KQkq -": [
+  [
+   "e7e6 c3b5 b8a6 e2e3 c7c6 b5c3 f8b4 f1d3 e8g8 g1f3 c6c5 e1g1 c5c4 d3e2",
+   "لندن جوباوا",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqkb1r/ppp2ppp/4pn2/3p4/3P1B2/2N5/PPP1PPPP/R2QKBNR w KQkq -": [
+  [
+   "c3b5 b8a6 e2e3 c7c6 b5c3 f8b4 f1d3 e8g8 g1f3 c6c5 e1g1 c5c4 d3e2",
+   "لندن جوباوا",
+   "",
+   "ورود تهاجمی Nc3–Nb5 و فشار به c7 و جناح شاه",
+   [
+    3,
+    11
+   ],
+   true
+  ]
+ ],
+ "rnbqkb1r/ppp2ppp/4pn2/1N1p4/3P1B2/8/PPP1PPPP/R2QKBNR b KQkq -": [
+  [
+   "b8a6 e2e3 c7c6 b5c3 f8b4 f1d3 e8g8 g1f3 c6c5 e1g1 c5c4 d3e2",
+   "لندن جوباوا",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bqkb1r/ppp2ppp/n3pn2/1N1p4/3P1B2/8/PPP1PPPP/R2QKBNR w KQkq -": [
+  [
+   "e2e3 c7c6 b5c3 f8b4 f1d3 e8g8 g1f3 c6c5 e1g1 c5c4 d3e2",
+   "لندن جوباوا",
+   "",
+   "ورود تهاجمی Nc3–Nb5 و فشار به c7 و جناح شاه",
+   [
+    3,
+    11
+   ],
+   true
+  ]
+ ],
+ "r1bqkb1r/ppp2ppp/n3pn2/1N1p4/3P1B2/4P3/PPP2PPP/R2QKBNR b KQkq -": [
+  [
+   "c7c6 b5c3 f8b4 f1d3 e8g8 g1f3 c6c5 e1g1 c5c4 d3e2",
+   "لندن جوباوا",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bqkb1r/pp3ppp/n1p1pn2/1N1p4/3P1B2/4P3/PPP2PPP/R2QKBNR w KQkq -": [
+  [
+   "b5c3 f8b4 f1d3 e8g8 g1f3 c6c5 e1g1 c5c4 d3e2",
+   "لندن جوباوا",
+   "",
+   "ورود تهاجمی Nc3–Nb5 و فشار به c7 و جناح شاه",
+   [
+    3,
+    11
+   ],
+   true
+  ]
+ ],
+ "r1bqkb1r/pp3ppp/n1p1pn2/3p4/3P1B2/2N1P3/PPP2PPP/R2QKBNR b KQkq -": [
+  [
+   "f8b4 f1d3 e8g8 g1f3 c6c5 e1g1 c5c4 d3e2",
+   "لندن جوباوا",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bqk2r/pp3ppp/n1p1pn2/3p4/1b1P1B2/2N1P3/PPP2PPP/R2QKBNR w KQkq -": [
+  [
+   "f1d3 e8g8 g1f3 c6c5 e1g1 c5c4 d3e2",
+   "لندن جوباوا",
+   "",
+   "ورود تهاجمی Nc3–Nb5 و فشار به c7 و جناح شاه",
+   [
+    3,
+    11
+   ],
+   false
+  ]
+ ],
+ "r1bqk2r/pp3ppp/n1p1pn2/3p4/1b1P1B2/2NBP3/PPP2PPP/R2QK1NR b KQkq -": [
+  [
+   "e8g8 g1f3 c6c5 e1g1 c5c4 d3e2",
+   "لندن جوباوا",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bq1rk1/pp3ppp/n1p1pn2/3p4/1b1P1B2/2NBP3/PPP2PPP/R2QK1NR w KQ -": [
+  [
+   "g1f3 c6c5 e1g1 c5c4 d3e2",
+   "لندن جوباوا",
+   "",
+   "ورود تهاجمی Nc3–Nb5 و فشار به c7 و جناح شاه",
+   [
+    3,
+    11
+   ],
+   true
+  ]
+ ],
+ "r1bq1rk1/pp3ppp/n1p1pn2/3p4/1b1P1B2/2NBPN2/PPP2PPP/R2QK2R b KQ -": [
+  [
+   "c6c5 e1g1 c5c4 d3e2",
+   "لندن جوباوا",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bq1rk1/pp3ppp/n3pn2/2pp4/1b1P1B2/2NBPN2/PPP2PPP/R2QK2R w KQ -": [
+  [
+   "e1g1 c5c4 d3e2",
+   "لندن جوباوا",
+   "",
+   "ورود تهاجمی Nc3–Nb5 و فشار به c7 و جناح شاه",
+   [
+    3,
+    11
+   ],
+   false
+  ]
+ ],
+ "r1bq1rk1/pp3ppp/n3pn2/2pp4/1b1P1B2/2NBPN2/PPP2PPP/R2Q1RK1 b - -": [
+  [
+   "c5c4 d3e2",
+   "لندن جوباوا",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bq1rk1/pp3ppp/n3pn2/3p4/1bpP1B2/2NBPN2/PPP2PPP/R2Q1RK1 w - -": [
+  [
+   "d3e2",
+   "لندن جوباوا",
+   "",
+   "ورود تهاجمی Nc3–Nb5 و فشار به c7 و جناح شاه",
+   [
+    3,
+    11
+   ],
+   true
+  ]
+ ],
+ "r1bqk2r/pppp1ppp/2n2n2/2b1p1N1/2B1P3/8/PPPP1PPP/RNBQK2R w KQkq -": [
+  [
+   "g5f7 c5f2 e1f2 f6e4 f2g1 d8h4 g2g3 e4g3 h2g3 h4g3 g1f1 h8f8",
+   "ضدحملهٔ تراکسلر",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bqk2r/pppp1Npp/2n2n2/2b1p3/2B1P3/8/PPPP1PPP/RNBQK2R b KQkq -": [
+  [
+   "c5f2 e1f2 f6e4 f2g1 d8h4 g2g3 e4g3 h2g3 h4g3 g1f1 h8f8",
+   "ضدحملهٔ تراکسلر",
+   "در خط ثبت‌شده، 5...Bxf2+ با Kxf2 پذیرفته شد.",
+   "قربانی درخشان Bxf2+ و کشاندن شاه سفید به مرکز",
+   [
+    4,
+    12
+   ],
+   true
+  ]
+ ],
+ "r1bqk2r/pppp1Npp/2n2n2/4p3/2B1P3/8/PPPP1KPP/RNBQ3R b kq -": [
+  [
+   "f6e4 f2g1 d8h4 g2g3 e4g3 h2g3 h4g3 g1f1 h8f8",
+   "ضدحملهٔ تراکسلر",
+   "",
+   "قربانی درخشان Bxf2+ و کشاندن شاه سفید به مرکز",
+   [
+    4,
+    12
+   ],
+   true
+  ]
+ ],
+ "r1bqk2r/pppp1Npp/2n5/4p3/2B1n3/8/PPPP1KPP/RNBQ3R w kq -": [
+  [
+   "f2g1 d8h4 g2g3 e4g3 h2g3 h4g3 g1f1 h8f8",
+   "ضدحملهٔ تراکسلر",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bqk2r/pppp1Npp/2n5/4p3/2B1n3/8/PPPP2PP/RNBQ2KR b kq -": [
+  [
+   "d8h4 g2g3 e4g3 h2g3 h4g3 g1f1 h8f8",
+   "ضدحملهٔ تراکسلر",
+   "",
+   "قربانی درخشان Bxf2+ و کشاندن شاه سفید به مرکز",
+   [
+    4,
+    12
+   ],
+   true
+  ]
+ ],
+ "r1b1k2r/pppp1Npp/2n5/4p3/2B1n2q/8/PPPP2PP/RNBQ2KR w kq -": [
+  [
+   "g2g3 e4g3 h2g3 h4g3 g1f1 h8f8",
+   "ضدحملهٔ تراکسلر",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1b1k2r/pppp1Npp/2n5/4p3/2B1n2q/6P1/PPPP3P/RNBQ2KR b kq -": [
+  [
+   "e4g3 h2g3 h4g3 g1f1 h8f8",
+   "ضدحملهٔ تراکسلر",
+   "",
+   "قربانی درخشان Bxf2+ و کشاندن شاه سفید به مرکز",
+   [
+    4,
+    12
+   ],
+   true
+  ]
+ ],
+ "r1b1k2r/pppp1Npp/2n5/4p3/2B4q/6n1/PPPP3P/RNBQ2KR w kq -": [
+  [
+   "h2g3 h4g3 g1f1 h8f8",
+   "ضدحملهٔ تراکسلر",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1b1k2r/pppp1Npp/2n5/4p3/2B4q/6P1/PPPP4/RNBQ2KR b kq -": [
+  [
+   "h4g3 g1f1 h8f8",
+   "ضدحملهٔ تراکسلر",
+   "",
+   "قربانی درخشان Bxf2+ و کشاندن شاه سفید به مرکز",
+   [
+    4,
+    12
+   ],
+   true
+  ]
+ ],
+ "r1b1k2r/pppp1Npp/2n5/4p3/2B5/6q1/PPPP4/RNBQ2KR w kq -": [
+  [
+   "g1f1 h8f8",
+   "ضدحملهٔ تراکسلر",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1b1k2r/pppp1Npp/2n5/4p3/2B5/6q1/PPPP4/RNBQ1K1R b kq -": [
+  [
+   "h8f8",
+   "ضدحملهٔ تراکسلر",
+   "",
+   "قربانی درخشان Bxf2+ و کشاندن شاه سفید به مرکز",
+   [
+    4,
+    12
+   ],
+   true
+  ]
+ ],
+ "rnbqkb1r/pppp1ppp/5n2/4p3/2PP4/8/PP2PPPP/RNBQKBNR w KQkq -": [
+  [
+   "d4e5 f6g4 c1f4 b8c6 g1f3 f8b4 b1d2 d8e7 a2a3 g4e5 f3e5 c6e5 e2e3 b4d2 d1d2 d7d6",
+   "گامبی بوداپست",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqkb1r/pppp1ppp/5n2/4P3/2P5/8/PP2PPPP/RNBQKBNR b KQkq -": [
+  [
+   "f6g4 c1f4 b8c6 g1f3 f8b4 b1d2 d8e7 a2a3 g4e5 f3e5 c6e5 e2e3 b4d2 d1d2 d7d6",
+   "گامبی بوداپست",
+   "",
+   "ضدحملهٔ سریع در مرکز با فشار فیل b4 و اسب e5",
+   [
+    2,
+    12
+   ],
+   true
+  ]
+ ],
+ "rnbqkb1r/pppp1ppp/8/4P3/2P3n1/8/PP2PPPP/RNBQKBNR w KQkq -": [
+  [
+   "c1f4 b8c6 g1f3 f8b4 b1d2 d8e7 a2a3 g4e5 f3e5 c6e5 e2e3 b4d2 d1d2 d7d6",
+   "گامبی بوداپست",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqkb1r/pppp1ppp/8/4P3/2P2Bn1/8/PP2PPPP/RN1QKBNR b KQkq -": [
+  [
+   "b8c6 g1f3 f8b4 b1d2 d8e7 a2a3 g4e5 f3e5 c6e5 e2e3 b4d2 d1d2 d7d6",
+   "گامبی بوداپست",
+   "",
+   "ضدحملهٔ سریع در مرکز با فشار فیل b4 و اسب e5",
+   [
+    2,
+    12
+   ],
+   true
+  ]
+ ],
+ "r1bqkb1r/pppp1ppp/2n5/4P3/2P2Bn1/8/PP2PPPP/RN1QKBNR w KQkq -": [
+  [
+   "g1f3 f8b4 b1d2 d8e7 a2a3 g4e5 f3e5 c6e5 e2e3 b4d2 d1d2 d7d6",
+   "گامبی بوداپست",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bqkb1r/pppp1ppp/2n5/4P3/2P2Bn1/5N2/PP2PPPP/RN1QKB1R b KQkq -": [
+  [
+   "f8b4 b1d2 d8e7 a2a3 g4e5 f3e5 c6e5 e2e3 b4d2 d1d2 d7d6",
+   "گامبی بوداپست",
+   "",
+   "ضدحملهٔ سریع در مرکز با فشار فیل b4 و اسب e5",
+   [
+    2,
+    12
+   ],
+   true
+  ]
+ ],
+ "r1bqk2r/pppp1ppp/2n5/4P3/1bP2Bn1/5N2/PP1NPPPP/R2QKB1R b KQkq -": [
+  [
+   "d8e7 a2a3 g4e5 f3e5 c6e5 e2e3 b4d2 d1d2 d7d6",
+   "گامبی بوداپست",
+   "",
+   "ضدحملهٔ سریع در مرکز با فشار فیل b4 و اسب e5",
+   [
+    2,
+    12
+   ],
+   true
+  ]
+ ],
+ "r1b1k2r/ppppqppp/2n5/4P3/1bP2Bn1/5N2/PP1NPPPP/R2QKB1R w KQkq -": [
+  [
+   "a2a3 g4e5 f3e5 c6e5 e2e3 b4d2 d1d2 d7d6",
+   "گامبی بوداپست",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1b1k2r/ppppqppp/2n5/4P3/1bP2Bn1/P4N2/1P1NPPPP/R2QKB1R b KQkq -": [
+  [
+   "g4e5 f3e5 c6e5 e2e3 b4d2 d1d2 d7d6",
+   "گامبی بوداپست",
+   "",
+   "ضدحملهٔ سریع در مرکز با فشار فیل b4 و اسب e5",
+   [
+    2,
+    12
+   ],
+   true
+  ]
+ ],
+ "r1b1k2r/ppppqppp/2n5/4n3/1bP2B2/P4N2/1P1NPPPP/R2QKB1R w KQkq -": [
+  [
+   "f3e5 c6e5 e2e3 b4d2 d1d2 d7d6",
+   "گامبی بوداپست",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1b1k2r/ppppqppp/2n5/4N3/1bP2B2/P7/1P1NPPPP/R2QKB1R b KQkq -": [
+  [
+   "c6e5 e2e3 b4d2 d1d2 d7d6",
+   "گامبی بوداپست",
+   "",
+   "ضدحملهٔ سریع در مرکز با فشار فیل b4 و اسب e5",
+   [
+    2,
+    12
+   ],
+   true
+  ]
+ ],
+ "r1b1k2r/ppppqppp/8/4n3/1bP2B2/P7/1P1NPPPP/R2QKB1R w KQkq -": [
+  [
+   "e2e3 b4d2 d1d2 d7d6",
+   "گامبی بوداپست",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1b1k2r/ppppqppp/8/4n3/1bP2B2/P3P3/1P1N1PPP/R2QKB1R b KQkq -": [
+  [
+   "b4d2 d1d2 d7d6",
+   "گامبی بوداپست",
+   "",
+   "ضدحملهٔ سریع در مرکز با فشار فیل b4 و اسب e5",
+   [
+    2,
+    12
+   ],
+   true
+  ]
+ ],
+ "r1b1k2r/ppppqppp/8/4n3/2P2B2/P3P3/1P1b1PPP/R2QKB1R w KQkq -": [
+  [
+   "d1d2 d7d6",
+   "گامبی بوداپست",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1b1k2r/ppppqppp/8/4n3/2P2B2/P3P3/1P1Q1PPP/R3KB1R b KQkq -": [
+  [
+   "d7d6",
+   "گامبی بوداپست",
+   "",
+   "ضدحملهٔ سریع در مرکز با فشار فیل b4 و اسب e5",
+   [
+    2,
+    12
+   ],
+   true
+  ]
+ ],
+ "rnbqkb1r/pp1ppppp/5n2/2pP4/2P5/8/PP2PPPP/RNBQKBNR b KQkq -": [
+  [
+   "b7b5 c4b5 a7a6 b5a6 c8a6 b1c3 d7d6 e2e4 a6f1 e1f1 g7g6 g1f3 f8g7 g2g3 e8g8 f1g2 b8d7",
+   "گامبی بنکو",
+   "",
+   "واگذاری پیاده برای ستون‌های نیمه‌باز a و b و ابتکار پایدار",
+   [
+    3,
+    13
+   ],
+   true
+  ]
+ ],
+ "rnbqkb1r/p2ppppp/5n2/1ppP4/2P5/8/PP2PPPP/RNBQKBNR w KQkq -": [
+  [
+   "c4b5 a7a6 b5a6 c8a6 b1c3 d7d6 e2e4 a6f1 e1f1 g7g6 g1f3 f8g7 g2g3 e8g8 f1g2 b8d7",
+   "گامبی بنکو",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqkb1r/p2ppppp/5n2/1PpP4/8/8/PP2PPPP/RNBQKBNR b KQkq -": [
+  [
+   "a7a6 b5a6 c8a6 b1c3 d7d6 e2e4 a6f1 e1f1 g7g6 g1f3 f8g7 g2g3 e8g8 f1g2 b8d7",
+   "گامبی بنکو",
+   "",
+   "واگذاری پیاده برای ستون‌های نیمه‌باز a و b و ابتکار پایدار",
+   [
+    3,
+    13
+   ],
+   true
+  ]
+ ],
+ "rnbqkb1r/3ppppp/p4n2/1PpP4/8/8/PP2PPPP/RNBQKBNR w KQkq -": [
+  [
+   "b5a6 c8a6 b1c3 d7d6 e2e4 a6f1 e1f1 g7g6 g1f3 f8g7 g2g3 e8g8 f1g2 b8d7",
+   "گامبی بنکو",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbqkb1r/3ppppp/P4n2/2pP4/8/8/PP2PPPP/RNBQKBNR b KQkq -": [
+  [
+   "c8a6 b1c3 d7d6 e2e4 a6f1 e1f1 g7g6 g1f3 f8g7 g2g3 e8g8 f1g2 b8d7",
+   "گامبی بنکو",
+   "",
+   "واگذاری پیاده برای ستون‌های نیمه‌باز a و b و ابتکار پایدار",
+   [
+    3,
+    13
+   ],
+   false
+  ]
+ ],
+ "rn1qkb1r/3ppppp/b4n2/2pP4/8/8/PP2PPPP/RNBQKBNR w KQkq -": [
+  [
+   "b1c3 d7d6 e2e4 a6f1 e1f1 g7g6 g1f3 f8g7 g2g3 e8g8 f1g2 b8d7",
+   "گامبی بنکو",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rn1qkb1r/3ppppp/b4n2/2pP4/8/2N5/PP2PPPP/R1BQKBNR b KQkq -": [
+  [
+   "d7d6 e2e4 a6f1 e1f1 g7g6 g1f3 f8g7 g2g3 e8g8 f1g2 b8d7",
+   "گامبی بنکو",
+   "",
+   "واگذاری پیاده برای ستون‌های نیمه‌باز a و b و ابتکار پایدار",
+   [
+    3,
+    13
+   ],
+   true
+  ]
+ ],
+ "rn1qkb1r/4pppp/b2p1n2/2pP4/8/2N5/PP2PPPP/R1BQKBNR w KQkq -": [
+  [
+   "e2e4 a6f1 e1f1 g7g6 g1f3 f8g7 g2g3 e8g8 f1g2 b8d7",
+   "گامبی بنکو",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rn1qkb1r/4pppp/b2p1n2/2pP4/4P3/2N5/PP3PPP/R1BQKBNR b KQkq -": [
+  [
+   "a6f1 e1f1 g7g6 g1f3 f8g7 g2g3 e8g8 f1g2 b8d7",
+   "گامبی بنکو",
+   "",
+   "واگذاری پیاده برای ستون‌های نیمه‌باز a و b و ابتکار پایدار",
+   [
+    3,
+    13
+   ],
+   true
+  ]
+ ],
+ "rn1qkb1r/4pppp/3p1n2/2pP4/4P3/2N5/PP3PPP/R1BQKbNR w KQkq -": [
+  [
+   "e1f1 g7g6 g1f3 f8g7 g2g3 e8g8 f1g2 b8d7",
+   "گامبی بنکو",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rn1qkb1r/4pppp/3p1n2/2pP4/4P3/2N5/PP3PPP/R1BQ1KNR b kq -": [
+  [
+   "g7g6 g1f3 f8g7 g2g3 e8g8 f1g2 b8d7",
+   "گامبی بنکو",
+   "",
+   "واگذاری پیاده برای ستون‌های نیمه‌باز a و b و ابتکار پایدار",
+   [
+    3,
+    13
+   ],
+   true
+  ]
+ ],
+ "rn1qkb1r/4pp1p/3p1np1/2pP4/4P3/2N5/PP3PPP/R1BQ1KNR w kq -": [
+  [
+   "g1f3 f8g7 g2g3 e8g8 f1g2 b8d7",
+   "گامبی بنکو",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rn1qkb1r/4pp1p/3p1np1/2pP4/4P3/2N2N2/PP3PPP/R1BQ1K1R b kq -": [
+  [
+   "f8g7 g2g3 e8g8 f1g2 b8d7",
+   "گامبی بنکو",
+   "",
+   "واگذاری پیاده برای ستون‌های نیمه‌باز a و b و ابتکار پایدار",
+   [
+    3,
+    13
+   ],
+   true
+  ]
+ ],
+ "rn1qk2r/4ppbp/3p1np1/2pP4/4P3/2N2N2/PP3PPP/R1BQ1K1R w kq -": [
+  [
+   "g2g3 e8g8 f1g2 b8d7",
+   "گامبی بنکو",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rn1qk2r/4ppbp/3p1np1/2pP4/4P3/2N2NP1/PP3P1P/R1BQ1K1R b kq -": [
+  [
+   "e8g8 f1g2 b8d7",
+   "گامبی بنکو",
+   "",
+   "واگذاری پیاده برای ستون‌های نیمه‌باز a و b و ابتکار پایدار",
+   [
+    3,
+    13
+   ],
+   true
+  ]
+ ],
+ "rn1q1rk1/4ppbp/3p1np1/2pP4/4P3/2N2NP1/PP3P1P/R1BQ1K1R w - -": [
+  [
+   "f1g2 b8d7",
+   "گامبی بنکو",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rn1q1rk1/4ppbp/3p1np1/2pP4/4P3/2N2NP1/PP3PKP/R1BQ3R b - -": [
+  [
+   "b8d7",
+   "گامبی بنکو",
+   "",
+   "واگذاری پیاده برای ستون‌های نیمه‌باز a و b و ابتکار پایدار",
+   [
+    3,
+    13
+   ],
+   true
+  ]
+ ],
+ "rnbqk2r/ppp1ppbp/3p1np1/8/2PPP3/2N2N2/PP3PPP/R1BQKB1R b KQkq -": [
+  [
+   "e8g8 f1e2 e7e5 e1g1 b8c6 d4d5 c6e7 f3e1 f6d7 c1e3 f7f5 f2f3 f5f4 e3f2 g6g5",
+   "هندی شاه · مار دل پلاتا",
+   "",
+   "طوفان پیاده‌ای f5–f4–g5 و قربانی روی جناح شاه سفید",
+   [
+    8,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbq1rk1/ppp1ppbp/3p1np1/8/2PPP3/2N2N2/PP3PPP/R1BQKB1R w KQ -": [
+  [
+   "f1e2 e7e5 e1g1 b8c6 d4d5 c6e7 f3e1 f6d7 c1e3 f7f5 f2f3 f5f4 e3f2 g6g5",
+   "هندی شاه · مار دل پلاتا",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbq1rk1/ppp1ppbp/3p1np1/8/2PPP3/2N2N2/PP2BPPP/R1BQK2R b KQ -": [
+  [
+   "e7e5 e1g1 b8c6 d4d5 c6e7 f3e1 f6d7 c1e3 f7f5 f2f3 f5f4 e3f2 g6g5",
+   "هندی شاه · مار دل پلاتا",
+   "",
+   "طوفان پیاده‌ای f5–f4–g5 و قربانی روی جناح شاه سفید",
+   [
+    8,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbq1rk1/ppp2pbp/3p1np1/4p3/2PPP3/2N2N2/PP2BPPP/R1BQK2R w KQ -": [
+  [
+   "e1g1 b8c6 d4d5 c6e7 f3e1 f6d7 c1e3 f7f5 f2f3 f5f4 e3f2 g6g5",
+   "هندی شاه · مار دل پلاتا",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "rnbq1rk1/ppp2pbp/3p1np1/4p3/2PPP3/2N2N2/PP2BPPP/R1BQ1RK1 b - -": [
+  [
+   "b8c6 d4d5 c6e7 f3e1 f6d7 c1e3 f7f5 f2f3 f5f4 e3f2 g6g5",
+   "هندی شاه · مار دل پلاتا",
+   "",
+   "طوفان پیاده‌ای f5–f4–g5 و قربانی روی جناح شاه سفید",
+   [
+    8,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bq1rk1/ppp2pbp/2np1np1/4p3/2PPP3/2N2N2/PP2BPPP/R1BQ1RK1 w - -": [
+  [
+   "d4d5 c6e7 f3e1 f6d7 c1e3 f7f5 f2f3 f5f4 e3f2 g6g5",
+   "هندی شاه · مار دل پلاتا",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bq1rk1/ppp2pbp/2np1np1/3Pp3/2P1P3/2N2N2/PP2BPPP/R1BQ1RK1 b - -": [
+  [
+   "c6e7 f3e1 f6d7 c1e3 f7f5 f2f3 f5f4 e3f2 g6g5",
+   "هندی شاه · مار دل پلاتا",
+   "",
+   "طوفان پیاده‌ای f5–f4–g5 و قربانی روی جناح شاه سفید",
+   [
+    8,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bq1rk1/ppp1npbp/3p1np1/3Pp3/2P1P3/2N2N2/PP2BPPP/R1BQ1RK1 w - -": [
+  [
+   "f3e1 f6d7 c1e3 f7f5 f2f3 f5f4 e3f2 g6g5",
+   "هندی شاه · مار دل پلاتا",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bq1rk1/ppp1npbp/3p1np1/3Pp3/2P1P3/2N5/PP2BPPP/R1BQNRK1 b - -": [
+  [
+   "f6d7 c1e3 f7f5 f2f3 f5f4 e3f2 g6g5",
+   "هندی شاه · مار دل پلاتا",
+   "",
+   "طوفان پیاده‌ای f5–f4–g5 و قربانی روی جناح شاه سفید",
+   [
+    8,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bq1rk1/pppnnpbp/3p2p1/3Pp3/2P1P3/2N5/PP2BPPP/R1BQNRK1 w - -": [
+  [
+   "c1e3 f7f5 f2f3 f5f4 e3f2 g6g5",
+   "هندی شاه · مار دل پلاتا",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bq1rk1/pppnnpbp/3p2p1/3Pp3/2P1P3/2N1B3/PP2BPPP/R2QNRK1 b - -": [
+  [
+   "f7f5 f2f3 f5f4 e3f2 g6g5",
+   "هندی شاه · مار دل پلاتا",
+   "",
+   "طوفان پیاده‌ای f5–f4–g5 و قربانی روی جناح شاه سفید",
+   [
+    8,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bq1rk1/pppnn1bp/3p2p1/3Ppp2/2P1P3/2N1B3/PP2BPPP/R2QNRK1 w - -": [
+  [
+   "f2f3 f5f4 e3f2 g6g5",
+   "هندی شاه · مار دل پلاتا",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bq1rk1/pppnn1bp/3p2p1/3Ppp2/2P1P3/2N1BP2/PP2B1PP/R2QNRK1 b - -": [
+  [
+   "f5f4 e3f2 g6g5",
+   "هندی شاه · مار دل پلاتا",
+   "",
+   "طوفان پیاده‌ای f5–f4–g5 و قربانی روی جناح شاه سفید",
+   [
+    8,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bq1rk1/pppnn1bp/3p2p1/3Pp3/2P1Pp2/2N1BP2/PP2B1PP/R2QNRK1 w - -": [
+  [
+   "e3f2 g6g5",
+   "هندی شاه · مار دل پلاتا",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bq1rk1/pppnn1bp/3p2p1/3Pp3/2P1Pp2/2N2P2/PP2BBPP/R2QNRK1 b - -": [
+  [
+   "g6g5",
+   "هندی شاه · مار دل پلاتا",
+   "",
+   "طوفان پیاده‌ای f5–f4–g5 و قربانی روی جناح شاه سفید",
+   [
+    8,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bqk2r/1pppbppp/p1n2n2/4p3/B3P3/5N2/PPPP1PPP/RNBQ1RK1 w kq -": [
+  [
+   "f1e1 b7b5 a4b3 e8g8 c2c3 d7d5 e4d5 f6d5 f3e5 c6e5 e1e5 c7c6 d2d4 e7d6 e5e1 d8h4 g2g3 h4h3",
+   "حملهٔ مارشال · اسپانیایی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bqk2r/1pppbppp/p1n2n2/4p3/B3P3/5N2/PPPP1PPP/RNBQR1K1 b kq -": [
+  [
+   "b7b5 a4b3 e8g8 c2c3 d7d5 e4d5 f6d5 f3e5 c6e5 e1e5 c7c6 d2d4 e7d6 e5e1 d8h4 g2g3 h4h3",
+   "حملهٔ مارشال · اسپانیایی",
+   "",
+   "قربانی پیادهٔ d5 برای حملهٔ سهمگین به شاه سفید",
+   [
+    8,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bqk2r/2ppbppp/p1n2n2/1p2p3/B3P3/5N2/PPPP1PPP/RNBQR1K1 w kq -": [
+  [
+   "a4b3 e8g8 c2c3 d7d5 e4d5 f6d5 f3e5 c6e5 e1e5 c7c6 d2d4 e7d6 e5e1 d8h4 g2g3 h4h3",
+   "حملهٔ مارشال · اسپانیایی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bqk2r/2ppbppp/p1n2n2/1p2p3/4P3/1B3N2/PPPP1PPP/RNBQR1K1 b kq -": [
+  [
+   "e8g8 c2c3 d7d5 e4d5 f6d5 f3e5 c6e5 e1e5 c7c6 d2d4 e7d6 e5e1 d8h4 g2g3 h4h3",
+   "حملهٔ مارشال · اسپانیایی",
+   "",
+   "قربانی پیادهٔ d5 برای حملهٔ سهمگین به شاه سفید",
+   [
+    8,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bq1rk1/2ppbppp/p1n2n2/1p2p3/4P3/1B3N2/PPPP1PPP/RNBQR1K1 w - -": [
+  [
+   "c2c3 d7d5 e4d5 f6d5 f3e5 c6e5 e1e5 c7c6 d2d4 e7d6 e5e1 d8h4 g2g3 h4h3",
+   "حملهٔ مارشال · اسپانیایی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bq1rk1/2ppbppp/p1n2n2/1p2p3/4P3/1BP2N2/PP1P1PPP/RNBQR1K1 b - -": [
+  [
+   "d7d5 e4d5 f6d5 f3e5 c6e5 e1e5 c7c6 d2d4 e7d6 e5e1 d8h4 g2g3 h4h3",
+   "حملهٔ مارشال · اسپانیایی",
+   "",
+   "قربانی پیادهٔ d5 برای حملهٔ سهمگین به شاه سفید",
+   [
+    8,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bq1rk1/2p1bppp/p1n2n2/1p1pp3/4P3/1BP2N2/PP1P1PPP/RNBQR1K1 w - -": [
+  [
+   "e4d5 f6d5 f3e5 c6e5 e1e5 c7c6 d2d4 e7d6 e5e1 d8h4 g2g3 h4h3",
+   "حملهٔ مارشال · اسپانیایی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bq1rk1/2p1bppp/p1n2n2/1p1Pp3/8/1BP2N2/PP1P1PPP/RNBQR1K1 b - -": [
+  [
+   "f6d5 f3e5 c6e5 e1e5 c7c6 d2d4 e7d6 e5e1 d8h4 g2g3 h4h3",
+   "حملهٔ مارشال · اسپانیایی",
+   "",
+   "قربانی پیادهٔ d5 برای حملهٔ سهمگین به شاه سفید",
+   [
+    8,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bq1rk1/2p1bppp/p1n5/1p1np3/8/1BP2N2/PP1P1PPP/RNBQR1K1 w - -": [
+  [
+   "f3e5 c6e5 e1e5 c7c6 d2d4 e7d6 e5e1 d8h4 g2g3 h4h3",
+   "حملهٔ مارشال · اسپانیایی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bq1rk1/2p1bppp/p1n5/1p1nN3/8/1BP5/PP1P1PPP/RNBQR1K1 b - -": [
+  [
+   "c6e5 e1e5 c7c6 d2d4 e7d6 e5e1 d8h4 g2g3 h4h3",
+   "حملهٔ مارشال · اسپانیایی",
+   "",
+   "قربانی پیادهٔ d5 برای حملهٔ سهمگین به شاه سفید",
+   [
+    8,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bq1rk1/2p1bppp/p7/1p1nn3/8/1BP5/PP1P1PPP/RNBQR1K1 w - -": [
+  [
+   "e1e5 c7c6 d2d4 e7d6 e5e1 d8h4 g2g3 h4h3",
+   "حملهٔ مارشال · اسپانیایی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bq1rk1/2p1bppp/p7/1p1nR3/8/1BP5/PP1P1PPP/RNBQ2K1 b - -": [
+  [
+   "c7c6 d2d4 e7d6 e5e1 d8h4 g2g3 h4h3",
+   "حملهٔ مارشال · اسپانیایی",
+   "",
+   "قربانی پیادهٔ d5 برای حملهٔ سهمگین به شاه سفید",
+   [
+    8,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bq1rk1/4bppp/p1p5/1p1nR3/8/1BP5/PP1P1PPP/RNBQ2K1 w - -": [
+  [
+   "d2d4 e7d6 e5e1 d8h4 g2g3 h4h3",
+   "حملهٔ مارشال · اسپانیایی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bq1rk1/4bppp/p1p5/1p1nR3/3P4/1BP5/PP3PPP/RNBQ2K1 b - -": [
+  [
+   "e7d6 e5e1 d8h4 g2g3 h4h3",
+   "حملهٔ مارشال · اسپانیایی",
+   "",
+   "قربانی پیادهٔ d5 برای حملهٔ سهمگین به شاه سفید",
+   [
+    8,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bq1rk1/5ppp/p1pb4/1p1nR3/3P4/1BP5/PP3PPP/RNBQ2K1 w - -": [
+  [
+   "e5e1 d8h4 g2g3 h4h3",
+   "حملهٔ مارشال · اسپانیایی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bq1rk1/5ppp/p1pb4/1p1n4/3P4/1BP5/PP3PPP/RNBQR1K1 b - -": [
+  [
+   "d8h4 g2g3 h4h3",
+   "حملهٔ مارشال · اسپانیایی",
+   "",
+   "قربانی پیادهٔ d5 برای حملهٔ سهمگین به شاه سفید",
+   [
+    8,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1b2rk1/5ppp/p1pb4/1p1n4/3P3q/1BP5/PP3PPP/RNBQR1K1 w - -": [
+  [
+   "g2g3 h4h3",
+   "حملهٔ مارشال · اسپانیایی",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1b2rk1/5ppp/p1pb4/1p1n4/3P3q/1BP3P1/PP3P1P/RNBQR1K1 b - -": [
+  [
+   "h4h3",
+   "حملهٔ مارشال · اسپانیایی",
+   "",
+   "قربانی پیادهٔ d5 برای حملهٔ سهمگین به شاه سفید",
+   [
+    8,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bqk2r/ppp2ppp/2p2n2/2b5/4P3/3P4/PPP2PPP/RNBQKB1R w KQkq -": [
+  [
+   "f1e2 h7h5 c2c3 f6g4 d3d4 d8h4 g2g3 h4f6 f2f3 h5h4",
+   "گامبی استافورد",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bqk2r/ppp2ppp/2p2n2/2b5/4P3/3P4/PPP1BPPP/RNBQK2R b KQkq -": [
+  [
+   "h7h5 c2c3 f6g4 d3d4 d8h4 g2g3 h4f6 f2f3 h5h4",
+   "گامبی استافورد",
+   "",
+   "رهاسازی پیاده برای خطوط باز و حملهٔ زودهنگام به شاه سفید",
+   [
+    3,
+    12
+   ],
+   false
+  ]
+ ],
+ "r1bqk2r/ppp2pp1/2p2n2/2b4p/4P3/3P4/PPP1BPPP/RNBQK2R w KQkq -": [
+  [
+   "c2c3 f6g4 d3d4 d8h4 g2g3 h4f6 f2f3 h5h4",
+   "گامبی استافورد",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bqk2r/ppp2pp1/2p2n2/2b4p/4P3/2PP4/PP2BPPP/RNBQK2R b KQkq -": [
+  [
+   "f6g4 d3d4 d8h4 g2g3 h4f6 f2f3 h5h4",
+   "گامبی استافورد",
+   "",
+   "رهاسازی پیاده برای خطوط باز و حملهٔ زودهنگام به شاه سفید",
+   [
+    3,
+    12
+   ],
+   true
+  ]
+ ],
+ "r1bqk2r/ppp2pp1/2p5/2b4p/4P1n1/2PP4/PP2BPPP/RNBQK2R w KQkq -": [
+  [
+   "d3d4 d8h4 g2g3 h4f6 f2f3 h5h4",
+   "گامبی استافورد",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1bqk2r/ppp2pp1/2p5/2b4p/3PP1n1/2P5/PP2BPPP/RNBQK2R b KQkq -": [
+  [
+   "d8h4 g2g3 h4f6 f2f3 h5h4",
+   "گامبی استافورد",
+   "",
+   "رهاسازی پیاده برای خطوط باز و حملهٔ زودهنگام به شاه سفید",
+   [
+    3,
+    12
+   ],
+   false
+  ]
+ ],
+ "r1b1k2r/ppp2pp1/2p5/2b4p/3PP1nq/2P5/PP2BPPP/RNBQK2R w KQkq -": [
+  [
+   "g2g3 h4f6 f2f3 h5h4",
+   "گامبی استافورد",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1b1k2r/ppp2pp1/2p5/2b4p/3PP1nq/2P3P1/PP2BP1P/RNBQK2R b KQkq -": [
+  [
+   "h4f6 f2f3 h5h4",
+   "گامبی استافورد",
+   "",
+   "رهاسازی پیاده برای خطوط باز و حملهٔ زودهنگام به شاه سفید",
+   [
+    3,
+    12
+   ],
+   true
+  ]
+ ],
+ "r1b1k2r/ppp2pp1/2p2q2/2b4p/3PP1n1/2P3P1/PP2BP1P/RNBQK2R w KQkq -": [
+  [
+   "f2f3 h5h4",
+   "گامبی استافورد",
+   "",
+   "",
+   [
+    6,
+    14
+   ],
+   true
+  ]
+ ],
+ "r1b1k2r/ppp2pp1/2p2q2/2b4p/3PP1n1/2P2PP1/PP2B2P/RNBQK2R b KQkq -": [
+  [
+   "h5h4",
+   "گامبی استافورد",
+   "",
+   "رهاسازی پیاده برای خطوط باز و حملهٔ زودهنگام به شاه سفید",
+   [
+    3,
+    12
+   ],
+   true
   ]
  ]
 }

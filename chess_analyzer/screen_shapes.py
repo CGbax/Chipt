@@ -64,6 +64,7 @@ def _probes(blur):
 class ShapeHint:
     """A per-board search hint, discarded with the tracker."""
     style: int | None = None
+    blur: bool = False
     alternatives: dict[int, tuple[chess.Piece, ...]] | None = None
     runner_up: tuple[int, chess.Piece] | None = None
 
@@ -90,8 +91,10 @@ def read_shapes(crop, *, hint=None):
     # repeating high-frequency pattern before interpreting empty squares.
     mono = crop.convert("L").resize((256, 256), Image.Resampling.BILINEAR)
     rows = np.asarray(mono, dtype=np.int16).reshape(8, 32, 8, 32)
-    variation = np.abs(np.diff(rows[:, 3:-3, :, 3:-3], axis=1)).mean(axis=(1, 3))
-    if np.count_nonzero(variation > 25) >= 20:
+    v_var = np.abs(np.diff(rows[:, 3:-3, :, 3:-3], axis=1)).mean(axis=(1, 3))
+    h_var = np.abs(np.diff(rows[:, 3:-3, :, 3:-3], axis=3)).mean(axis=(1, 3))
+    variation = np.maximum(v_var, h_var)
+    if np.count_nonzero(variation > 16) >= 18:
         smooth = _recognize(mono, blur=True, hint=hint)
         if smooth:
             return smooth
@@ -154,7 +157,7 @@ def _recognize(crop, *, blur, prior=None, hint=None):
     # A locked board usually keeps the same theme. Allow the shortcut only
     # when every piece is a close, well-separated match. A theme change or
     # noisy frame goes through the independent full search below.
-    if hint is not None and hint.style is not None and len(occupied) <= 32:
+    if hint is not None and hint.style is not None and hint.blur == blur and len(occupied) <= 32:
         style = hint.style
         scores = costs(vectors[occupied], profiles[style:style + 1])[:, 0]
         order = np.argsort(scores, axis=1)
@@ -190,13 +193,13 @@ def _recognize(crop, *, blur, prior=None, hint=None):
             texture &= ~np.isin(occupied, prior)
         occupied, group = occupied[~texture], group[~texture]
         # Close designs may agree on pawns but disagree on a single major piece.
-        for other in np.flatnonzero(fit <= fit[best] + .02):
+        for other in np.flatnonzero(fit <= fit[best] + .018):
             alt = d[~texture, other]
-            if other == best or alt.min(axis=1).max() > .60:
+            if other == best or alt.min(axis=1).max() > .56:
                 continue
             runner_up = np.partition(alt, 1, axis=1)[:, 1]
             conflict = alt.argmin(axis=1) != group.argmin(axis=1)
-            if np.any(conflict & (runner_up - alt.min(axis=1) > .065)):
+            if np.any(conflict & (runner_up - alt.min(axis=1) > .085)):
                 return {} if blur else _recognize(crop, blur=True, prior=possible, hint=hint)
     if prior is not None and not np.isin(prior, occupied).all():
         return {}
@@ -207,18 +210,22 @@ def _recognize(crop, *, blur, prior=None, hint=None):
     ambiguous = (second - first) < np.maximum(.065, .18 * first)
     if first.max() > .60 or ambiguous.any() or len(occupied) > 32:
         if blur:
-            return {}
+            # Unfamiliar piece design (high median error): return None so starting-board learning can calibrate.
+            return None if fit[best] > .45 else {}
         smooth = _recognize(crop, blur=True, prior=possible, hint=hint)
-        if not smooth and hint is not None and fit[best] < .35:
+        if not smooth and hint is not None and fit[best] < .38:
             hint.alternatives = _close_choices(occupied, group, first, ambiguous)
             if hint.alternatives:
                 return {}
-        return smooth
+        if smooth is None and fit[best] > .45:
+            return None
+        return smooth or {}
     pieces = {int(sq): LABELS[idx] for sq, idx in zip(occupied, order[:, 0])}
     if not plausible_material(pieces):
         return {}
     if hint is not None:
         hint.style = int(shortlist[best])
+        hint.blur = blur
         # Preserve one borderline alternative for a later movement check.
         # A visual runner-up alone never authorizes a correction.
         close = np.flatnonzero((second - first < .12) & (first < .46))

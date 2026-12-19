@@ -240,9 +240,9 @@ def _king_heat(board, move, after, offers, desperado):
     if board.is_capture(move):
         cap_sq = move.to_square
         if board.piece_type_at(cap_sq) == chess.PAWN and (chess.BB_SQUARES[cap_sq] & wing):
-            heat += 1.35
+            heat += 1.55
         elif chess.square_distance(cap_sq, ek) <= 2:
-            heat += 0.9
+            heat += 1.05
 
     attackers, defenders, spectators, exposure = _king_zone_balance(board, after, mover)
     heat += min(2.4, attackers * 0.45)

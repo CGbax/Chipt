@@ -92,16 +92,20 @@ def _checkerboard(smooth_pixels, box, *, corners=False):
     even = np.median(colors[parity], axis=0)
     odd = np.median(colors[~parity], axis=0)
     contrast = float(np.max(np.abs(even - odd)))
-    if contrast < 9.0:
+    if contrast < 5.5:
         return 0
     expected = np.where(parity[:, :, None], even, odd)
     other = np.where(parity[:, :, None], odd, even)
     distance = np.max(np.abs(colors - expected), axis=2)
     alternate = np.max(np.abs(colors - other), axis=2)
-    good = (distance < alternate - 2.0) & (distance < max(11.0, contrast * .56))
+    margin = 1.5 if contrast < 9.0 else 2.0
+    good = (distance < alternate - margin) & (distance < max(11.0 if contrast >= 9.0 else 7.5, contrast * .56))
     if any(int(np.sum(edge)) < 5 for edge in (good[0], good[-1], good[:, 0], good[:, -1])):
         return 0
-    return int(np.sum(good))
+    total = int(np.sum(good))
+    if contrast < 9.0 and total < 50:
+        return 0
+    return total
 
 
 def _match_runs(x_runs, y_runs, verify_pixels, *, corners=False):
@@ -146,14 +150,22 @@ def _find_at_scale(image, limit):
         _axis_runs(smooth.swapaxes(0, 1), span=6, nms_radius=5, row_step=4),
         smooth,
     )
-    # Strong wood grain and diagonal patterns break up individual edges.
+    # Strong wood grain, B&W hatching and diagonal patterns break up individual edges.
     # Average them out and sample nearer the corners, clear of large icons.
     if not candidates:
         wide = np.asarray(sample.filter(ImageFilter.GaussianBlur(4.5)), dtype=np.float32)
+        wx = _axis_runs(wide, span=8, nms_radius=7, row_step=3, min_contrast=5.5)
+        wy = _axis_runs(wide.swapaxes(0, 1), span=8, nms_radius=7, row_step=3, min_contrast=5.5)
+        candidates = _match_runs(wx, wy, smooth, corners=True)
+        if not candidates:
+            candidates = _match_runs(wx, wy, wide, corners=True)
+    # Subtle B&W / WorldChess minimalist boards with thin grid lines or low gray contrast.
+    if not candidates:
+        mid_blur = np.asarray(sample.filter(ImageFilter.GaussianBlur(2.2)), dtype=np.float32)
         candidates = _match_runs(
-            _axis_runs(wide, span=8, nms_radius=7, row_step=3, min_contrast=7),
-            _axis_runs(wide.swapaxes(0, 1), span=8, nms_radius=7, row_step=3, min_contrast=7),
-            smooth, corners=True,
+            _axis_runs(mid_blur, span=5, nms_radius=5, row_step=3, min_contrast=5.5),
+            _axis_runs(mid_blur.swapaxes(0, 1), span=5, nms_radius=5, row_step=3, min_contrast=5.5),
+            mid_blur, corners=True,
         )
     # Fallback pass for tiny sharp boards where tile size is small.
     if not candidates:
@@ -203,11 +215,12 @@ def _grid_edges(pixels, start, end, cross_start, cross_end):
     # Compensate for a single-pixel line drawn on a boundary.
     step = np.linalg.norm(np.diff(signal, axis=1), axis=2)
     peak = step.max(axis=1)
-    if np.count_nonzero(peak >= 9) < 5:
+    min_edge = 9.0 if np.count_nonzero(peak >= 9) >= 5 else 6.0
+    if np.count_nonzero(peak >= min_edge) < 5:
         return None
     points = []
     for i, row in enumerate(step):
-        indices = np.flatnonzero(row >= max(9, peak[i] * .75))
+        indices = np.flatnonzero(row >= max(min_edge, peak[i] * .75))
         if not len(indices) or np.ptp(indices) > 3:
             continue
         # A dark grid line spans both adjoining squares. Its centre is
@@ -224,7 +237,7 @@ def _grid_edges(pixels, start, end, cross_start, cross_end):
         means = csum[:, width:] - csum[:, :-width]
         response = np.linalg.norm(means[:, width:] - means[:, :-width], axis=-1) / width
         points = [(i + 1, xs[i, 0] + int(line.argmax()) + width + 1)
-                  for i, line in enumerate(response) if line.max() > 15]
+                  for i, line in enumerate(response) if line.max() > 10]
         if len(points) < 5:
             return None
     pitch = np.median([(b - a) / (j - i) for n, (i, a) in enumerate(points) for j, b in points[n + 1:]])

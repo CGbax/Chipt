@@ -174,12 +174,21 @@ function lastMoveGrade(last) {
   return last?.status === "preview" ? { ...grade, name: `${grade.name} · اولیه` } : grade;
 }
 
+function lastDestination(last) {
+  if (!last?.uci) return undefined;
+  if (last.san?.startsWith("O-O")) {
+    const rank = last.color === "white" ? "1" : "8";
+    return (last.san.startsWith("O-O-O") ? "c" : "g") + rank;
+  }
+  return last.uci.slice(2, 4);
+}
+
 function renderBoard() {
   const allowed = (state?.legal_moves ?? []).filter((move) => move.slice(0, 2) === selectedSquare);
   const targets = new Set(allowed.map((move) => move.slice(2, 4)));
   const last = state?.last_move;
   const source = last?.uci.slice(0, 2);
-  const destination = last?.uci.slice(2, 4);
+  const destination = lastDestination(last);
   const grade = lastMoveGrade(last);
   let badgeTile = null;
   squares.forEach(({ tile, piece, rankMark, fileMark }, index) => {
@@ -262,7 +271,7 @@ function renderArrows() {
   arrowSignature = signature;
   arrows.replaceChildren();
   if (played) {
-    drawArrow(center(played.uci.slice(0, 2)), center(played.uci.slice(2, 4)),
+    drawArrow(center(played.uci.slice(0, 2)), center(lastDestination(played)),
       grades[played.grade].arrow, { dashed: true });
   }
   marks.sort((first, second) => Number(first.prominent) - Number(second.prominent));
