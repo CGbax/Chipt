@@ -224,7 +224,16 @@ def verify_sacrifice(engine, board, control, line, offers, cancelled, *, seconds
     score = join_line(board, line, 1, defense).score
     if depth < 13:
         return None, False
-    if not plan_quality(board, control.score.pov(board.turn), score.pov(board.turn), offer=True):
+    # When verifying the #1 move itself, compare its refined acceptance score
+    # against the best genuine alternative (rival) rather than its own older depth.
+    ref_control = control
+    if control.move == line.move:
+        if rival is not None and rival.move != line.move:
+            ref_pov = max(score.pov(board.turn), rival.score.pov(board.turn))
+            ref_control = replace(control, score=chess.engine.PovScore(ref_pov, board.turn))
+        else:
+            ref_control = replace(control, score=score)
+    if not plan_quality(board, ref_control.score.pov(board.turn), score.pov(board.turn), offer=True):
         return None, defense.depth + 1 >= line.depth
     take = defense.move
     taken = after.copy(stack=False)
@@ -234,7 +243,7 @@ def verify_sacrifice(engine, board, control, line, offers, cancelled, *, seconds
     piece = chess.PAWN if after.is_en_passant(take) else after.piece_type_at(take.to_square)
     detail = after.san(take)
     evidence = None if piece == chess.PAWN else SacrificeEvidence(piece, detail, cost)
-    brilliant = (review_accepted_sacrifice(board, control, line, defense, cost, lasting_offer=True)
+    brilliant = (review_accepted_sacrifice(board, ref_control, line, defense, cost, lasting_offer=True)
                  if evidence and board.legal_moves.count() > 1 else None)
     observed = after.copy(stack=False)
     initial = material(board, board.turn)
@@ -303,15 +312,21 @@ def verify_sacrifice(engine, board, control, line, offers, cancelled, *, seconds
         and control.score.pov(board.turn) <= chess.engine.Cp(35)
         and root_value.wdl(ply=board.ply()).expectation() >= .48
     )
+    stripped_castling = board.has_castling_rights(after.turn) and not observed.has_castling_rights(after.turn)
+    dynamic_king_sac = (evidence and cost >= min_cost and lasting >= min_cost and initial < 300
+                        and (reliable or (depth >= 13 and defense.depth >= 15))
+                        and bool(checks) and (stripped_castling or king_moved)
+                        and root_value >= chess.engine.Cp(50) and not acceptance_gives_check)
     short_combo = (evidence and cost >= min_cost and lasting >= min_cost and board.legal_moves.count() > 1
-                   and (temporary_combo or (not (winning_material and initial >= 300) or winning_mate)
+                   and (temporary_combo or dynamic_king_sac
+                        or (not (winning_material and initial >= 300) or winning_mate)
                         and reliable and (len(checks) >= 2 or winning_mate) and (payoff or sustained_edge)
                         and (root_value >= chess.engine.Cp(0) or balanced_indirect_offer)))
     surprise, reversal = (0, "")
     if measure_reversal and evidence and (brilliant or short_combo or winning_material):
         assessed = replace(line, score=score, depth=depth)
         surprise, reversal = _measure_depth_reversal(engine, board, control, assessed, cancelled, rival=rival)
-    deep_gap = control.score.pov(board.turn).score(mate_score=10000) - score.pov(board.turn).score(mate_score=10000)
+    deep_gap = ref_control.score.pov(board.turn).score(mate_score=10000) - score.pov(board.turn).score(mate_score=10000)
     if acceptance_gives_check and not (winning_mate or deep_gap <= 80 and (brilliant or short_combo or reversal)):
         return None, True
     winning_offer = (winning_material and (winning_mate or len(checks) >= 2 or pressure >= 2 or bool(reversal))
@@ -334,7 +349,7 @@ def verify_sacrifice(engine, board, control, line, offers, cancelled, *, seconds
     if brilliant:
         review = replace(brilliant, score=score, reason=reason)
     else:
-        ordinary = drop_special_grade(review_played_move(board, control, line))
+        ordinary = drop_special_grade(review_played_move(board, ref_control, line))
         review = replace(ordinary, label="Brilliant" if short_combo else ordinary.label,
                          score=score, pv=pv, depth=depth, reason=reason, sacrifice=evidence)
     if review.label in ("Mistake", "Blunder") or review.label == "Inaccuracy" and not (winning_mate or reversal):

@@ -677,7 +677,7 @@ class AnalyzerApp(AnalysisSession):
     def _poll(self):
         if not self.closing:
             self.poll()
-            self.window.after(16 if self.screen_sync and self.screen_sync.active else 35, self._poll)
+            self.window.after(30 if self.screen_sync and self.screen_sync.active else 40, self._poll)
 
     def _request_brilliant(self):
         if self.api_result.status in BRILLIANT_BUSY:

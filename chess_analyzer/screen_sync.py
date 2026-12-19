@@ -27,9 +27,10 @@ MARGIN = 2
 PIXELS = (CELL - 2 * MARGIN) ** 2
 EMPTY = bytes(PIXELS)
 CHANGE = 0.043
-SCAN_INTERVAL = 0.055
-CONFIRM_INTERVAL = 0.035
-SEARCH_INTERVAL = 0.25
+SCAN_INTERVAL = 0.095
+IDLE_SCAN_INTERVAL = 0.16
+CONFIRM_INTERVAL = 0.055
+SEARCH_INTERVAL = 0.30
 PROMOTIONS = (chess.QUEEN, chess.ROOK, chess.BISHOP, chess.KNIGHT)
 LOGGER = logging.getLogger(__name__)
 
@@ -432,6 +433,17 @@ class BoardTracker:
         self.last_observation = None
         self._ref_vectors = None
         self._live_vectors = defaultdict(list)
+        self._thumb = None
+
+    def __deepcopy__(self, memo):
+        cloned = copy(self)
+        memo[id(self)] = cloned
+        cloned.templates = defaultdict(list, {k: list(v) for k, v in self.templates.items()})
+        cloned._live_vectors = defaultdict(list, {k: list(v) for k, v in self._live_vectors.items()})
+        cloned._hint = deepcopy(self._hint, memo)
+        if isinstance(self.reference, dict):
+            cloned.reference = dict(self.reference)
+        return cloned
 
     @property
     def choices(self):
@@ -571,12 +583,18 @@ class BoardTracker:
         self._capture_live_vectors(image, board)
 
     def labels(self, image):
-        # Cache only the last crop's digest and labels. A fresh capture must
-        # still pass the normal second-frame and legal-transition checks.
-        digest = hash((image.mode, image.size, image.tobytes()))
+        thumb = np.asarray(image.convert("L").resize((64, 64), Image.Resampling.NEAREST), dtype=np.int16)
+        is_real = float(thumb.std()) >= 4.0
+        if (is_real and self._thumb is not None and self._labels is not None
+                and float(self._thumb.std()) >= 4.0):
+            diff = np.abs(thumb - self._thumb)
+            if float(diff.reshape(8, 8, 8, 8).mean(axis=(1, 3)).max()) < 1.6 and float(np.percentile(diff, 98)) < 10.0:
+                return self._labels
+        digest = hash((image.mode, image.size, thumb.tobytes() if is_real else image.tobytes()))
         if digest != self._fingerprint:
             self._labels = read_shapes(image, hint=self._hint)
             self._fingerprint = digest
+            self._thumb = thumb
         return self._labels
 
     def _frame(self, image):
@@ -945,6 +963,7 @@ class ScreenSync:
         self.mode = "idle"
         self.message = ""
         self.unmatched = 0
+        self.static_frames = 0
         self.last_san = None
         self.turn_pending = False
 
@@ -989,6 +1008,7 @@ class ScreenSync:
         self.future = self.region = self.tracker = self.pending_position = None
         self._source = self._grid_digest = None
         self.unmatched = 0
+        self.static_frames = 0
         self.last_san = None
         self.turn_pending = False
         self.mode = "idle"
@@ -1072,10 +1092,12 @@ class ScreenSync:
         self.pending_position = None
         self.mode = "watching"
         if not moves:
+            self.static_frames = min(60, self.static_frames + 1)
             self.tracker.pending = None
             self.tracker.pending_frame = None
             self.message = self._ready_message()
             return None
+        self.static_frames = 0
         key = (moves, color)
         prior = self.tracker.pending
         prior_frame = self.tracker.pending_frame
@@ -1307,9 +1329,9 @@ class ScreenSync:
         if excluded:
             search_image = image.copy()
             search_image.paste(0, excluded)
-        # Only reuse geometry for a byte-identical desktop during the
-        # confirmation pass. Still classify the newly captured board.
-        digest = hash((search_image.mode, search_image.size, search_image.tobytes()))
+        small = search_image.resize((min(320, search_image.width), min(180, search_image.height)),
+                                    Image.Resampling.NEAREST)
+        digest = hash((search_image.mode, search_image.size, small.tobytes()))
         same = self.pending_position is not None and digest == self._grid_digest
         self._grid_digest = digest
         grids = [self.pending_position[0]] if same else find_boards(search_image)
@@ -1461,10 +1483,13 @@ class ScreenSync:
                 self.region, self.tracker = state.region, state.tracker
                 self._grid_digest = state._grid_digest
                 self.unmatched, self.pending_position = state.unmatched, state.pending_position
+                self.static_frames = state.static_frames
                 self.last_san, self.turn_pending = state.last_san, state.turn_pending
                 confirming = (self.pending_position is not None
                               or (self.tracker is not None and self.tracker.pending is not None))
+                idle_board = self.mode == "watching" and not confirming and self.static_frames >= 6
                 interval = (CONFIRM_INTERVAL if confirming
+                            else IDLE_SCAN_INTERVAL if idle_board
                             else SCAN_INTERVAL if self.mode == "watching"
                             else SEARCH_INTERVAL)
                 self.next_frame = self.clock() + interval

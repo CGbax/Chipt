@@ -20,6 +20,7 @@ from .coach import MIN_REVIEW_DEPTH, MoveReview, SacrificeEvidence, review_playe
 from .creative_search import complete_frame, searched
 from .engine import AnalysisInterrupted, Candidate, EngineUnavailable
 from .practice import PIECE_VALUES, MoveDemand, Skill, king_flights
+from .sacrifice_motifs import detect_sacrifice_motif
 from .sacrifice_plans import UNDERPROMOTION_COSTS, tactical_acceptances
 
 
@@ -297,18 +298,22 @@ def _tal_candidates(board, intents, baseline, cancelled):
         if max(offers.values()) < 135:
             continue
 
+        motif = getattr(intent, "motif", None) or detect_sacrifice_motif(board, move, after, offers)
+        if board.fullmove_number < 6 and (motif is None or motif.score < 3):
+            continue
         heat = _king_heat(board, move, after, offers, desperado)
         is_exchange, struct_score = _naroditsky_structure(board, move, after, offers, board.turn)
         if desperado:
             if heat < 1.75:
                 continue
-        elif heat < 1.85 and not (is_exchange and struct_score >= 1.8):
+        elif heat < 1.85 and not (is_exchange and struct_score >= 1.8) and not (motif and motif.score >= 3 and heat >= 1.45):
             continue
 
         priority = (
             heat
             + 0.45 * intent.strike
             + 0.35 * struct_score
+            + (0.65 * motif.score if motif else 0.0)
             + (0.25 if desperado else 0.0)
             + (0.3 if move not in baseline_moves else 0.0)
         )
@@ -466,7 +471,7 @@ def search_dark_forest(
     if anchor_pov.is_mate():
         return ()
     anchor_cp = anchor_pov.score(mate_score=10000)
-    if board.fullmove_number < 6 or not (-165 <= anchor_cp <= 320):
+    if board.fullmove_number < 4 or not (-165 <= anchor_cp <= 320):
         return ()
 
     behind = anchor_cp < -50
@@ -545,6 +550,8 @@ def search_dark_forest(
         heat, desperado, offers = meta[move]
         after = board.copy(stack=False)
         after.push(move)
+        intent_obj = intents.get(move)
+        motif = getattr(intent_obj, "motif", None) or detect_sacrifice_motif(board, move, after, offers)
         if after.is_game_over():
             continue
 
@@ -581,12 +588,27 @@ def search_dark_forest(
 
         accept_trap_cp = 0
         accept_move = None
+        any_offer_in_replies = False
         for r in replies:
             if r.move in offers:
+                any_offer_in_replies = True
                 diff = _cp(r.score, mover) - eval_1
                 if diff > accept_trap_cp:
                     accept_trap_cp = diff
                     accept_move = r.move
+        if (not any_offer_in_replies and motif is not None and motif.score >= 3
+                and cliff_1 < 125 and offers and _remaining(sub_deadline) >= 0.40):
+            top_take = max(offers, key=lambda m: offers[m])
+            try:
+                taken_eval = searched(engine, after, (top_take,), 1, min(0.24, _remaining(sub_deadline)),
+                                      cancelled, depth=13)
+                if taken_eval:
+                    diff = _cp(taken_eval[0].score, mover) - eval_1
+                    if diff > accept_trap_cp:
+                        accept_trap_cp = diff
+                        accept_move = top_take
+            except (OSError, EngineUnavailable, chess.engine.EngineError):
+                pass
 
         attackers, defenders, spectators, exposure = _king_zone_balance(board, after, mover)
         king_superiority = max(0.0, float(attackers - defenders)) + (0.75 if spectators >= 2 else 0.0)
@@ -683,6 +705,7 @@ def search_dark_forest(
             + 28.0 * heat
             + 22.0 * king_superiority
             + 24.0 * struct_score
+            + (40.0 * motif.score if motif else 0.0)
             + (65.0 if quiet_defense else 0.0)
             + (45.0 if desperado else 0.0)
             + (115.0 if berserk_fooled else 0.0)
@@ -732,6 +755,8 @@ def search_dark_forest(
             berserk_nominated,
             spectators,
         )
+        if motif and motif.title not in reason:
+            reason = f"{motif.title}: {motif.reason} {reason}"
         # Preserve Stockfish's honest objective grade alongside the practical trap role.
         label = base_review.label
         review = MoveReview(

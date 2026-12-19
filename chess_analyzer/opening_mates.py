@@ -106,6 +106,8 @@ _EXAMPLES = (
     ('bodens-mate', 'مات بودن · قربانی وزیر و جفت فیل ضربدری', 'e4 e5 Nf3 d6 c3 f5 Bc4 Nf6 d4 fxe4 dxe5 exf3 exf6 Qxf6 gxf3 Nc6 f4 Bd7 Be3 O-O-O Nd2 Re8 Qf3 Bf5 O-O-O d5 Bxd5 Qxc3+ bxc3 Ba3#', 27, 'سیاه با …Qxc3+ وزیر را قربانی می\u200cدهد تا قطر a3–c1 باز شود و دو فیل در a3 و f5 شاه سفید را به شیوهٔ بودن مات کنند.', 'دام گشایشی'),
     ('traxler-qf2', 'ضدحملهٔ تراکسلر · قربانی فیل در f2', 'e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 Bc5 Nxf7 Bxf2+ Kxf2 Nxe4+ Kg1 Qh4 Nxh8 Qf2#', 9, 'سیاه در پاسخ به Nxf7 با قربانی درخشان …Bxf2+ شاه سفید را بیرون می‌کشد؛ طمع سفید با Nxh8 بلافاصله به مات …Qf2# می‌رسد.', 'دام گشایشی'),
     ('greek-gift-rh8', 'هدیهٔ یونانی · قربانی فیل h7 و رخ h8', 'e4 e6 d4 d5 Nc3 Nf6 e5 Nfd7 Nf3 Be7 Bd3 O-O h4 f6 Bxh7+ Kxh7 Ng5+ fxg5 hxg5+ Kg8 Rh8+ Kxh8 Qh5+ Kg8 g6 Rf5 Qh7+ Kf8 Qh8#', 14, 'قربانی کلاسیک Bxh7+ و سپس قربانی رخ در h8 حریم شاه سیاه را فرو می‌ریزد تا وزیر در h8 مات بدهد.', 'دام گشایشی'),
+    ('philidor-legal-h3', 'مات لگال با h3 · قربانی وزیر', 'e4 e5 Nf3 Nc6 Bc4 d6 Nc3 Bg4 h3 Bh5 Nxe5 Bxd1 Bxf7+ Ke7 Nd5#', 10, 'سفید با Nxe5 وزیر خود را رها می‌کند تا با دو اسب و فیل شاه سیاه را در مرکز مات کند.', 'دام گشایشی'),
+    ('greek-gift-qh8', 'هدیهٔ یونانی کلاسیک · مات وزیر روی h8', 'e4 e6 d4 d5 Nc3 Nf6 e5 Nfd7 Nf3 Be7 Bd3 O-O Bxh7+ Kxh7 Ng5+ Kg8 Qh5 Re8 Qh7+ Kf8 Qh8#', 12, 'قربانی فیل در h7 و ورود Ng5+ و Qh5 دفاع سیاه را در هم می‌شکند و به مات Qh8# می‌رسد.', 'دام گشایشی'),
 )
 
 _MATERIAL_TRAPS = (
@@ -130,6 +132,8 @@ _MATERIAL_TRAPS = (
     ('fajarowicz-queen', 'گامبی فاجاروویچ · شکار وزیر سفید', 'd4 Nf6 c4 e5 dxe5 Ne4 a3 d6 exd6 Bxd6 g3 Nxf2 Kxf2 Bxg3+ hxg3 Qxd1', 11, 'قربانی دوتایی …Nxf2 و …Bxg3+ شاه سفید را از دفاع وزیر d1 منحرف می\u200cکند و وزیر سفید را شکار می\u200cکند.', 'دام گشایشی'),
     ('scotch-gambit-nxf7', 'گامبی اسکاتلندی · قربانی Nxf7 و Bxf7+', 'e4 e5 Nf3 Nc6 d4 exd4 Bc4 Bc5 Ng5 Nh6 Nxf7 Nxf7 Bxf7+ Kxf7 Qh5+ g6 Qxc5', 8, 'قربانی دوتایی در f7 شاه سیاه را به مرکز می‌کشاند و پس از Qh5+ فیل c5 با برتری موقعیتی پس گرفته می‌شود.', 'دام گشایشی'),
     ('french-milner-barry', 'دفاع فرانسوی · گامبی میلنر–بری', 'e4 e6 d4 d5 e5 c5 c3 Nc6 Nf3 Qb6 Bd3 cxd4 cxd4 Bd7 O-O Nxd4 Nxd4 Qxd4 Nc3 Qxe5 Re1 Qd6 Nb5 Bxb5 Bxb5+', 14, 'سفید پیادهٔ d4 را قربانی می‌دهد تا با گشودن ستون e و کیش Bxb5+ شاه سیاه را در مرکز به دام بیندازد.', 'دام گشایشی'),
+    ('nakhmanson-trap', 'گامبی ناخمانسون · قربانی Nc3 و Bxf7+', 'e4 e5 Nf3 Nc6 Bc4 Nf6 d4 exd4 O-O Nxe4 Nc3 dxc3 Bxf7+ Kxf7 Qd5+ Ke8 Re1 Be7 Rxe4 d6 Bg5', 10, 'پس از قربانی اسب در c3 و فیل در f7، رخ e1 و وزیر d5 شاه سیاه را در مرکز فلج می‌کنند.', 'دام گشایشی'),
+    ('sicilian-dragon-rxc3', 'سیسیلی اژدها · قربانی کیفیت Rxc2', 'e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 g6 Be3 Bg7 f3 O-O Qd2 Nc6 Bc4 Bd7 O-O-O Rc8 Bb3 Ne5 h4 h5 Kb1 Nc4 Bxc4 Rxc4 Nde2 b5 Bh6 Bxh6 Qxh6 b4 Nd5 Nxd5 Rxd5 Rxc2', 25, 'سیاه با قربانی کیفیت در جناح وزیر سپر شاه سفید را می‌شکند و ضدحملهٔ سهمگینی می‌سازد.', 'دام گشایشی'),
 )
 
 

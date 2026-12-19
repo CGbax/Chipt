@@ -453,3 +453,39 @@ class StyleSearchTests(unittest.TestCase):
         cancelled.set()
         with self.assertRaises(AnalysisInterrupted):
             search_plan(BranchEngine(), BranchEngine(), b, (legal,), CHECK_PRESSURE, cancelled)
+
+    def test_geometric_sacrifice_motifs_and_shallow_horizon_survival(self):
+        from chess_analyzer.sacrifice_motifs import detect_sacrifice_motif
+        from chess_analyzer.sacrifice_plans import tactical_acceptances
+        from chess_analyzer.style_search import _survives_shallow_probe
+
+        gg = chess.Board("rnbq1rk1/ppp2ppp/4pn2/3p4/1b1P4/2NBPN2/PPP2PPP/R1BQK2R w KQ - 0 6")
+        gg.remove_piece_at(chess.F6)
+        bxh7 = gg.parse_san("Bxh7+")
+        after = gg.copy()
+        after.push(bxh7)
+        m1 = detect_sacrifice_motif(gg, bxh7, after, tactical_acceptances(gg, bxh7, after))
+        self.assertIsNotNone(m1)
+        self.assertEqual(m1.code, "greek_gift")
+
+        drag = chess.Board("2r2rk1/pp1bppbp/3p1np1/q7/4P3/1BN1BP2/PPPQ2PP/2KR3R b - - 0 13")
+        rxc3 = drag.parse_san("Rxc3")
+        after2 = drag.copy()
+        after2.push(rxc3)
+        m2 = detect_sacrifice_motif(drag, rxc3, after2, tactical_acceptances(drag, rxc3, after2))
+        self.assertIsNotNone(m2)
+        self.assertEqual(m2.code, "exchange_sac")
+
+        fl = chess.Board("r1bqkb1r/ppp2ppp/2n5/3np1N1/2B5/8/PPPP1PPP/RNBQK2R w KQkq - 0 6")
+        nxf7 = fl.parse_san("Nxf7")
+        after3 = fl.copy()
+        after3.push(nxf7)
+        m3 = detect_sacrifice_motif(fl, nxf7, after3, tactical_acceptances(fl, nxf7, after3))
+        self.assertIsNotNone(m3)
+        self.assertEqual(m3.code, "f7_strike")
+
+        ctrl = Candidate(bxh7, chess.engine.PovScore(chess.engine.Cp(40), chess.WHITE), (bxh7,), 12)
+        dip = Candidate(bxh7, chess.engine.PovScore(chess.engine.Cp(-240), chess.WHITE), (bxh7,), 12)
+        self.assertFalse(_survives_shallow_probe(gg, ctrl, dip, motif_score=0))
+        self.assertTrue(_survives_shallow_probe(gg, ctrl, dip, motif_score=3))
+

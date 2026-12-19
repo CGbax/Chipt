@@ -15,6 +15,7 @@ from .initiative_book import BookLine, opening_lines, opening_priority
 from .initiative_features import FeatureExtractor
 from .initiative_model import initiative_scores
 from .practice import MoveDemand, Skill, material, practice_level
+from .sacrifice_motifs import SacrificeMotif, detect_sacrifice_motif
 from .sacrifice_plans import UNDERPROMOTION_COSTS, sacrifice_plan, tactical_acceptances
 from .dark_forest import search_dark_forest
 from .sacrifice_verification import proven_sacrifice_mate, verify_sacrifice
@@ -71,6 +72,7 @@ class _Intent:
     setup: float = 0
     sharp: bool = False
     trade: bool = False
+    motif: SacrificeMotif | None = None
 
 
 def _anchor_cp(board, line):
@@ -87,10 +89,16 @@ def _intentions(board, cancelled, *, anchor_cp=0):
         features = extractor.features(move, anchor_cp=anchor_cp)
         setup, strike, _ = initiative_scores(features)
         after.push(move)
+        offers = tactical_acceptances(board, move, after) if features["direct_offer_magnitude"] else {}
+        motif = detect_sacrifice_motif(board, move, after, offers)
         intentions[move] = _Intent(
-            tactical_acceptances(board, move, after) if features["direct_offer_magnitude"] else {},
-            strike, after.is_check(), setup, any(features[name] > 0 for name in _STRIKE_SIGNALS),
+            offers,
+            strike + (0.45 * motif.score if motif else 0.0),
+            after.is_check(),
+            setup + (0.20 * motif.score if motif else 0.0),
+            any(features[name] > 0 for name in _STRIKE_SIGNALS) or (motif is not None and motif.score >= 3),
             bool(features["anti_queen_trade"] or features["anti_sterile_trade"]),
+            motif,
         )
         after.pop()
     return intentions
@@ -98,7 +106,9 @@ def _intentions(board, cancelled, *, anchor_cp=0):
 
 def _direct_moves(intents):
     return tuple(sorted((move for move, intent in intents.items() if intent.offers or move.promotion in UNDERPROMOTION_COSTS),
-                        key=lambda move: (move.promotion in UNDERPROMOTION_COSTS, intents[move].strike,
+                        key=lambda move: (move.promotion in UNDERPROMOTION_COSTS,
+                                          intents[move].motif.score if intents[move].motif else 0,
+                                          intents[move].strike,
                                           intents[move].check, max(intents[move].offers.values(), default=0)),
                         reverse=True))
 
@@ -586,13 +596,15 @@ def _offer_in_pv(board, pv):
     return False
 
 
-def _survives_shallow_probe(board, control, candidate):
+def _survives_shallow_probe(board, control, candidate, *, motif_score=0):
     if candidate is None:
         return True
     score = candidate.score.pov(board.turn)
     if score.is_mate():
         return (score.mate() or 0) > 0
-    return score.score() >= -180 or _anchor_cp(board, control) - score.score() <= 220
+    floor = -280 if motif_score >= 3 else -180
+    gap_limit = 320 if motif_score >= 3 else 220
+    return score.score() >= floor or _anchor_cp(board, control) - score.score() <= gap_limit
 
 
 def _elo_calibrated_option(engine, board, pool, fresh_anchor, refuted, target_elo, cancelled, *, deadline):
@@ -646,6 +658,8 @@ def _elo_calibrated_option(engine, board, pool, fresh_anchor, refuted, target_el
             return False
         if anchor_cp >= 350 and cp_val < 200:
             return False
+        if anchor_cp >= 60 and cp_val < -10:
+            return False
         return True
 
     if not _safe_for_elo(chosen_line):
@@ -663,7 +677,7 @@ def _elo_calibrated_option(engine, board, pool, fresh_anchor, refuted, target_el
             return None
 
     review = _ordinary(board, fresh_anchor, chosen_line)
-    if review.label == "Blunder":
+    if review.label in ("Mistake", "Blunder"):
         return None
     drop = max(0, anchor_cp - chosen_line.score.pov(board.turn).score(mate_score=10000))
     role = f"حرکت هم‌سطح · Elo {target_elo}"
@@ -718,7 +732,63 @@ def search_plan(engine, scout, board, baseline, plan, cancelled, *, followup=Non
     pool = {line.move: line for line in baseline}
     controls = dict.fromkeys(pool, anchor)
     rivals = {}
-    screened_book = (move for move in themed_roots if book[move].screened and move not in pool)
+    checked_direct = set()
+    # Fast-track direct sacrifices already in Stockfish's top lines (~1-2s to Brilliant).
+    for line in baseline[:3]:
+        if line.move not in direct or not time_left():
+            continue
+        if not _quality(board, anchor, line, offer=True):
+            continue
+        checked_direct.add(line.move)
+        rival = next((item for item in baseline if item.move != line.move), None)
+        proven = proven_sacrifice_mate(board, anchor, line, cancelled)
+        verified, rejected = verify_sacrifice(
+            engine, board, anchor, line, intents[line.move].offers, cancelled,
+            seconds=budget(1.05), rival=rival,
+        )
+        if proven:
+            option = _direct_option(board, verified) if verified else None
+            role = option.role if option and option.counterintuitive else proven.chain.theme
+            reason = proven.reason + (" " + option.reason if option and option.counterintuitive else "")
+            demand = MoveDemand(role, reason, Skill.CALCULATION, proven.chain.plies)
+            options[line.move] = PlanOption(
+                replace(proven, reason=reason), role, reason, demand, 6, option.weight if option else 0,
+                sacrifice_ply=0, control=anchor, counterintuitive=bool(option and option.counterintuitive),
+                surprise_cp=option.surprise_cp if option else 0,
+            )
+            if on_progress:
+                on_progress(report())
+            break
+        if rejected and line.move != anchor.move:
+            refuted.add(line.move)
+        elif verified:
+            eff_anchor = anchor
+            if line.move == anchor.move:
+                if rival is not None and rival.move != line.move:
+                    eff_pov = max(verified.review.score.pov(board.turn), rival.score.pov(board.turn))
+                else:
+                    eff_pov = verified.review.score.pov(board.turn)
+                eff_anchor = replace(anchor, score=chess.engine.PovScore(eff_pov, board.turn))
+            if _quality(board, eff_anchor, verified.review, offer=True):
+                option = _direct_option(board, verified, counterattack=cp < -50)
+                if option:
+                    motif = getattr(intents[line.move], "motif", None)
+                    if motif and motif.title not in option.reason:
+                        reason = f"{motif.title}: {motif.reason} {option.reason}"
+                        option = replace(option, reason=reason, weight=option.weight + motif.score,
+                                         review=replace(option.review, reason=reason))
+                    options[line.move] = replace(option, control=eff_anchor)
+                    if on_progress:
+                        on_progress(report())
+    anchor_mate = anchor.score.pov(board.turn).mate()
+    forcing_mate_root = anchor_mate is not None and anchor_mate > 1
+    if not detailed and any(
+        o.sacrifice_ply == 0 and o.review.label == "Brilliant" and o.review.move == anchor.move
+        and (not forcing_mate_root or anchor_mate <= 2 or (o.review.chain and o.review.chain.forced_mate_in))
+        for o in options.values()
+    ):
+        return report()
+    screened_book = () if forcing_mate_root else (move for move in themed_roots if book[move].screened and move not in pool)
     for move in tuple(screened_book)[:2 if detailed else 1]:
         if budget(2.0) < 1.4:
             break
@@ -730,10 +800,12 @@ def search_plan(engine, scout, board, baseline, plan, cancelled, *, followup=Non
         found = next(item for item in frame if item.move == move)
         if _quality(board, control, found, offer=True, setup=True):
             pool[move], controls[move] = found, control
-    if cp >= -50 and board.fullmove_number <= 14:
+    if not forcing_mate_root and cp >= -50 and board.fullmove_number <= 14:
         for line in baseline[:3]:
+            if line.move in direct or board.gives_check(line.move) or not time_left():
+                continue
             piece_kind = board.piece_type_at(line.move.from_square)
-            if piece_kind not in (chess.BISHOP, chess.KNIGHT, chess.QUEEN) or not time_left():
+            if piece_kind not in (chess.BISHOP, chess.KNIGHT, chess.QUEEN):
                 continue
             placed = board.copy(stack=False)
             placed.push(line.move)
@@ -779,9 +851,15 @@ def search_plan(engine, scout, board, baseline, plan, cancelled, *, followup=Non
                 pass
     known_probes = {item.move: item for item in probes}
     promising = (move for move in direct
-                 if (intents[move].sharp or intents[move].strike >= 1.15 or board.gives_check(move))
-                 and _survives_shallow_probe(board, anchor, pool.get(move, known_probes.get(move))))
-    deep_roots = tuple(dict.fromkeys((*promotions, *promising)))[:8 if detailed else 5]
+                 if (intents[move].sharp or (intents[move].motif is not None and intents[move].motif.score >= 3)
+                     or intents[move].strike >= 1.15 or board.gives_check(move))
+                 and _survives_shallow_probe(
+                     board, anchor, pool.get(move, known_probes.get(move)),
+                     motif_score=intents[move].motif.score if intents[move].motif else 0,
+                 ))
+    all_deep = tuple(dict.fromkeys((*promotions, *promising)))
+    deep_roots = (tuple(m for m in all_deep if board.gives_check(m))[:6]
+                  if forcing_mate_root else all_deep[:8 if detailed else 5])
     for index, move in enumerate(deep_roots):
         if not time_left() or (index > 0 and not detailed and budget(5.2) < (2.0 if cp < -50 else 2.2)):
             break
@@ -814,7 +892,8 @@ def search_plan(engine, scout, board, baseline, plan, cancelled, *, followup=Non
     pairs = tuple(dict.fromkeys((*offers, *(move for move in heads if move in screened_themes))))
     other = [move for move in heads if move not in pairs]
     batches = [(move,) for move in pairs] + [tuple(other[i:i + 2]) for i in range(0, len(other), 2)]
-    for batch in batches:
+    mate_batches = [(m,) for m in offers if board.gives_check(m)] if forcing_mate_root else batches
+    for batch in mate_batches:
         if not time_left() or (not detailed and budget(5.2) < (1.6 if cp < -50 else 1.75)):
             break
         roots = (anchor.move, *batch)
@@ -848,6 +927,8 @@ def search_plan(engine, scout, board, baseline, plan, cancelled, *, followup=Non
                                          line.move in deep_roots, line.score.pov(board.turn),
                                          intents[line.move].strike), reverse=True)
     for line in immediate[:3 if cp < -120 else 8 if detailed else 6]:
+        if line.move in checked_direct:
+            continue
         if not time_left():
             break
         control = controls[line.move]
@@ -885,15 +966,28 @@ def search_plan(engine, scout, board, baseline, plan, cancelled, *, followup=Non
             continue
         if rejected and line.move != anchor.move:
             refuted.add(line.move)
-        elif verified and _quality(board, control, verified.review, offer=True):
-            option = _direct_option(board, verified, counterattack=cp < -50)
-            if option:
-                options[line.move] = replace(option, control=control)
+        elif verified:
+            eff_control = control
+            if line.move == control.move:
+                if rival is not None and rival.move != line.move:
+                    eff_pov = max(verified.review.score.pov(board.turn), rival.score.pov(board.turn))
+                else:
+                    eff_pov = verified.review.score.pov(board.turn)
+                eff_control = replace(control, score=chess.engine.PovScore(eff_pov, board.turn))
+            if _quality(board, eff_control, verified.review, offer=True):
+                option = _direct_option(board, verified, counterattack=cp < -50)
+                if option:
+                    motif = getattr(intents[line.move], "motif", None)
+                    if motif and motif.title not in option.reason:
+                        reason = f"{motif.title}: {motif.reason} {option.reason}"
+                        option = replace(option, reason=reason, weight=option.weight + motif.score,
+                                         review=replace(option.review, reason=reason))
+                    options[line.move] = replace(option, control=eff_control)
                 if on_progress:
                     on_progress(report())
 
     if (not any(o.sacrifice_ply == 0 for o in options.values()) and _has_attacking_potential(board)
-            and -165 <= cp <= 320 and board.fullmove_number >= 6 and time_left()):
+            and -165 <= cp <= 320 and board.fullmove_number >= 4 and time_left()):
         tal_hits = search_dark_forest(engine, scout, board, baseline, anchor, intents, cancelled,
                                       detailed=detailed, deadline=deadline, survey=survey,
                                       known_probes=known_probes)

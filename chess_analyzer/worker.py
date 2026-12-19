@@ -92,10 +92,9 @@ class AnalysisWorker:
             self._interrupt_active()
             self._pending = job
             self._condition.notify()
-        if job.plan == INITIATIVE_PLAN and not isinstance(job, FairPlayJob):
-            self.forecast.prepare(job.board, job.white_opening, job.black_opening)
-        else:
-            self.forecast.cancel()
+        # Cancel any background forecast while live analysis is active so two
+        # Stockfish processes never compete for 100% CPU during move input.
+        self.forecast.cancel()
 
     def _interrupt_active(self):
         if self._active:
@@ -476,7 +475,12 @@ class AnalysisWorker:
                 if (not job.cancelled.is_set() and defense_report is None
                         and needs_defense(board, baseline)):
                     self._run_defense(job, key, baseline)
-                if not job.cancelled.is_set() and (job.tactical or not (mates or skip_auto_tactics)):
+                already_brilliant = (job.plan == INITIATIVE_PLAN and report is not None and any(
+                    o.sacrifice_ply == 0 and not o.speculative and (
+                        o.review.label == "Brilliant" or (o.review.chain and o.review.chain.forced_mate_in)
+                    ) for o in report.options
+                ))
+                if not job.cancelled.is_set() and (job.tactical or not (mates or skip_auto_tactics or already_brilliant)):
                     self._run_tactical_scan(job, baseline=None if job.tactical else baseline,
                                             survey=report.survey if report else ScoutLines(), use_scout=True)
             else:
@@ -498,6 +502,10 @@ class AnalysisWorker:
                 graded = False
             if not graded and not preview:
                 self._emit(job, "played", None)
+        if (not terminal and job.plan == INITIATIVE_PLAN and not job.cancelled.is_set()
+                and getattr(self, "_pending", None) is None
+                and getattr(self, "forecast", None) is not None):
+            self.forecast.prepare(board, job.white_opening, job.black_opening)
 
     @staticmethod
     def _plan_key(position, style, target_elo=None):

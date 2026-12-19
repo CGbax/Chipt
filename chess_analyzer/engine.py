@@ -189,7 +189,8 @@ def _configure(engine: chess.engine.SimpleEngine, *, repeatable=False, secondary
     # for interactive searches and need more memory for each engine thread.
     detect_cpus = getattr(os, "process_cpu_count", os.cpu_count)
     cpu_count = detect_cpus() or 1
-    preferred_threads = max(1, min(16, cpu_count - 1))
+    reserve = 2 if cpu_count >= 4 else 1
+    preferred_threads = max(1, min(10, cpu_count - reserve))
     memory = _available_memory()
     preferred_hash = 128 if memory is None else max(16, min(512, memory // (24 * MIB)))
     if repeatable:

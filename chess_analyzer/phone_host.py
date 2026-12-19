@@ -43,7 +43,7 @@ def run_phone_host(app_dir):
             if _pair(session, window):
                 while session.stop_at is None or monotonic() < session.stop_at:
                     session.poll()
-                    sleep(0.016 if screen.active else 0.035)
+                    sleep(0.030 if screen.active else 0.040)
         except KeyboardInterrupt:
             pass
         finally:

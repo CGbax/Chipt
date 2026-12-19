@@ -258,6 +258,30 @@ class TacticalScanTests(unittest.TestCase):
         self.assertEqual(review.score.relative, engine.Cp(145))
         self.assertEqual(review.pv[1:], queen.pv)
 
+    def test_walking_into_forced_mate_from_non_mate_is_never_graded_good(self):
+        board = chess.Board("6k1/5ppp/8/8/8/8/5PPP/3Q2K1 b - - 0 1")
+        best = candidate(board, "h6", engine.Cp(-420), depth=17)
+        walk_m1 = candidate(board, "Kf8", engine.Mate(-1), depth=17)
+        walk_m6 = candidate(board, "f6", engine.Mate(-6), depth=17)
+        self.assertEqual(review_played_move(board, best, walk_m1).label, "Blunder")
+        self.assertEqual(review_played_move(board, best, walk_m6).label, "Mistake")
+
+    def test_crushing_sacrifice_and_acceptance_mate_distance_are_graded_accurately(self):
+        board = chess.Board("6k1/1b4pp/p2q4/3PR1P1/3BQ2P/1PP5/1P1K4/5r2 w - - 1 34")
+        best = candidate(board, "b4", engine.Cp(760), depth=18)
+        sac = candidate(board, "Bc5 Qxc5 Re8+ Rf8 Qe6+ Kh8 Qf7", engine.Cp(670), depth=18)
+        self.assertEqual(review_played_move(board, best, sac).label, "Brilliant")
+
+        # Defense mate reported 1 ply deeper (Mate(-2) for defender -> Mate(+2) after capture) is Mate(+3) from root.
+        after = board.copy()
+        after.push(sac.move)
+        line_m2 = candidate(board, "Bc5 h6", engine.Mate(2), depth=18)
+        def_m2 = candidate(after, "Qxc5 Re8+ Rf8 Qe6+ Kh8 Qf7", engine.Mate(-2), depth=18)
+        cost = sacrifice_acceptances(board, sac.move, after)[def_m2.move]
+        accepted = review_accepted_sacrifice(board, line_m2, line_m2, def_m2, cost)
+        self.assertIsNotNone(accepted)
+        self.assertEqual(accepted.score.pov(chess.WHITE).mate(), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

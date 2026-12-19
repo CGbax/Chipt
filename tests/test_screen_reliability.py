@@ -238,3 +238,34 @@ class ScreenReliabilityTests(TestCase):
             self.assertIsNotNone(update, f"Arrow broke tracking on {san}: {sync.message}")
             self.assertEqual(update.moves, (move,))
             board.push(move)
+
+    def test_static_real_board_skips_redundant_shape_recognition_and_deepcopy_is_lightweight(self):
+        from copy import deepcopy
+        from chess_analyzer.screen_sync import IDLE_SCAN_INTERVAL
+
+        board = chess.Board(DIAGRAM)
+        frame1 = sketch(board)
+        frame2 = frame1.copy()
+        frame2.putpixel((5, 5), (0, 0, 0))
+        tracker = BoardTracker()
+        calls = []
+        orig = read_shapes
+
+        def spy(img, **kw):
+            calls.append(1)
+            return orig(img, **kw)
+
+        with patch("chess_analyzer.screen_sync.read_shapes", side_effect=spy):
+            self.assertTrue(tracker.calibrate(frame1, board))
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(tracker.labels(frame2), tracker.labels(frame1))
+            self.assertEqual(len(calls), 1)
+            after = board.copy()
+            after.push_san("O-O")
+            self.assertIsNotNone(tracker.labels(sketch(after)))
+            self.assertEqual(len(calls), 2)
+
+        cloned = deepcopy(tracker)
+        self.assertIs(cloned._ref_vectors, tracker._ref_vectors)
+        self.assertGreater(IDLE_SCAN_INTERVAL, 0.12)
+

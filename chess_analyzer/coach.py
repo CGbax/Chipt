@@ -289,11 +289,13 @@ def _qualifies_as_sacrifice(board, best, candidate, profile, loss):
     best_score = best.score.pov(board.turn)
     score = candidate.score.pov(board.turn)
     best_mate, mate = best_score.mate(), score.mate()
+    best_cp, cp = best_score.score(), score.score()
+    gap_limit = 110 if (best_cp is not None and cp is not None and min(best_cp, cp) >= 400) else 55
     return (
         profile.sacrifice >= 150
         and loss <= 3.5
-        and _cp_gap(best_score, score) <= 55
-        and (best_mate is None or (mate is not None and 0 < mate <= best_mate + 1))
+        and _cp_gap(best_score, score) <= gap_limit
+        and (best_mate is None or best_mate < 0 or (mate is not None and 0 < mate <= best_mate + 1))
         and (best_mate != 1 or mate == 1)
         and _expectation(board, score) >= 0.48
         and (material(board, board.turn) < 300 or (mate is not None and mate > 0) or profile.sacrifice_followup)
@@ -380,9 +382,12 @@ def _grade(
     if is_best and board.legal_moves.count() == 1:
         return "Forced", "در این موقعیت فقط یک حرکت قانونی وجود دارد."
 
-    if loss >= 25 or gap >= 400 or (mate is not None and mate < 0 and best_score >= chess.engine.Cp(0)):
+    if loss >= 25 or gap >= 400 or (
+        mate is not None and mate < 0 and (best_mate is None or best_mate > 0)
+        and (best_score >= chess.engine.Cp(-250) or abs(mate) <= 3)
+    ):
         return "Blunder", "این حرکت در مقایسه با خط برتر افت شدیدی دارد."
-    if loss >= 13 or gap >= 200:
+    if loss >= 13 or gap >= 200 or (mate is not None and mate < 0 and best_mate is None):
         return "Mistake", "ارزیابی موقعیت با این حرکت به‌وضوح افت می‌کند."
     if best_mate is not None and best_mate > 0:
         if mate is None or mate <= 0:
@@ -579,9 +584,14 @@ def review_accepted_sacrifice(board, best, line, defense, concession, *, lasting
         return None
     mover = board.turn
     depth = min(line.depth, defense.depth + 1)
-    score = min(line.score.pov(mover), defense.score.pov(mover))
+    line_pov = line.score.pov(mover)
+    defense_pov = defense.score.pov(mover)
+    if (d_mate := defense_pov.mate()) is not None and d_mate > 0:
+        defense_pov = chess.engine.Mate(d_mate + 1)
+    score = min(line_pov, defense_pov)
     mate = score.mate()
-    if mate == 1 or not _preserves_mate(line.score.pov(mover), score):
+    crushing_long_mate = ((line_pov.mate() or 0) >= 4 and not score.is_mate() and score >= chess.engine.Cp(400))
+    if mate == 1 or not (_preserves_mate(line_pov, score) or crushing_long_mate):
         return None
     after = board.copy(stack=False)
     after.push(line.move)
@@ -621,9 +631,12 @@ def review_accepted_sacrifice(board, best, line, defense, concession, *, lasting
                    sacrifice=evidence)
 
 
-def drop_special_grade(review: MoveReview) -> MoveReview:
+def drop_special_grade(review: MoveReview, *, reason: str | None = None) -> MoveReview:
     if review.label not in ("Great", "Brilliant"):
         return review
+    default = ("ارزیابی اولیه؛ شواهد ویژه پس از بررسی عمیق‌تر مشخص می‌شود."
+               if review.depth < GREAT_DEPTH
+               else "جست‌وجوی عمیق‌تر شواهد برچسب ویژه را تأیید نکرد.")
     return replace(review, label="Best" if review.is_best else "Good", sacrifice=None,
                    chain=None,
-                   reason="جست‌وجوی عمیق‌تر شواهد برچسب ویژه را تأیید نکرد.")
+                   reason=reason if reason is not None else default)
