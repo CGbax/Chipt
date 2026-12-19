@@ -18,7 +18,7 @@ from PIL import Image, ImageGrab
 from .screen_history import (PieceHistory, Review, advance, branch_roots, fingerprint, initial_branches, oriented,
                              uncertainty_message, unique_position)
 from .screen_pieces import board_options, describe, known_pieces, starting_board
-from .screen_shapes import ShapeHint, read_shapes
+from .screen_shapes import ShapeHint, _cell_body, features as shape_features, read_shapes
 from .screen_vision import _checkerboard, box_blur, find_boards, refine_grid
 
 
@@ -173,6 +173,14 @@ def _signatures(image):
     rows = np.any(foreground, axis=3)
     # Ignore move dots. A real piece spans more rows, even at small sizes.
     foreground &= ((20 - np.argmax(rows, axis=2) - np.argmax(rows[:, :, ::-1], axis=2)) >= 9)[:, :, None, None]
+    # Ignore thin move arrows / lines on empty squares that lack a 2D piece body.
+    eroded = (
+        foreground[:, :, 0:-2, 0:-2] & foreground[:, :, 0:-2, 1:-1] & foreground[:, :, 0:-2, 2:]
+        & foreground[:, :, 1:-1, 0:-2] & foreground[:, :, 1:-1, 1:-1] & foreground[:, :, 1:-1, 2:]
+        & foreground[:, :, 2:, 0:-2] & foreground[:, :, 2:, 1:-1] & foreground[:, :, 2:, 2:]
+    )
+    has_body = (eroded.sum(axis=(2, 3)) >= 8) | (foreground.sum(axis=(2, 3)) >= 72)
+    foreground &= has_body[:, :, None, None]
     luminance = (center.astype(np.uint16) * [77, 150, 29]).sum(axis=-1) // 258 + 1
     return np.where(foreground, luminance, 0).astype(np.uint8)
 
@@ -422,6 +430,8 @@ class BoardTracker:
         self.corrected_origin = None
         self.waiting = self.possible = ()
         self.last_observation = None
+        self._ref_vectors = None
+        self._live_vectors = defaultdict(list)
 
     @property
     def choices(self):
@@ -429,7 +439,127 @@ class BoardTracker:
             return {s: (p,) for s, p in self._labels.items()}
         return self._hint.alternatives if self._labels == {} else None
 
-    def install(self, board, flipped, history):
+    def _capture_live_vectors(self, image, board):
+        if image is None:
+            return
+        vectors, strength = shape_features(image, blur=False)
+        if float(strength.max()) < 6.0:
+            return
+        ordered = vectors[::-1] if self.flipped else vectors
+        self._ref_vectors = ordered
+        for sq, piece in board.piece_map().items():
+            vec = ordered[sq]
+            saved = self._live_vectors[piece]
+            if not any(float(np.linalg.norm(vec - s)) < 0.08 for s in saved):
+                saved.append(vec)
+                del saved[:-6]
+
+    def _visual_template_estimate(self, image, board, *, unknown_turn=False, catch_up=False):
+        if self._ref_vectors is None or not self._live_vectors:
+            return None
+        vectors, strength = shape_features(image, blur=False)
+        if float(strength.max()) < 6.0:
+            return None
+        peak, solid, core3, core5 = _cell_body(image)
+        thin = (peak >= 32.0) & (core5 < .012) & (solid < .26) & ((core3 < .018) | (solid < .22))
+        cgrid = vectors[:, -25:].reshape(64, 5, 5)
+        ring = cgrid[:, np.maximum.outer(np.abs(np.arange(5) - 2), np.abs(np.arange(5) - 2)) == 2]
+        spread = ring.std(axis=1) * 800
+        occ = (strength > 6) & ((spread > 1.2) | (strength > 35)) & ~thin
+        if self.flipped:
+            vectors = vectors[::-1]
+            occ = occ[::-1]
+            core5 = core5[::-1]
+            solid = solid[::-1]
+        pieces = board.piece_map()
+        changed = set()
+        for sq in range(64):
+            piece = pieces.get(sq)
+            if piece is None:
+                if occ[sq] and not (core5[sq] < .030 and solid[sq] < .30):
+                    changed.add(sq)
+            else:
+                if not occ[sq]:
+                    changed.add(sq)
+                    continue
+                d_ref = float(np.linalg.norm(vectors[sq] - self._ref_vectors[sq]))
+                if d_ref <= 0.16:
+                    continue
+                d_saved = min((float(np.linalg.norm(vectors[sq] - s)) for s in self._live_vectors.get(piece, ())), default=9.0)
+                if d_saved > 0.20:
+                    changed.add(sq)
+        self.last_change_count = len(changed)
+        if not changed:
+            return (), None, board.piece_map()
+        if len(changed) > (8 if catch_up else 4):
+            return None
+        roots = [board]
+        if unknown_turn:
+            other = board.copy(stack=False)
+            other.turn = not other.turn
+            if other.is_valid():
+                roots.append(other)
+
+        def score_target(after_pieces):
+            affected = {sq for sq in pieces.keys() | after_pieces.keys() if pieces.get(sq) != after_pieces.get(sq)}
+            if affected != changed:
+                return None
+            total = 0.0
+            for sq in affected:
+                piece = after_pieces.get(sq)
+                if piece is None:
+                    if occ[sq] and not (core5[sq] < .030 and solid[sq] < .30):
+                        return None
+                else:
+                    if not occ[sq]:
+                        return None
+                    alts = self._live_vectors.get(piece, ())
+                    if not alts:
+                        return None
+                    dist = min(float(np.linalg.norm(vectors[sq] - s)) for s in alts)
+                    if dist > 0.36:
+                        return None
+                    if any(float(np.linalg.norm(vectors[sq] - s)) + 0.04 < dist
+                           for other_p, refs in self._live_vectors.items()
+                           if other_p != piece for s in refs):
+                        return None
+                    total += dist
+            return total
+
+        found = []
+        for root in roots:
+            pos = root.copy(stack=False)
+            for move in root.legal_moves:
+                if move.from_square not in changed and not root.is_castling(move):
+                    continue
+                pos.push(move)
+                sc = score_target(pos.piece_map())
+                if sc is not None:
+                    found.append((sc, (move,), root.turn, pos.piece_map()))
+                pos.pop()
+        if not found and catch_up and len(changed) >= 2:
+            for root in roots:
+                pos = root.copy(stack=False)
+                for first in root.legal_moves:
+                    if first.from_square not in changed and not root.is_castling(first):
+                        continue
+                    pos.push(first)
+                    for second in tuple(pos.legal_moves):
+                        if second.from_square not in changed and not pos.is_castling(second):
+                            continue
+                        pos.push(second)
+                        sc = score_target(pos.piece_map())
+                        if sc is not None:
+                            found.append((sc, (first, second), root.turn, pos.piece_map()))
+                        pos.pop()
+                    pos.pop()
+        found.sort(key=lambda item: item[0])
+        if not found or (len(found) > 1 and found[1][0] - found[0][0] < 0.05):
+            return None
+        _, moves, side, target = found[0]
+        return moves, side, target
+
+    def install(self, board, flipped, history, image=None):
         self.flipped = flipped
         self.reference = board.piece_map()
         self.history = history
@@ -438,6 +568,7 @@ class BoardTracker:
         self.visual = True
         self.pending = self.pending_frame = self.last_observation = None
         self.waiting = self.possible = ()
+        self._capture_live_vectors(image, board)
 
     def labels(self, image):
         # Cache only the last crop's digest and labels. A fresh capture must
@@ -467,7 +598,7 @@ class BoardTracker:
         if labels is not None:
             for flipped, samples in orientations(labels):
                 if samples == pieces:
-                    self.install(board, flipped, PieceHistory.from_board(board))
+                    self.install(board, flipped, PieceHistory.from_board(board), image=image)
                     return True
             return False
         frame = self._frame(image)
@@ -581,6 +712,10 @@ class BoardTracker:
                     return moves, side, target
                 self.possible = matches
             if not labels:
+                if not self.choices:
+                    live = self._visual_template_estimate(image, board, unknown_turn=unknown_turn, catch_up=catch_up)
+                    if live is not None:
+                        return live
                 self.last_change_count = 64
                 return None
             target = orient(labels, self.flipped)
@@ -1252,7 +1387,13 @@ class ScreenSync:
                 return self._follow_paths(crop, board)
             estimate = self.tracker.estimate(crop, board, unknown_turn=self.turn_pending, catch_up=True)
             if estimate is not None:
-                return self._accept_estimate(estimate, board)
+                update = self._accept_estimate(estimate, board)
+                if update is not None and self.tracker.visual:
+                    after = (update.position or board).copy(stack=False)
+                    for m in update.moves:
+                        after.push(m)
+                    self.tracker._capture_live_vectors(crop, after)
+                return update
             self.tracker.pending = None
             self.tracker.pending_frame = None
             if self.tracker.review and not self.tracker.possible:

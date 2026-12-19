@@ -1,0 +1,3192 @@
+
+============================================================================
+FILE: tests/test_check_pressure.py (111 lines, 5310 B)
+============================================================================
+"""Pressure recommendations preserve results and distinguish lines from proofs."""
+
+from threading import Event
+from unittest import TestCase
+from unittest.mock import Mock
+
+import chess
+import chess.engine
+
+from chess_analyzer.check_pressure import analyze_check_pressure, ordered_pressure
+from chess_analyzer.coach import EloBand
+from chess_analyzer.defense import prove_perpetual_checks
+from chess_analyzer.engine import AnalysisInterrupted, Candidate, EngineUnavailable
+
+
+FISCHER_TAL = "2k5/pp2n2Q/4q3/P2p4/8/P1p5/2P2PKP/5R2 b - - 0 21"
+ATTACK = "6k1/1b4pp/p2q4/3PR1P1/3BQ2P/1PP5/1P1K4/5r2 w - - 1 34"
+ATTACK_PV = "Bc5 Qxc5 Re8+ Rf8 Qe6+ Kh8 Qf7"
+
+
+def candidate(board, san, score, depth=17):
+    position = board.copy()
+    pv = tuple(position.push_san(token) for token in san.split())
+    return Candidate(pv[0], chess.engine.PovScore(score, board.turn), pv, depth)
+
+
+class CheckPressureTests(TestCase):
+    def test_tal_fischer_proves_perpetual_from_the_board(self):
+        board = chess.Board(FISCHER_TAL)
+        best = candidate(board, "Qg4+ Kh1 Qf3+ Kg1 Qg4+", chess.engine.Cp(0))
+        stockfish = Mock()
+        stockfish.analyse.return_value = []
+        berserk = Mock()
+        berserk.start.side_effect = EngineUnavailable()
+        report = analyze_check_pressure(stockfish, berserk, board, (best,), Event())
+        option, = report.options
+        self.assertEqual(option.review.san, "Qg4+")
+        self.assertIn("مطالبه", option.reason)
+        self.assertIsNone(report.scout_name)
+        self.assertTrue(option.proven)
+        position = board.copy()
+        for move in option.review.pv:
+            if position.turn == board.turn:
+                self.assertTrue(position.gives_check(move))
+            position.push(move)
+        self.assertTrue(position.is_repetition(3))
+
+    def test_escape_from_one_legal_reply_prevents_a_perpetual_label(self):
+        board = chess.Board("6k1/r7/8/5p2/3BQ3/1q6/8/7K w - - 0 1")
+        escaping = board.parse_san("Qa8+")
+        forced = board.parse_san("Qe8+")
+        before = board.fen()
+        result = prove_perpetual_checks(board, (escaping, forced), Event())
+        self.assertNotIn(escaping, result)
+        self.assertEqual(result[forced].rule, chess.Termination.THREEFOLD_REPETITION)
+        self.assertEqual(board.fen(), before)
+
+    def test_quiet_attack_nominated_by_berserk_uses_stockfish_score(self):
+        board = chess.Board(ATTACK)
+        reference = candidate(board, "c4", chess.engine.Cp(850))
+        control = candidate(board, "Qe3", chess.engine.Cp(808))
+        nomination = candidate(board, ATTACK_PV, chess.engine.Cp(990), depth=14)
+        checked = candidate(board, ATTACK_PV, chess.engine.Cp(824))
+        scout = Mock()
+        scout.start.return_value.name = "Berserk 14"
+        scout.analyse.side_effect = lambda _, **kw: (nomination,) if kw.get("root_moves") is None else ()
+        engine = Mock()
+        frame = [reference, checked, control]
+
+        def compare(position, *, root_moves=None, **kw):
+            return tuple(line for line in frame if line.move in root_moves) if position == board and root_moves else ()
+
+        engine.analyse.side_effect = compare
+        report = analyze_check_pressure(engine, scout, board, (reference, control), Event())
+        self.assertIn((reference.move, checked.move), [call.kwargs["root_moves"] for call in engine.analyse.call_args_list])
+        option, = ordered_pressure(board, report, EloBand(2400, 2600))
+        self.assertEqual(report.scout_name, "Berserk 14")
+        self.assertTrue(option.nominated)
+        self.assertEqual(option.review.score, checked.score)
+        self.assertNotEqual(option.review.label, "Brilliant")
+        self.assertFalse(board.gives_check(option.review.move))
+        self.assertEqual(option.sequence.streak, 2)
+        self.assertFalse(EloBand(800, 1000).learning_level.fits(option.demand))
+
+        rejected = candidate(board, ATTACK_PV, chess.engine.Cp(180))
+        shallow = candidate(board, ATTACK_PV, chess.engine.Cp(830), depth=12)
+        for bad in (rejected, shallow):
+            with self.subTest(depth=bad.depth, score=bad.score):
+                frame[:] = (reference, control, bad)
+                self.assertEqual(analyze_check_pressure(engine, scout, board, (reference, control), Event()).options, ())
+
+    def test_do_not_suggest_a_draw_instead_of_a_winning_line(self):
+        board = chess.Board(FISCHER_TAL)
+        win = candidate(board, "Qh3+", chess.engine.Cp(200))
+        draw = candidate(board, "Qg4+ Kh1 Qf3+ Kg1 Qg4+", chess.engine.Cp(0))
+        scout = Mock()
+        scout.start.return_value.name = "Berserk 14"
+        scout.analyse.return_value = (draw,)
+        engine = Mock()
+        engine.analyse.return_value = ()
+        self.assertEqual(analyze_check_pressure(engine, scout, board, (win, draw), Event()).options, ())
+
+    def test_a_superseded_job_does_not_finish_the_scout_search(self):
+        board = chess.Board(ATTACK)
+        reference = candidate(board, "c4", chess.engine.Cp(850))
+        scout = Mock()
+        scout.analyse.side_effect = AnalysisInterrupted
+        engine = Mock()
+        with self.assertRaises(AnalysisInterrupted):
+            analyze_check_pressure(engine, scout, board, (reference,), Event())
+        engine.analyse.assert_not_called()
+
+
+
+============================================================================
+FILE: tests/test_creative_plans_benchmarks.py (1095 lines, 55940 B)
+============================================================================
+"""Acceptance positions for the two attacking styles, with the bundled Stockfish."""
+
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from dataclasses import replace
+import json
+from pathlib import Path
+from threading import Event
+from time import monotonic
+from unittest.mock import Mock, patch
+
+import chess
+import chess.engine
+import pytest
+
+from chess_analyzer.check_pressure import (CHECK_PRESSURE, INITIATIVE_PLAN, PressureReport, _check_sequence,
+                                           analyze_check_pressure, ordered_pressure, preview_check_pressure)
+from chess_analyzer.coach import DEFAULT_BAND, review_played_move
+from chess_analyzer.defense import analyze_defense, needs_defense, prove_perpetual_checks
+from chess_analyzer.engine import Candidate, EngineSession, EngineUnavailable, ScoutLines
+from chess_analyzer.initiative_book import BOOK_MOVES, opening_lines
+from chess_analyzer.initiative_features import FEATURE_NAMES, extract_features, mirror_move
+from chess_analyzer.initiative_model import MODEL_PATH, score_setup, score_strike
+from chess_analyzer.opening_forecast import position_key
+from chess_analyzer.practice import material
+from chess_analyzer.sacrifice_chains import describe_chain, prove_mate
+from chess_analyzer.sacrifice_plans import sacrifice_plan, tactical_acceptances
+from chess_analyzer.sacrifice_verification import verify_sacrifice
+from chess_analyzer.session import AnalysisSession
+from chess_analyzer.style_search import PlanReport, _direct_option, _recheck_recovery, preview_plan, search_plan
+from chess_analyzer.tactics import TacticalScan
+from chess_analyzer.worker import AnalysisWorker, Job
+from tools.train_initiative_model import CORPUS_PATH, load_games, split_games
+
+
+ROOT = Path(__file__).resolve().parents[1]
+ALBIN = "d4 d5 c4 e5 dxe5 d4 e3 Bb4+ Bd2"
+LASKER = ALBIN + " dxe3 Bxb4 exf2+ Ke2"
+DAMIANO = "e4 e5 Nf3 f6"
+KING_HUNT = DAMIANO + " Nxe5 fxe5 Qh5+ Ke7 Qxe5+ Kf7 Bc4+ d5 Bxd5+ Kg6"
+HUNT_FINISH = " h4 h5 Bxb7 Bxb7 Qf5+ Kh6 d4+ g5 Qf7 Qe7 hxg5+ Qxg5 Rxh5#"
+STEINITZ_DEVELOPMENT = "e4 e5 Nf3 Nc6 Bb5 d6 d4 exd4 Nxd4 Ne7 Nc3 Bd7"
+STEINITZ = STEINITZ_DEVELOPMENT + " Be3 a6 Bc4 Na5"
+LONDON = (
+    "d4 d5 Bf4 e6 e3 Nf6 Bb5+ c6 Be2 b5 Nd2 Nbd7 Ngf3 h6 a4 Qb6 a5 Qd8 O-O Ne4 Nxe4 Nf6 "
+    "Nc3 Ba6 Ne5 Nd7 Nxc6 b4 Nxd8 Kxd8 Bxa6 Bc5 Nxd5 Bxd4 Bc7+ Ke8 Qxd4 Nf6 "
+    "Nxf6+ Kf8 Rfd1 gxf6 Qxf6 Rg8 Bd6+ Ke8 Qe7#"
+)
+QUEENS_GAMBIT = (
+    "d4 d5 c4 dxc4 Nc3 Nf6 Qa4+ b5 Qxb5+ Bd7 Qxc4 Be6 Qc5 c6 Bf4 Qb6 Na4 Qa6 Qc2 Qb5 Nc5 Bd5 "
+    "e4 Qb4+ Bd2 Bxe4 Nxe4 Qb6 Nxf6+ exf6 O-O-O Nd7 Bc4 O-O-O Nf3 Re8 Bh6 Rd8 Bg5 Kb7 Bf4 Be7 "
+    "d5 Nb8 Qa4 Rd6 Bxd6 Bxd6 dxc6+ Kc8 Rxd6 Rf8 Ng5 Qc7 Ba6+ Qb7 cxb7+ Kc7 Ne6+ Kxd6 Rd1+ Kxe6 Qe4#"
+)
+BISHOPS_OPENING = (
+    "e4 e5 Bc4 Bc5 d3 d6 Nf3 Nf6 Bg5 Nc6 h3 Be6 Bxe6 fxe6 Nc3 O-O Na4 Bb4+ c3 Ba5 b4 Bb6 "
+    "Nxb6 axb6 Qb3 Qe7 O-O Rad8 a3 Rde8 Rfe1 h6 Bh4 g5 Bg3 b5 d4 exd4 cxd4 Nh5 Bh2 Rf4 "
+    "Bxf4 Nxf4 d5 Nd4 Nxd4 Qf6 Nxb5 Ne2+ Rxe2 Qxa1+ Kh2 Qe5+ g3 Qa1 dxe6 Qf1 e7+ Kh7 "
+    "Qf7+ Kh8 Qxe8+ Kg7 Qf8+ Kh7 Qf7+ Kh8 e8=Q#"
+)
+CARO_KANN = (
+    "e4 c6 Nc3 d5 Qf3 d4 Bc4 Nf6 e5 dxc3 exf6 cxd2+ Bxd2 Qd4 Bxf7+ Kxf7 fxg7+ Kxg7 Bc3 c5 "
+    "Qg3+ Kf7 Qf3+ Qf6 Bxf6 exf6 Qe4 Bd6 O-O-O Be7 Nf3 Nc6 Rhe1 Kf8 Qc4 Rg8 Rxe7 Nxe7 Rd8+ "
+    "Kg7 Rxg8+ Nxg8 Qe4 a5 Qe8 b6 Qc6 h5 Nh4 Ne7 Qxa8 Be6 Qe8 Bxa2 Qxe7+ Bf7 Nf5+ Kg6 Nd6 Bd5 "
+    "f4 h4 Ne8 Bxg2 Qxf6+ Kh7 Qg7#"
+)
+SCANDINAVIAN = (
+    "e4 d5 exd5 Qxd5 Nc3 Qe5+ Be2 Bg4 d4 Bxe2 Qxe2 Qxe2+ Kxe2 Nc6 Nf3 Nf6 Bf4 O-O-O "
+    "Rhd1 e5 Nxe5 Nxd4+ Kf1 Bb4 Nxf7 Nf3 Rxd8+ Rxd8 Nxd8 Nd2+ Bxd2 Kxd8 "
+    "a3 Bc5 b4 Bd4 Rd1 Ng4 Be3 Nxe3+ fxe3 c5 bxc5 Ke7 Rxd4 Kf6 Rd7 h5 "
+    "Rxb7 g6 c6 h4 c7 h3 c8=Q hxg2+ Kxg2 g5 Rxa7 g4 Qxg4 Ke5 Qd4+ Kf5 "
+    "Ra5+ Kg6 Qb6+ Kf7 Ra7+ Ke8 Qb8#"
+)
+
+
+def position(notation):
+    board = chess.Board()
+    play(board, notation)
+    return board
+
+
+def play(board, notation):
+    return tuple(board.push_san(san) for san in notation.split())
+
+
+def candidate(board, notation, cp):
+    pv = play(board.copy(), notation)
+    return Candidate(pv[0], chess.engine.PovScore(chess.engine.Cp(cp), board.turn), pv, 17)
+
+
+def london_before(number):
+    return position(" ".join(LONDON.split()[:2 * (number - 1)]))
+
+
+def before(notation, number, color=chess.WHITE):
+    return position(" ".join(notation.split()[:2 * (number - 1) + (color == chess.BLACK)]))
+
+
+@pytest.fixture(scope="module")
+def stockfish():
+    engine = EngineSession(ROOT, repeatable=True)
+    try:
+        engine.start()
+    except EngineUnavailable as error:
+        pytest.skip(str(error))
+    try:
+        yield engine
+    finally:
+        engine.close()
+
+
+@pytest.fixture
+def independent_search():
+    with ExitStack() as stack:
+        for source in ("opening_mates.attacking_examples", "session.attacking_examples",
+                       "style_search.opening_lines", "initiative_book.opening_lines"):
+            stack.enter_context(patch(f"chess_analyzer.{source}", return_value=()))
+        yield
+
+
+@pytest.fixture(params=(False, True), ids=("normal", "without_study_data"))
+def study_sources(request):
+    if request.param:
+        request.getfixturevalue("independent_search")
+
+
+def actual(engine, board):
+    return tuple(engine.analyse(board, depth=20, multipv=4, time_limit=2.0))
+
+
+def initiative(engine, board, baseline):
+    return search_plan(engine, None, board, baseline, INITIATIVE_PLAN, Event())
+
+
+def pressure(engine, board, baseline):
+    return analyze_check_pressure(engine, None, board, baseline, Event(), survey=ScoutLines())
+
+
+def rendered(board, baseline, report, plan, *, scan=None, defense=None, return_cards=False):
+    with patch("chess_analyzer.session.AnalysisWorker"):
+        session = AnalysisSession(ROOT)
+        try:
+            session.worker.forecast.lookup.return_value = None
+            session._install_main_line(board.root(), board.move_stack, "benchmarks", cursor=len(board.move_stack))
+            session.creative_plan_value.set(plan)
+            session._preferences_changed(None)
+            session.lines = baseline
+            session.analysis_status = "ready"
+            session.tactical_result = scan
+            session.defense_result = defense
+            if plan == INITIATIVE_PLAN:
+                session.plan_result = report
+            else:
+                session.pressure_result = report
+            session._draw_lines()
+            assert len(session.arrows) == len(session.card_rows)
+            return (session.display_moves if return_cards else session.card_rows), session.pressure_label
+        finally:
+            session.close()
+
+
+def test_tc01_lasker_underpromotion_wins_the_queen(stockfish, study_sources):
+    board = position(LASKER)
+    baseline = actual(stockfish, board)
+    for mode, search in ((INITIATIVE_PLAN, initiative), (CHECK_PRESSURE, pressure)):
+        rows, _ = rendered(board, baseline, search(stockfish, board, baseline), mode)
+        first = rows[0]
+        assert first["san"] == "fxg1=N+"
+        assert first["grade"] == "Brilliant"
+        assert first["sacrifice"]["material_cost"] == 600
+        assert "Rxg1" in first["pv"] and "Bg4+" in first["pv"] and "Qxd1+" in first["pv"]
+        assert all(row["san"] != "fxg1=Q" for row in rows)
+
+
+def test_underpromotion_rechecks_a_shallow_live_frame():
+    board = position(LASKER)
+    promoted = candidate(board, "fxg1=N+ Ke1 Qh4+ g3 Qe4+", 760)
+    queen = candidate(board, "fxg1=Q Qxd8+ Kxd8 Rxg1", 0)
+    initial = Candidate(promoted.move, promoted.score, promoted.pv, 13)
+    with patch.object(EngineSession, "analyse", side_effect=[(promoted, queen), ()]) as search:
+        offer, rejected = verify_sacrifice(EngineSession(ROOT), board, initial, initial, {}, Event())
+    assert not rejected and offer.review.label == "Brilliant"
+    assert offer.review.sacrifice.material_cost == 600
+    assert search.call_args_list[0].kwargs["root_moves"] == (promoted.move, queen.move)
+    assert search.call_args_list[0].kwargs["time_limit"] >= 2.2
+    empty = PlanReport(INITIATIVE_PLAN, ())
+    scan = TacticalScan((), (), (offer.review,))
+    rows, _ = rendered(board, (initial,), empty, INITIATIVE_PLAN, scan=scan)
+    assert rows[0]["san"] == "fxg1=N+" and rows[0]["grade"] == "Brilliant"
+    assert rows[0]["sacrifice"]["material_cost"] == 600
+
+
+def test_tc02_lasker_releases_the_attacked_bishop(stockfish, study_sources):
+    board = position(ALBIN)
+    move = board.parse_san("dxe3")
+    after = board.copy()
+    after.push(move)
+    assert not board.gives_check(move)
+    assert after.parse_san("Bxb4") in tactical_acceptances(board, move, after)
+    baseline = actual(stockfish, board)
+    for mode, search in ((INITIATIVE_PLAN, initiative), (CHECK_PRESSURE, pressure)):
+        rows, _ = rendered(board, baseline, search(stockfish, board, baseline), mode)
+        assert [row["san"] for row in rows] == ["dxe3"]
+        assert "Bxb4" in rows[0]["lesson"]
+        assert "exf2+" in rows[0]["pv"]
+
+
+def test_tc03_damiano_knight_offer_checks_acceptance_and_decline(stockfish, study_sources):
+    board = position(DAMIANO)
+    baseline = actual(stockfish, board)
+    for mode, search in ((INITIATIVE_PLAN, initiative), (CHECK_PRESSURE, pressure)):
+        rows, _ = rendered(board, baseline, search(stockfish, board, baseline), mode)
+        first = rows[0]
+        assert first["san"] == "Nxe5" and first["grade"] == "Brilliant"
+        assert first["sacrifice"]["acceptance"] == "fxe5"
+        assert all(san in first["pv"] for san in ("Qh5+", "Qxe5+", "Bc4+", "Bxd5+"))
+        assert any(reply in first["lesson"] for reply in ("Qe7", "Ne7", "Nc6"))
+
+
+def test_tc04_damiano_bridges_preserve_a_conditional_mate(stockfish, study_sources):
+    board = position(KING_HUNT)
+    pv = play(board.copy(), HUNT_FINISH)
+    sequence = _check_sequence(board, pv)
+    assert sequence.ends_in_mate and sequence.bridges == 1
+    baseline = actual(stockfish, board)
+    rows, _ = rendered(board, baseline, pressure(stockfish, board, baseline), CHECK_PRESSURE)
+    bridge = next(row for row in rows if row["san"] == "h4")
+    assert "h5" in bridge["lesson"] and "h6" in bridge["lesson"]
+    assert all(san in bridge["pv"] for san in ("Bxb7", "Qf7", "Rxh5#"))
+    for prefix, root in (("h4 h5", "Bxb7"),
+                         ("h4 h5 Bxb7 Bxb7 Qf5+ Kh6 d4+ g5", "Qf7")):
+        next_board = position(f"{KING_HUNT} {prefix}")
+        baseline = actual(stockfish, next_board)
+        report = pressure(stockfish, next_board, baseline)
+        first = ordered_pressure(next_board, report, DEFAULT_BAND)[0]
+        assert first.review.san == root
+        if root == "Qf7":
+            assert first.sequence.ends_in_mate and (first.review.score.pov(chess.WHITE).mate() or 0) > 0
+
+
+def test_tc05_live_book_setups_and_lasker_continuation(stockfish):
+    assert BOOK_MOVES == 14
+    for notation, setup in (("e4 e5 Nf3 Nc6 Bc4 Bc5", "b4"),
+                            ("d4 d5 Nf3 Nf6 e3 e6", "Bd3"),
+                            ("d4 d5 c4 e5 dxe5 d4 e3", "Bb4+")):
+        board = position(notation)
+        assert any(entry.move == board.parse_san(setup) and entry.target_motif for entry in opening_lines(board))
+        baseline = actual(stockfish, board)
+        report = initiative(stockfish, board, baseline)
+        rows, _ = rendered(board, baseline, report, INITIATIVE_PLAN)
+        assert setup in {row["san"] for row in rows}
+        assert all(row["score"] and row["assessment"] in ("initiative_book", "style_plan", "sacrifice_chain")
+                   for row in rows)
+    board = position(ALBIN + " dxe3 Bxb4")
+    baseline = actual(stockfish, board)
+    report = initiative(stockfish, board, baseline)
+    setup = next(option for option in report.options if option.review.san == "exf2+")
+    assert setup.sacrifice_ply == 2 and "7...fxg1=N+" in setup.role
+    worker = AnalysisWorker.__new__(AnalysisWorker)
+    worker._plans = {(worker._key(board), INITIATIVE_PLAN): report}
+    worker._plan_previews = OrderedDict()
+    for move in setup.review.pv[:2]:
+        board.push(move)
+    followup = worker._continuation(board, INITIATIVE_PLAN)
+    assert board.san(followup.exact_move) == "fxg1=N+"
+
+
+def test_initiative_book_fields_are_independently_optional():
+    board = chess.Board()
+    records = (
+        ("e2e4", "A", "A"),
+        ("d2d4", "B", "B", "motif"),
+        ("c2c4", "C", "C", "motif", [7, 9]),
+        ("b2b4", "D", "D", "motif", [7, 10], False),
+    )
+    with patch("chess_analyzer.initiative_book._positions", return_value={board.epd(): records}):
+        assert [(line.target_motif, line.target_window, line.screened) for line in opening_lines(board)] == [
+            ("", (6, 14), True), ("motif", (6, 14), True), ("motif", (7, 9), True), ("motif", (7, 10), False)
+        ]
+
+
+def test_tc06_dry_endgame_has_no_cards_in_either_style():
+    board = chess.Board("8/5pk1/4p3/8/8/4P3/5PK1/8 w - - 0 43")
+    lines = (candidate(board, "Kf3 Kf6 Kg4", 9), candidate(board, "Kg3 Kf6", 6))
+    for plan, report in ((INITIATIVE_PLAN, preview_plan(board, lines, INITIATIVE_PLAN, Event())),
+                         (CHECK_PRESSURE, preview_check_pressure(board, lines))):
+        rows, status = rendered(board, lines, report, plan)
+        assert not rows
+        assert "مسیر سالمی" in status
+    winning = (candidate(board, "Kf3 Kf6 Kg4", 350),)
+    assert not preview_plan(board, winning, INITIATIVE_PLAN, Event()).options
+
+
+def test_tc16a_scandinavian_adapts_after_kf1_without_blunder_or_stall(stockfish):
+    board = before(SCANDINAVIAN, 12, chess.BLACK)
+    baseline = actual(stockfish, board)
+    start = monotonic()
+    report = initiative(stockfish, board, baseline)
+    elapsed = monotonic() - start
+    defense = analyze_defense(stockfish, board, baseline, Event()) if needs_defense(board, baseline) else None
+    rows, _ = rendered(board, baseline, report, INITIATIVE_PLAN, defense=defense)
+    assert rows and rows[0]["san"] != "Bb4"
+    assert elapsed < 4.5
+    anchor = max(line.score.pov(board.turn).score(mate_score=10000) for line in baseline)
+    cards, _ = rendered(board, baseline, report, INITIATIVE_PLAN, defense=defense, return_cards=True)
+    assert all(anchor - card.review.score.pov(board.turn).score(mate_score=10000) <= 75 for card in cards)
+
+
+@pytest.mark.parametrize("number", [13, 17, 21, 24, 30])
+def test_tc16b_scandinavian_pivots_to_defense_without_empty_cards(stockfish, number):
+    board = before(SCANDINAVIAN, number, chess.BLACK)
+    baseline = actual(stockfish, board)
+    report = initiative(stockfish, board, baseline)
+    defense = analyze_defense(stockfish, board, baseline, Event()) if needs_defense(board, baseline) else None
+    rows, status = rendered(board, baseline, report, INITIATIVE_PLAN, defense=defense)
+    assert rows
+    assert all("دفاع اولیه" not in row["role"] for row in rows)
+    assert "پیدا نشد" not in status
+    assert all(row["san"] in {board.san(move) for move in board.legal_moves} for row in rows)
+
+
+def test_tc16c_continuation_resets_when_opponent_refutes_previous_plan():
+    board = position("e4 e5 Nf3 Nc6")
+    parent = position("e4 e5")
+    parent_line = candidate(parent, "Nf3 Nc6 Bc4", 50)
+    worker = AnalysisWorker.__new__(AnalysisWorker)
+    worker._plans = {(worker._key(parent), INITIATIVE_PLAN): preview_plan(parent, (parent_line,), INITIATIVE_PLAN, Event())}
+    worker._plan_previews = {}
+    worker._cache = {worker._key(parent): (parent_line,)}
+    worker._preview_cache = {}
+    healthy = (candidate(board, "Bc4 Bc5", 40),)
+    followup = worker._continuation(board, INITIATIVE_PLAN, lines=healthy)
+    assert followup is not None and board.san(followup.exact_move) == "Bc4"
+    refuted = (candidate(board, "Bc4 Bc5", -150),)
+    assert worker._continuation(board, INITIATIVE_PLAN, lines=refuted) is None
+
+
+def test_tc16e_deadline_expiry_in_immediate_does_not_raise():
+    board = position(DAMIANO)
+    offer = replace(candidate(board, "Nxe5 fxe5 Qh5+", 320), depth=14)
+    quiet = replace(candidate(board, "Bc4 Nc6", 120), depth=14)
+    clock = iter([0.0, 0.0, 0.0, 3.0, 3.6, 3.6, 3.6, 3.6, 3.6, 3.6])
+    engine = Mock()
+    engine.analyse.return_value = (replace(offer, depth=17), replace(quiet, depth=17))
+    with patch("chess_analyzer.style_search.monotonic", side_effect=lambda: next(clock, 10.0)):
+        report = search_plan(engine, None, board, (offer, quiet), INITIATIVE_PLAN, Event(), survey=ScoutLines())
+    assert report.plan == INITIATIVE_PLAN
+
+
+def test_tc17a_exchange_sac_and_brilliant_mate_priority():
+    board = position("Nf3 c5 g4 d5 Bh3 h5 Ne5 f6 Ng6 Rh6 Nxf8 Kxf8 d4 g5 f4 hxg4 Bg2 g3 Qd3 gxh2 fxg5 fxg5 Bxg5 Rh8 Nc3 c4 Qg6 Qc7 Rf1+ Nf6")
+    sac = Candidate(board.parse_san("Rxf6+"), chess.engine.PovScore(chess.engine.Mate(4), chess.WHITE),
+                    play(board.copy(), "Rxf6+ exf6 Qxf6+ Kg8 Bxd5+ Kh7 Qh6#"), 18)
+    plain = Candidate(board.parse_san("Bxd5"), chess.engine.PovScore(chess.engine.Mate(3), chess.WHITE),
+                      play(board.copy(), "Bxd5 Qg3+ Kd2 Nd7 Qf7#"), 18)
+    witness = sacrifice_plan(board, sac.pv, verified_compensation=True, sacrifice_ply=0)
+    assert witness is not None and witness.piece == chess.ROOK and witness.cost == 80
+    after = board.copy()
+    after.push(sac.move)
+    take = Candidate(after.parse_san("exf6"), chess.engine.PovScore(chess.engine.Mate(-3), chess.BLACK),
+                     play(after.copy(), "exf6 Qxf6+ Kg8 Bxd5+ Kh7 Qh6#"), 18)
+    engine = Mock()
+    engine.analyse.side_effect = [(take,), ()]
+    verified, rejected = verify_sacrifice(engine, board, plain, sac, tactical_acceptances(board, sac.move, after), Event())
+    assert verified and not rejected and verified.review.label == "Brilliant"
+    offer_opt = replace(_direct_option(board, verified), control=plain)
+    plain_opt = preview_plan(board, (plain,), INITIATIVE_PLAN, Event()).options[0]
+    rows, _ = rendered(board, (plain, sac), PlanReport(INITIATIVE_PLAN, (plain_opt, offer_opt)), INITIATIVE_PLAN)
+    assert rows[0]["san"] == "Rxf6+" and rows[0]["grade"] == "Brilliant"
+
+
+def test_tc17b_scandinavian_bxh2_brilliant_and_phone_launcher(stockfish, independent_search):
+    launcher = (ROOT / "Start-Phone.cmd").read_text(encoding="utf-8")
+    assert "--phone-only" in launcher
+    board = position("e4 d5 exd5 Nf6 c4 c5 Nc3 e6 Qf3 exd5 Nxd5 Nxd5 cxd5 Bd6 Bc4 O-O Ne2 Nd7 O-O")
+    baseline = actual(stockfish, board)
+    report = initiative(stockfish, board, baseline)
+    rows, _ = rendered(board, baseline, report, INITIATIVE_PLAN)
+    assert rows and rows[0]["san"] == "Qh4" and all(row["san"] != "Bxh2+" for row in rows)
+
+
+def test_tc18a_tal_dark_forest_finds_tal_larsen_nd5(stockfish, independent_search):
+    board = chess.Board("rqb2rk1/3nbppp/p2pp3/6P1/1p1BPP2/2NB1Q2/PPP4P/2KR3R w - - 0 16")
+    baseline = actual(stockfish, board)
+    report = initiative(stockfish, board, baseline)
+    rows, _ = rendered(board, baseline, report, INITIATIVE_PLAN)
+    assert rows and any(row["san"] == "Nd5" for row in rows), [(r["san"], r["role"], r["score"]) for r in rows]
+    nd5 = next(row for row in rows if row["san"] == "Nd5")
+    assert nd5["grade"] != "Blunder" and ("تال" in nd5["role"] or nd5["grade"] == "Brilliant")
+
+
+def test_tc18b_tal_dark_forest_finds_botvinnik_tal_nf4(stockfish, independent_search):
+    board = chess.Board("2r3k1/pp4bp/3p2p1/3Ppb1n/1qr5/2N1B1PP/PP2QPBK/R1R5 b - - 0 21")
+    baseline = actual(stockfish, board)
+    report = initiative(stockfish, board, baseline)
+    rows, _ = rendered(board, baseline, report, INITIATIVE_PLAN)
+    assert rows and rows[0]["san"] == "Nf4", [(r["san"], r["role"], r["score"]) for r in rows]
+    assert "تال" in rows[0]["role"] or rows[0]["grade"] == "Brilliant"
+
+
+def test_tc18c_dark_forest_cliff_desperado_and_flat_blunder_rejection():
+    from chess_analyzer.dark_forest import _tal_candidates, search_dark_forest
+    from chess_analyzer.style_search import _intentions
+    # 1. Tal cliff acceptance vs flat blunder rejection
+    board = chess.Board("rqb2rk1/3nbppp/p2pp3/6P1/1p1BPP2/2NB1Q2/PPP4P/2KR3R w - - 0 16")
+    quiet = replace(candidate(board, "Ne2 Nc5", 60), depth=16)
+    nd5 = board.parse_san("Nd5")
+    after = board.copy()
+    after.push(nd5)
+    r1 = replace(candidate(after, "exd5 exd5 f5", 65), depth=14)
+    r2 = replace(candidate(after, "Re8 Qh5", -240), depth=14)
+    r3 = replace(candidate(after, "Bd8 Qh5", -310), depth=14)
+    engine = Mock()
+    engine.analyse.side_effect = [
+        (replace(candidate(board, "Nd5 exd5", -65), depth=11),),
+        (r1, r2, r3),
+        (),
+        (),
+        (),
+        (),
+    ]
+    intents = _intentions(board, Event(), anchor_cp=60)
+    hits = search_dark_forest(engine, None, board, (quiet,), quiet, intents, Event())
+    assert hits and hits[0].review.move == nd5 and hits[0].cliff_cp >= 250
+    bad1 = replace(candidate(after, "exd5 exd5", 150), depth=14)
+    bad2 = replace(candidate(after, "Re8 Qh5", 140), depth=14)
+    bad3 = replace(candidate(after, "Bd8 Qh5", 130), depth=14)
+    engine.analyse.side_effect = [
+        (replace(candidate(board, "Nd5 exd5", -150), depth=10),),
+        (bad1, bad2, bad3),
+        (),
+        (),
+        (),
+    ]
+    assert not search_dark_forest(engine, None, board, (quiet,), quiet, intents, Event())
+    # 2. Bortnyk-style desperado detection (leaving hanging knight on c3 while lunging with Qh5)
+    desp = chess.Board("r1bq1rk1/ppp2ppp/2np4/2b1p3/1p2P3/2NP1N2/PPP2PPP/R1BQ1RK1 w - - 0 9")
+    desp_intents = _intentions(desp, Event(), anchor_cp=0)
+    cands = _tal_candidates(desp, desp_intents, (), Event())
+    assert any(desp.san(m) == "Ng5" and is_desp for _, _, is_desp, _, m in cands)
+
+
+def test_tc16d_worker_runs_defense_inside_initiative_plan():
+    worker = AnalysisWorker.__new__(AnalysisWorker)
+    board = chess.Board()
+    worker.engine = Mock()
+    worker.forecast = Mock()
+    worker.forecast.lookup.return_value = None
+    worker._tactical_cache = {}
+    worker._plan_evidence = Mock(return_value=None)
+    worker._emit = Mock()
+    worker._lines = Mock(return_value=(candidate(board, "e4 e5", -250),))
+    worker._run_plan = Mock(return_value=PlanReport(INITIATIVE_PLAN, ()))
+    worker._run_defense = Mock()
+    worker._run_tactical_scan = Mock()
+    worker._process(Job(1, board, berserk_tactics=True))
+    worker._run_defense.assert_called_once()
+
+
+def test_initiative_book_screens_queen_gambits_and_the_london_pawn_storm():
+    white = {line.move: line for line in opening_lines(london_before(2))}
+    assert white[chess.Move.from_uci("c2c4")].screened and white[chess.Move.from_uci("c2c4")].target_motif
+    assert not white[chess.Move.from_uci("e2e4")].screened and white[chess.Move.from_uci("e2e4")].target_motif
+    branch = position("d4 d5 Bf4 e6 e3 Nf6 Bd3 Be7 Nd2 O-O")
+    assert any(branch.san(entry.move) == "h4" and entry.target_motif and entry.screened for entry in opening_lines(branch))
+
+
+def test_healthy_opening_themes_keep_their_repertoire_order():
+    board = london_before(2)
+    lines = (candidate(board, "Nf3 Nf6 c4", 28), candidate(board, "c4 e6 Nc3", 15),
+             candidate(board, "Bf4 c5 e3", 27))
+    rows, _ = rendered(board, lines, preview_plan(board, lines, INITIATIVE_PLAN, Event()), INITIATIVE_PLAN)
+    assert [row["san"] for row in rows] == ["c4", "Nf3", "Bf4"]
+
+
+def test_london_attack_can_use_castling_and_a_rook_behind_the_queen():
+    cases = ((10, "O-O a6 c3", 100), (21, "Rfd1 gxf6 Qxf6", 450))
+    for number, pv, score in cases:
+        board = london_before(number)
+        line = candidate(board, pv, score)
+        option, = preview_plan(board, (line,), INITIATIVE_PLAN, Event()).options
+        assert option.review.move == line.move
+        assert option.review.label in ("Best", "Excellent", "Good")
+        assert option.reason
+
+
+@pytest.mark.parametrize(("number", "quiet"), [(2, "Bf4"), (4, "Bb5+"), (5, "Be2"), (6, "Nd2"),
+                                               (8, "a4"), (9, "a5")])
+def test_tc10_london_prefers_attacking_preparation_in_the_opening(stockfish, number, quiet):
+    board = london_before(number)
+    baseline = actual(stockfish, board)
+    report = initiative(stockfish, board, baseline)
+    rows, _ = rendered(board, baseline, report, INITIATIVE_PLAN)
+    assert rows and rows[0]["san"] != quiet, (rows, report.refuted)
+    if number == 2:
+        assert rows[0]["san"] == "c4" and rows[0]["assessment"] == "initiative_book"
+
+
+@pytest.mark.parametrize("number", [10, 14, 15, 16, 18, 21, 23, 24])
+def test_tc10_london_keeps_tactics_and_mates_after_the_opening(stockfish, number):
+    board = london_before(number)
+    baseline = actual(stockfish, board)
+    report = initiative(stockfish, board, baseline)
+    assert baseline[0].move not in report.refuted
+    rows, status = rendered(board, baseline, report, INITIATIVE_PLAN)
+    assert rows, (number, status, [(board.san(line.move), str(line.score.pov(board.turn))) for line in baseline])
+    if number in (14, 15):
+        expected = "Nxc6" if number == 14 else "Nxd8"
+        assert any(row["san"] == expected and row["plan"] == "ضربهٔ تاکتیکی · تبدیل برتری به حمله" for row in rows)
+    if number == 21:
+        assert all(row["san"].endswith("#") for row in rows)
+    if number == 23:
+        assert rows[0]["san"] == "Bd6+"
+        mating_line = next(option.review.pv for option in report.options if option.review.san == "Bd6+")
+        for move in mating_line:
+            board.push(move)
+        assert board.is_checkmate()
+    if number == 24:
+        assert "Qe7#" in {row["san"] for row in rows}
+
+
+@pytest.mark.parametrize("number", [11, 12, 13, 17, 19, 20, 22])
+def test_tc10_london_shows_early_conversion_cards_between_checkpoints(stockfish, number):
+    board = london_before(number)
+    lines = actual(stockfish, board)
+    report = preview_plan(board, lines, INITIATIVE_PLAN, Event())
+    assert rendered(board, lines, report, INITIATIVE_PLAN)[0]
+
+
+def test_tc09_steinitz_development_trap_sacrifice_and_counterattack(stockfish, independent_search):
+    early = position(STEINITZ_DEVELOPMENT)
+    baseline = actual(stockfish, early)
+    rows, _ = rendered(early, baseline, initiative(stockfish, early, baseline), INITIATIVE_PLAN)
+    assert rows and all(row["san"] != "Bxc6" for row in rows)
+
+    before_trap = position(STEINITZ_DEVELOPMENT + " Be3 a6")
+    baseline = actual(stockfish, before_trap)
+    report = initiative(stockfish, before_trap, baseline)
+    rows, _ = rendered(before_trap, baseline, report, INITIATIVE_PLAN)
+    assert rows and all(row["san"] != "Bxc6" for row in rows)
+    trap = next(row for row in rows if row["san"] == "Bc4")
+    assert trap["plan"] == "تدارک دام قربانی"
+    assert "Na5" in trap["lesson"] and "Bxf7+" in trap["lesson"]
+    assert next(option for option in report.options if option.review.san == "Bc4").conditional
+
+    root = position(STEINITZ)
+    baseline = actual(stockfish, root)
+    report = initiative(stockfish, root, baseline)
+    rows, _ = rendered(root, baseline, report, INITIATIVE_PLAN)
+    first = rows[0]
+    assert first["san"] == "Bxf7+" and first["grade"] == "Brilliant"
+    assert first["sacrifice"]["acceptance"] == "Kxf7"
+    assert all(san in first["pv"] for san in ("Qh5+", "Qxa5"))
+    assert all(row["san"] != "Ne6" for row in rows)
+
+    for played, expected in (("Ne6 fxe6", "Qh5+"), ("Ne6 fxe6 Qh5+ g6", "Qxa5")):
+        board = position(f"{STEINITZ} {played}")
+        baseline = actual(stockfish, board)
+        rows, _ = rendered(board, baseline, initiative(stockfish, board, baseline), INITIATIVE_PLAN)
+        counterattack = next((row for row in rows if row["san"] == expected), None)
+        assert counterattack, [(board.san(line.move), str(line.score.pov(board.turn))) for line in baseline]
+        assert counterattack["plan"] == "ضدحمله و بازگشت ابتکار"
+        assert counterattack["score"].startswith("-") and counterattack["grade"] != "Brilliant"
+
+
+def test_steinitz_recovery_survives_without_cached_plan(stockfish):
+    board = position(STEINITZ + " Bxf7+ Kxf7 Qh5+ g6")
+    baseline = actual(stockfish, board)
+    empty = PlanReport(INITIATIVE_PLAN, ())
+    # Importing at this point must recover the plan from the actual moves
+    # and today's engine line, without requiring the earlier position's cache.
+    rows, _ = rendered(board, baseline, empty, INITIATIVE_PLAN)
+    assert [row["san"] for row in rows] == ["Qxa5"]
+    assert rows[0]["grade"] != "Brilliant"
+    assert "Bxf7+" in rows[0]["lesson"]
+    without_history, _ = rendered(chess.Board(board.fen()), baseline, empty, INITIATIVE_PLAN)
+    assert without_history and all("Bxf7+" not in row["lesson"] for row in without_history)
+
+
+def test_steinitz_single_check_verifies_the_temporary_offer_at_depth_13():
+    board = position(STEINITZ)
+    line = replace(candidate(board, "Bxf7+ Kxf7 Qh5+ g6 Qxa5 b5", 260), depth=13)
+    after = board.copy()
+    after.push(line.move)
+    take = replace(candidate(after, "Kxf7 Qh5+ g6 Qxa5 b5", -250), depth=13)
+    engine = Mock()
+    engine.analyse.return_value = (take,)
+    offer, rejected = verify_sacrifice(engine, board, line, line, tactical_acceptances(board, line.move, after),
+                                       Event())
+    assert not rejected and offer.review.label == "Brilliant"
+    assert offer.review.depth == 13 and offer.review.sacrifice.acceptance == "Kxf7"
+
+
+def test_recovery_is_replayed_after_a_different_reply():
+    empty = PlanReport(INITIATIVE_PLAN, ())
+    board = position(STEINITZ + " Bxf7+ Kxf7 Qh5+ Ng6")
+    checked = candidate(board, "Qd5+ Ke8 Qxa5 c5", 253)
+    rows, _ = rendered(board, (checked,), empty, INITIATIVE_PLAN)
+    assert [row["san"] for row in rows] == ["Qd5+"]
+    assert "Qxa5" in rows[0]["lesson"]
+
+
+def test_focused_recovery_survives_a_shallow_unfavorable_comparison():
+    board = position(STEINITZ + " Ne6 fxe6")
+    lead = candidate(board, "Bd3 Nac6", -465)
+    check = candidate(board, "Qh5+ g6 Qxa5 b5", -560)
+    engine = Mock()
+    engine.analyse.return_value = (replace(lead, score=chess.engine.PovScore(chess.engine.Cp(-525), chess.WHITE)),
+                                   replace(check, score=chess.engine.PovScore(chess.engine.Cp(-538), chess.WHITE)))
+    options = _recheck_recovery(engine, board, (lead, check), lead, Event())
+    assert engine.analyse.call_args.kwargs["root_moves"] == (lead.move, check.move)
+    rows, _ = rendered(board, (lead, check), PlanReport(INITIATIVE_PLAN, options), INITIATIVE_PLAN)
+    assert [row["san"] for row in rows] == ["Qh5+"]
+    assert rows[0]["plan"] == "ضدحمله و بازگشت ابتکار"
+
+
+def test_structural_setup_is_available_in_the_middlegame(independent_search):
+    board = chess.Board(position(STEINITZ_DEVELOPMENT).fen())
+    board.fullmove_number = 22
+    lines = (candidate(board, "Be3 Nxd4", 100), candidate(board, "Bxc6 Bxc6", 80))
+    rows, _ = rendered(board, lines, preview_plan(board, lines, INITIATIVE_PLAN, Event()), INITIATIVE_PLAN)
+    assert [row["san"] for row in rows] == ["Be3"]
+
+
+def test_tc11a_queens_gambit_excludes_bh6_after_its_legal_acceptance(stockfish, independent_search):
+    board = before(QUEENS_GAMBIT, 19)
+    baseline = actual(stockfish, board)
+    move = board.parse_san("Bh6")
+    after = board.copy()
+    after.push(move)
+    assert after.parse_san("gxh6") in tactical_acceptances(board, move, after)
+    assert all(after.san(reply) != "Bxh6+" for reply in after.legal_moves)
+    rows, _ = rendered(board, baseline, initiative(stockfish, board, baseline), INITIATIVE_PLAN)
+    assert rows and rows[0]["san"] != "Bh6"
+    assert not any(row["san"] == "Bh6" and row["grade"] == "Brilliant" for row in rows)
+
+
+def test_tc11a_acceptance_with_check_rejects_an_expensive_offer():
+    board = chess.Board("6k1/5pbp/8/8/5B2/8/8/2KQ4 w - - 0 19")
+    control = replace(candidate(board, "Qd2", 720), depth=19)
+    offer = replace(candidate(board, "Bh6 Bxh6+ Kb1 Bd2 Qg4+ Kf8 Qc8+ Ke7 Qc7+", 570), depth=19)
+    after = board.copy()
+    after.push(offer.move)
+    take = replace(candidate(after, "Bxh6+ Kb1 Bd2 Qg4+ Kf8 Qc8+ Ke7 Qc7+", -580), depth=19)
+    assert after.gives_check(take.move)
+    engine = Mock()
+    engine.analyse.side_effect = [(take,), ()]
+    verified, refuted = verify_sacrifice(engine, board, control, offer, {take.move: 330}, Event())
+    assert verified is None and refuted
+
+
+def test_tc11b_queens_gambit_proves_the_mating_sacrifice(stockfish, independent_search):
+    board = before(QUEENS_GAMBIT, 30)
+    played = play(board.copy(), "Ne6+ Kxd6 Rd1+ Kxe6 Qe4#")
+    chain = describe_chain(board, played)
+    assert chain and chain.mate_move == "Qe4#"
+    assert [step.piece for step in chain.steps] == [chess.ROOK, chess.KNIGHT]
+    assert prove_mate(board, played[0], 3, Event(), hint=played) is None
+    baseline = actual(stockfish, board)
+    report = initiative(stockfish, board, baseline)
+    rows, _ = rendered(board, baseline, report, INITIATIVE_PLAN)
+    assert rows and (rows[0]["san"], rows[0]["grade"]) == ("Ne6+", "Brilliant")
+    proof = next(option.review for option in report.options if option.review.move == played[0])
+    assert proof.chain.forced_mate_in == proof.score.pov(board.turn).mate() == 5
+    after = board.copy()
+    for move in proof.pv:
+        after.push(move)
+    assert after.is_checkmate()
+
+
+def test_tc11c_depth_reversal_controls_rank_and_explains_the_final_grade():
+    board = position("e4 e5 Nf3 d6 d4 Bg4 dxe5 Bxf3 Qxf3 dxe5 Bc4 Nf6 Qb3 Qe7 Nc3 c6 Bg5 b5")
+    control = replace(candidate(board, "Be2 Qe6", 560), depth=19)
+    offer = replace(candidate(board, "Nxb5 cxb5 Bxb5+ Kd8 O-O-O+ Kc8 Rd3 Qc7 Rc3", 550), depth=19)
+    after = board.copy()
+    after.push(offer.move)
+    defense = replace(candidate(after, "cxb5 Bxb5+ Kd8 O-O-O+ Kc8 Rd3 Qc7 Rc3 Bc5 Bxf6 gxf6 Qd5", -590),
+                      depth=19)
+    initial_offer = replace(offer, score=chess.engine.PovScore(chess.engine.Cp(-140), board.turn), depth=7)
+    initial_control = replace(control, score=chess.engine.PovScore(chess.engine.Cp(260), board.turn), depth=7)
+    engine = Mock()
+    engine.analyse.side_effect = [(defense,), (initial_control, initial_offer)]
+    verified, rejected = verify_sacrifice(engine, board, control, offer,
+                                         tactical_acceptances(board, offer.move, after), Event())
+    assert verified and not rejected and verified.counterintuitive and verified.surprise_cp == 390
+    probe = engine.analyse.call_args.kwargs
+    assert (probe["depth"], probe["multipv"], probe["time_limit"]) == (7, 2, .12)
+    assert set(probe["root_moves"]) == {control.move, offer.move}
+    option = replace(_direct_option(board, verified), control=control)
+    assert option.review.label == "Brilliant"
+    assert option.role == "قربانی ضدشهودی · Brilliant"
+    assert "عمق ۷" in option.reason and "عمق 19" in option.reason
+
+    other = replace(candidate(board, "Bxf7+ Qxf7 Bxf6", 560), depth=19)
+    alternative = replace(option, review=replace(review_played_move(board, control, other), label="Brilliant"),
+                          counterintuitive=False, surprise_cp=0, weight=99)
+    report = PlanReport(INITIATIVE_PLAN, (alternative, option))
+    rows, _ = rendered(board, (control, other, offer), report, INITIATIVE_PLAN)
+    assert rows[0]["san"] == "Nxb5"
+
+    worker = AnalysisWorker.__new__(AnalysisWorker)
+    key = worker._key(board)
+    worker._cache = {}
+    worker._preview_cache = {key: (replace(initial_control, depth=13), replace(initial_offer, depth=13))}
+    worker._preview_labels = OrderedDict()
+    worker._tactical_cache = worker._defense_cache = {}
+    worker._plans = {(key, INITIATIVE_PLAN): report}
+    worker._emit = Mock()
+    job = Job(1, after, berserk_tactics=True)
+    assert worker._preview_grade(job, board, offer.move, cached_only=True)
+    assert worker._emit.call_args.args[2].label in ("Inaccuracy", "Mistake", "Blunder")
+    worker._cache[key] = (control, other, offer)
+    assert worker._grade(job, board, offer.move, cached_only=True)
+    _, event, grade = worker._emit.call_args.args
+    assert event == "played_confirmed" and grade.label == "Brilliant"
+    assert grade.reason == option.review.reason
+    assert grade.reason.count("اشتباه به نظر می‌رسید") == 1
+    ordinary_reason = replace(option, review=replace(option.review, reason="جبران قربانی تأیید شد."),
+                              counterintuitive=False)
+    worker._plans[(key, INITIATIVE_PLAN)] = replace(report, options=(ordinary_reason,))
+    assert worker._grade(job, board, offer.move, cached_only=True)
+    assert worker._emit.call_args.args[2].reason.startswith("در ارزیابی اولیه اشتباه به نظر می‌رسید")
+
+
+def test_tc12_bishops_opening_keeps_cards_and_arrows_for_all_black_turns(stockfish, independent_search):
+    def analyse_turns(numbers):
+        engine = EngineSession(ROOT, repeatable=True)
+        try:
+            engine.start()
+            results = []
+            for number in numbers:
+                board = before(BISHOPS_OPENING, number, chess.BLACK)
+                baseline = actual(engine, board)
+                results.append((number, board, baseline, initiative(engine, board, baseline)))
+            return results
+        finally:
+            engine.close()
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        groups = tuple(pool.map(analyse_turns, (range(start, 30, 3) for start in range(13, 16))))
+    aligned, counterattacks = [], []
+    for number, board, baseline, report in sorted(item for group in groups for item in group):
+        rows, _ = rendered(board, baseline, report, INITIATIVE_PLAN)
+        assert rows, (number, [(board.san(line.move), str(line.score.relative)) for line in baseline])
+        assert all(row["grade"] not in ("Mistake", "Blunder") for row in rows), number
+        if 24 <= number <= 28:
+            assert any(row["plan"].startswith("ضدحمله") for row in rows), number
+        options = {option.review.move: option for option in report.options}
+        for row in rows:
+            move = board.parse_san(row["san"])
+            option = options.get(move)
+            reply = option.review.pv[1] if option and len(option.review.pv) > 1 else None
+            features = extract_features(board, move, reply, anchor_cp=-100)
+            if 14 <= number <= 20 and features["open_king_file_alignment"] > 0:
+                aligned.append(number)
+            if 24 <= number <= 28 and (features["counterplay_when_behind"] > .5
+                                       or features["open_king_file_alignment"] > 0
+                                       or features["pawn_storm_king_wing"] > 0):
+                counterattacks.append(number)
+    assert len(set(aligned)) >= 3, aligned
+    assert len(set(counterattacks)) >= 3, counterattacks
+
+
+@pytest.mark.parametrize(("number", "san", "take"), [(4, "Bc4", "dxc3"), (8, "Bxf7+", "Kxf7")])
+def test_tc13_caro_kann_finds_both_brilliants_without_the_book(stockfish, independent_search, number, san, take):
+    board = before(CARO_KANN, number)
+    baseline = actual(stockfish, board)
+    report = initiative(stockfish, board, baseline)
+    rows, _ = rendered(board, baseline, report, INITIATIVE_PLAN)
+    assert rows and (rows[0]["san"], rows[0]["grade"]) == (san, "Brilliant")
+    option = next(option for option in report.options if option.review.san == san)
+    assert option.review.sacrifice.acceptance == take
+    if number == 4:
+        drawn_root = replace(candidate(board, "Bc4 Nf6 e5", -1), depth=18)
+        after = board.copy()
+        after.push(drawn_root.move)
+        accepted = replace(candidate(after, "dxc3 Qxf7+ Kd7 dxc3 Kc7 Bf4+ Kb6 Rd1 Nd7 Be6 a5 Be3+", -488),
+                           depth=17)
+        engine = Mock()
+        engine.analyse.side_effect = [(accepted,), ()]
+        verified, refuted = verify_sacrifice(engine, board, drawn_root, drawn_root,
+                                             tactical_acceptances(board, drawn_root.move, after), Event())
+        assert not refuted and verified.review.label == "Brilliant"
+    else:
+        play(board, "Bxf7+ Kxf7 fxg7+ Kxg7")
+        assert actual(stockfish, board)[0].move == board.parse_san("Bc3")
+
+
+def test_tc14_initiative_features_match_exactly_after_mirroring_ten_positions():
+    positions = (
+        chess.Board(), position(LASKER), position(STEINITZ), position(DAMIANO),
+        before(QUEENS_GAMBIT, 30), before(CARO_KANN, 8), before(BISHOPS_OPENING, 17, chess.BLACK),
+        before(BISHOPS_OPENING, 21, chess.BLACK), before(LONDON, 14), before(BISHOPS_OPENING, 29, chess.BLACK),
+    )
+    for board in positions:
+        for move in board.legal_moves:
+            after = board.copy()
+            after.push(move)
+            reply = next(iter(after.legal_moves), None)
+            features = extract_features(board, move, reply, anchor_cp=-120)
+            mirrored = extract_features(board.mirror(), mirror_move(move),
+                                        mirror_move(reply) if reply is not None else None, anchor_cp=-120)
+            assert tuple(features) == FEATURE_NAMES
+            assert features == mirrored, (board.fen(), board.san(move))
+
+
+@pytest.mark.parametrize(("fen", "san", "reply", "name", "expected"), [
+    ("4k2r/8/8/8/8/8/7P/R3K3 w k - 0 1", "h3", "O-O", "enemy_king_flights_delta", 0.),
+    ("3q2k1/8/8/8/8/8/8/2Q1K3 w - - 0 1", "Qd2", "Qxd2+", "anti_queen_trade", -1.),
+    ("6k1/8/7P/8/8/8/8/4K3 w - - 0 1", "h7+", None, "pawn_storm_king_wing", 1.),
+])
+def test_tc14_reply_geometry_and_seventh_rank_storm(fen, san, reply, name, expected):
+    board = chess.Board(fen)
+    move = board.parse_san(san)
+    after = board.copy()
+    after.push(move)
+    answer = after.parse_san(reply) if reply else None
+    for mirrored in (False, True):
+        if mirrored:
+            board = board.mirror()
+            move = mirror_move(move)
+            answer = mirror_move(answer) if answer else None
+        assert extract_features(board, move, answer)[name] == expected
+
+
+def test_tc15_numeric_model_generalizes_to_the_players_held_out_games():
+    games = load_games(CORPUS_PATH)
+    training, holdout = split_games(games)
+    assert len(games) == 50 and sum(game.attacker for game in games) == 25
+    assert (len(training), len(holdout)) == (40, 10)
+    assert {game.key for game in training}.isdisjoint(game.key for game in holdout)
+    corpus = {game.moves for game in games}
+    for notation in (LONDON, STEINITZ + " Ne6 fxe6 Qh5+ g6", QUEENS_GAMBIT, BISHOPS_OPENING, CARO_KANN):
+        assert tuple(position(notation).move_stack) not in corpus
+    assert MODEL_PATH.stat().st_size < 5000
+    model = json.loads(MODEL_PATH.read_text(encoding="utf-8"))
+    assert set(model) == {"feature_names", "mean", "std", "setup_weights", "strike_weights", "top1_acc",
+                          "top3_acc", "contested_top3_acc"}
+    assert tuple(model["feature_names"]) == FEATURE_NAMES
+    assert all(len(model[key]) == len(FEATURE_NAMES) and all(isinstance(value, (int, float)) for value in model[key])
+               for key in ("mean", "std", "setup_weights", "strike_weights"))
+    assert .7 < model["top3_acc"] <= 1
+    assert 0 < model["contested_top3_acc"] <= model["top3_acc"]
+    for key in ("setup_weights", "strike_weights"):
+        coefficients = dict(zip(FEATURE_NAMES, model[key], strict=True))
+        assert all(coefficients[name] > 0 for name in ("anti_queen_trade", "anti_sterile_trade",
+                                                        "counterplay_when_behind", "king_ring1_delta"))
+    for number, san in ((15, "Rde8"), (20, "Nh5"), (21, "Rf4"), (22, "Nxf4")):
+        board = before(BISHOPS_OPENING, number, chess.BLACK)
+        active, passive = board.parse_san(san), board.parse_san("Kh8")
+        assert score_setup(board, active, anchor_cp=-100)[0] > score_setup(board, passive, anchor_cp=-100)[0], san
+        if san == "Rf4":
+            assert score_strike(board, active, anchor_cp=-100) > score_strike(board, passive, anchor_cp=-100)
+            assert extract_features(board, active)["exchange_sac_compensation"] == 1
+
+
+def test_tc07_perpetual_proves_the_draw_and_restores_the_material_loser():
+    board = chess.Board("2k5/pp2n2Q/4q3/P2p4/8/P1p5/2P2PKP/5R2 b - - 0 21")
+    check = board.parse_san("Qg4+")
+    assert material(board, board.turn) < 0
+    start = monotonic()
+    proof = prove_perpetual_checks(board, (check,), Event())[check]
+    assert monotonic() - start < 0.3
+    replay = board.copy()
+    for move in proof.moves:
+        replay.push(move)
+    assert replay.is_repetition(3)
+    inferior = candidate(board, "Qg4+ Kh1 Qf3+ Kg1 Qg4+", -170)
+    with patch("chess_analyzer.check_pressure._nominate", return_value=((), set())):
+        report = analyze_check_pressure(None, None, board, (inferior,), Event(), survey=ScoutLines())
+    rescue = ordered_pressure(board, report, DEFAULT_BAND)[0]
+    assert rescue.proven and rescue.priority == 5
+    assert rescue.review.score.pov(board.turn) == chess.engine.Cp(0)
+    # Six responses, including quiet blocks and a countercheck, must not
+    # turn an available checking line into a false proof of perpetual.
+    wide = chess.Board("1Q4q1/8/8/8/7K/7n/P3r3/1Nk2b1b w - - 0 1")
+    root = wide.parse_san("Qc7+")
+    after = wide.copy()
+    after.push(root)
+    assert after.legal_moves.count() == 6 and all(after.is_legal(after.parse_san(s)) for s in ("Rc2", "Bc6"))
+    assert root not in prove_perpetual_checks(wide, (root,), Event())
+
+
+def test_tc08_transpositions_and_switching_styles_clear_old_cards():
+    first = position("e4 e5 Nf3 Nc6")
+    second = position("Nf3 Nc6 e4 e5")
+    assert position_key(first) == position_key(second)
+    assert AnalysisWorker._key(first) == AnalysisWorker._key(second)
+    repeated = position("Nf3 Nf6 Ng1 Ng8")
+    assert position_key(repeated) != position_key(chess.Board())
+    with patch("chess_analyzer.session.AnalysisWorker"):
+        session = AnalysisSession(ROOT)
+        try:
+            session.worker.forecast.lookup.return_value = None
+            board = session.board = position(KING_HUNT + " h4 h5 Bxb7 Bxb7 Qf5+ Kh6 d4+ g5")
+            session.creative_plan_value.set(CHECK_PRESSURE)
+            session._preferences_changed(None)
+            root = candidate(board, "Qf7 Qe7 hxg5+ Qxg5 Rxh5#", 300)
+            session.lines = (root,)
+            session.pressure_result = preview_check_pressure(board, (root,))
+            session._draw_lines()
+            assert session.card_rows[0]["san"] == "Qf7"
+            session.tactical_result = object()
+            session.plan_result = PlanReport(INITIATIVE_PLAN, ())
+            session.creative_plan_value.set(INITIATIVE_PLAN)
+            session._preferences_changed(None)
+            assert session.plan_result is session.pressure_result is session.tactical_result is None
+            card, = session.display_moves
+            assert card.move == root.move and card.plan and card.pressure is None
+            assert len(session.arrows) == len(session.card_rows)
+        finally:
+            session.close()
+
+
+@pytest.mark.parametrize("plan", [INITIATIVE_PLAN, CHECK_PRESSURE])
+def test_worker_runs_only_the_selected_search_and_skips_archive_comparison(plan):
+    worker = AnalysisWorker.__new__(AnalysisWorker)
+    board = chess.Board()
+    worker.engine = Mock()
+    worker.forecast = Mock()
+    worker.forecast.lookup.return_value = None
+    worker._tactical_cache = {}
+    worker._plan_evidence = Mock(return_value=None)
+    worker._emit = Mock()
+    worker._lines = Mock(return_value=(candidate(board, "e4 e5", 20),))
+    worker._run_plan = Mock(return_value=PlanReport(INITIATIVE_PLAN, ()))
+    worker._run_check_pressure = Mock(return_value=PressureReport(()))
+    worker._run_tactical_scan = Mock()
+    worker._compare_local = Mock()
+    worker._archive = Mock()
+    worker._process(Job(1, board, check_pressure=plan == CHECK_PRESSURE, berserk_tactics=True))
+    assert worker._run_plan.call_count == int(plan == INITIATIVE_PLAN)
+    assert worker._run_check_pressure.call_count == int(plan == CHECK_PRESSURE)
+    worker._run_tactical_scan.assert_called_once()
+    worker._compare_local.assert_not_called()
+    worker._archive.assert_not_called()
+
+
+def test_stockfish_only_plan_cache_is_used_until_a_scout_can_upgrade_it():
+    worker = AnalysisWorker.__new__(AnalysisWorker)
+    worker.engine = Mock()
+    worker.berserk = Mock()
+    worker.berserk.build_signature.return_value = ()
+    worker._cache = {}
+    worker._plans = OrderedDict()
+    worker._plan_previews = OrderedDict()
+    worker._failed_scout_build = None
+    worker._scout_retry_at = 0.0
+    worker._emit = Mock()
+    board = chess.Board()
+    key = worker._key(board)
+    lines = (candidate(board, "e4 e5", 20),)
+    job = Job(1, board, berserk_tactics=True)
+    worker._cache[key] = lines
+    plain = PlanReport(INITIATIVE_PLAN, ())
+    surveyed = PlanReport(INITIATIVE_PLAN, (), ScoutLines("Berserk", lines))
+    with patch("chess_analyzer.worker.search_plan", side_effect=[plain, surveyed]) as search:
+        assert worker._run_plan(job, key, lines, INITIATIVE_PLAN) is plain
+        assert not plain.has_scout
+        assert worker._run_plan(job, key, lines, INITIATIVE_PLAN) is plain
+        search.assert_called_once()
+        worker.berserk.build_signature.return_value = ("installed",)
+        with patch("chess_analyzer.worker.scout_lines", return_value=surveyed.survey):
+            assert worker._run_plan(job, key, lines, INITIATIVE_PLAN) is surveyed
+        assert search.call_count == 2 and surveyed.has_scout
+
+
+def test_tc18d_berserk_arbiter_winning_conversion_and_elo_priority():
+    from chess_analyzer.coach import review_played_move
+    from chess_analyzer.dark_forest import search_dark_forest
+    from chess_analyzer.engine import ScoutLines
+    from chess_analyzer.style_search import PlanOption, PlanReport, _intentions, _structural_sacrificial_setup
+
+    # 1. Berserk fooled by sacrifice trap boosts tal_score and notes Berserk in reason
+    board = chess.Board("rqb2rk1/3nbppp/p2pp3/6P1/1p1BPP2/2NB1Q2/PPP4P/2KR3R w - - 0 16")
+    quiet = replace(candidate(board, "Ne2 Nc5", 60), depth=16)
+    nd5 = board.parse_san("Nd5")
+    after = board.copy()
+    after.push(nd5)
+    r1 = replace(candidate(after, "exd5 exd5 f5", 75), depth=14)
+    r2 = replace(candidate(after, "Re8 Qh5", -210), depth=14)
+    r3 = replace(candidate(after, "Bd8 Qh5", -280), depth=14)
+    engine = Mock()
+    engine.analyse.side_effect = [
+        (r1, r2, r3),
+        (),
+        (),
+        (),
+        (),
+    ]
+    scout = Mock()
+    scout.analyse.side_effect = [
+        (replace(candidate(board, "Nd5 exd5", -75), depth=10),),
+        (r2, r1),
+    ]
+    survey = ScoutLines("Berserk-Test", (quiet,))
+    intents = _intentions(board, Event(), anchor_cp=60)
+    hits = search_dark_forest(engine, scout, board, (quiet,), quiet, intents, Event(), survey=survey)
+    assert hits and hits[0].review.move == nd5 and hits[0].berserk_fooled
+    assert hits[0].review.label == "Mistake"
+    assert "برزرک" in hits[0].reason
+
+    # 2. Winning-position ranking (>= 350cp) prevents sloppy Inaccuracy outranking Best
+    win_board = chess.Board("8/3n4/p2pk1p1/Nb2p3/8/2P2PP1/PP5P/3R2K1 w - - 0 28")
+    best_line = replace(candidate(win_board, "Nb7", 900), depth=18)
+    sloppy_line = replace(candidate(win_board, "Nc6", 760), depth=18)
+    setup = _structural_sacrificial_setup(win_board, (best_line, sloppy_line), {}, best_line)
+    assert setup and setup[0].review.move == best_line.move
+
+    # 3. Elo-matched move takes #1 on ordinary position, but real sacrifice still overrides it
+    elo_opt = PlanOption(
+        review=review_played_move(board, quiet, candidate(board, "Na4", 10)),
+        role="حرکت هم‌سطح · Elo 1500",
+        reason="انتخاب هم‌سطح",
+        demand=hits[0].demand,
+        tier=2,
+        weight=0.0,
+        sacrifice_ply=-1,
+        control=quiet,
+        elo_matched=True,
+    )
+    rep_ordinary = PlanReport(INITIATIVE_PLAN, (elo_opt,))
+    rows_ord, _ = rendered(board, (quiet, candidate(board, "Na4", 10)), rep_ordinary, INITIATIVE_PLAN)
+    assert rows_ord and rows_ord[0]["san"] == "Na4"
+
+    tal_opt = PlanOption(
+        hits[0].review, hits[0].role, hits[0].reason, hits[0].demand, 5, hits[0].tal_score,
+        sacrifice_ply=0, control=quiet, speculative=True, cliff_cp=hits[0].cliff_cp,
+    )
+    rep_sac = PlanReport(INITIATIVE_PLAN, (elo_opt, tal_opt))
+    rows_sac, _ = rendered(board, (quiet, candidate(board, "Na4", 10)), rep_sac, INITIATIVE_PLAN)
+    assert rows_sac and rows_sac[0]["san"] == "Nd5"
+
+
+def test_tc18e_elo_wiring_plan_cache_and_berserk_direct_verification():
+    from unittest.mock import patch as mock_patch
+    from chess_analyzer.dark_forest import _berserk_arbiter
+    from chess_analyzer.session import AnalysisSession, _band_target_elo
+    from chess_analyzer.style_search import preview_plan
+
+    # 4.1: Elo band reaches Job.target_elo and changing band in INITIATIVE_PLAN resubmits
+    with mock_patch("chess_analyzer.session.AnalysisWorker") as worker_cls:
+        worker_cls.return_value.forecast.lookup.return_value = None
+        session = AnalysisSession(ROOT)
+        try:
+            session._position_changed()
+            session.creative_plan_value.set(INITIATIVE_PLAN)
+            session._preferences_changed(None)
+            for label, expected in (("800–1000", 900), ("1800–2000", 1900)):
+                session.band_value.set(label)
+                before = session.worker.submit.call_count
+                session._band_changed(None)
+                assert session.worker.submit.call_count == before + 1
+                sent_job = session.worker.submit.call_args.args[0]
+                assert sent_job.target_elo == expected == _band_target_elo(session.band_by_label[label])
+        finally:
+            session.close()
+
+    # 4.2: Plan cache written with (pos, style, target_elo) is read by _continuation and _plan_evidence
+    parent = position("e4 e5")
+    child = position("e4 e5 Nf3 Nc6")
+    parent_line = candidate(parent, "Nf3 Nc6 Bc4", 50)
+    child_line = candidate(child, "Bc4 Bc5", 40)
+    worker = AnalysisWorker.__new__(AnalysisWorker)
+    key = worker._key(parent)
+    worker._cache = {key: (parent_line,)}
+    worker._preview_cache = {}
+    worker._plan_previews = {}
+    report = preview_plan(parent, (parent_line,), INITIATIVE_PLAN, Event())
+    for cache_key in ((key, INITIATIVE_PLAN), (key, INITIATIVE_PLAN, None), (key, INITIATIVE_PLAN, 1500)):
+        worker._plans = {cache_key: report}
+        hint = worker._continuation(child, INITIATIVE_PLAN, lines=(child_line,), target_elo=1500)
+        assert hint is not None and child.san(hint.exact_move) == "Bc4"
+
+    # 4.3: Unevaluated off-list Berserk reply is never assumed fooled without direct Stockfish verification
+    after = position("e4")
+    scout = Mock()
+    scout.analyse.return_value = (replace(candidate(after, "c6", 0), depth=11),)
+    sf_replies = (candidate(after, "e5", 0), candidate(after, "c5", -130))
+    verdict_no_engine = _berserk_arbiter(scout, after, chess.WHITE, sf_replies, {}, 0, 0, 1.0, Event())
+    assert verdict_no_engine[0] is False
+
+    sf_mock = Mock()
+    # Depth-3 probe must NEVER be compared against depth-17 reference
+    sf_mock.analyse.return_value = (replace(candidate(after, "c6", -200), depth=3),)
+    verdict_shallow = _berserk_arbiter(scout, after, chess.WHITE, sf_replies, {}, 0, 0, 1.0, Event(), engine=sf_mock)
+    assert verdict_shallow[0] is False
+
+    sf_mock.analyse.return_value = (replace(candidate(after, "c6", -15), depth=17),)
+    verdict_sound = _berserk_arbiter(scout, after, chess.WHITE, sf_replies, {}, 0, 0, 1.0, Event(), engine=sf_mock)
+    assert verdict_sound[0] is False
+
+    sf_mock.analyse.return_value = (replace(candidate(after, "c6", -120), depth=17),)
+    verdict_refuted = _berserk_arbiter(scout, after, chess.WHITE, sf_replies, {}, 0, 0, 1.0, Event(), engine=sf_mock)
+    assert verdict_refuted[0] is True
+
+
+
+============================================================================
+FILE: tests/test_draw_defense.py (232 lines, 12142 B)
+============================================================================
+"""Defensive suggestions must separate legal draw proofs and practical chances."""
+
+from threading import Event
+import unittest
+from unittest.mock import Mock
+
+import chess
+from chess import engine
+
+from chess_analyzer.coach import EloBand, review_played_move
+from chess_analyzer.defense import DefenseOption, DefenseReport, DrawClaim, _draw_rule, analyze_defense, draw_claims, needs_defense, ordered_defenses
+from chess_analyzer.engine import Candidate
+from chess_analyzer.practice import MoveDemand, Skill
+
+
+STALEMATE = "7k/5Kq1/8/8/8/8/8/6R1 w - - 0 1"
+TRAP = "8/8/8/8/8/6k1/5q2/4R2K w - - 0 1"
+PERPETUAL = "6k1/r7/8/5p2/3BQ3/1q6/8/7K w - - 0 1"
+
+
+def candidate(board, san, score, depth=17):
+    value = engine.Cp(score) if isinstance(score, int) else score
+    position = board.copy()
+    pv = tuple(position.push_san(token) for token in san.split())
+    return Candidate(pv[0], engine.PovScore(value, board.turn), pv, depth)
+
+
+class DrawDefenseTests(unittest.TestCase):
+    def test_a_proven_stalemate_outside_engine_lines_overrides_the_losing_move(self):
+        for board, alternative, save in (
+            (chess.Board(STALEMATE), "Ke6", "Rxg7"),
+            (chess.Board(STALEMATE).mirror(), "Ke3", "Rxg2"),
+        ):
+            stockfish = Mock()
+            original = (candidate(board, alternative, -350),)
+            self.assertTrue(needs_defense(board, original))
+            plan = analyze_defense(stockfish, board, original, Event())
+            first = plan.options[0]
+            self.assertEqual(first.review.san, save)
+            self.assertEqual(first.role, "مساوی قطعی")
+            self.assertEqual(first.review.score.pov(board.turn).score(), 0)
+            self.assertEqual(plan.score.pov(board.turn).score(), 0)
+            self.assertIn("پات", first.reason)
+            stockfish.analyse.assert_not_called()
+
+    def test_forced_check_sequence_is_replayed_until_threefold(self):
+        board = chess.Board(PERPETUAL)
+        best = candidate(board, "Qd5+", 0)
+        report = analyze_defense(Mock(), board, (best,), Event())
+        first = report.options[0]
+        self.assertEqual(first.review.san, "Qe8+")
+        self.assertIn("کیش دائم", first.role)
+        self.assertIn("مطالبه", first.role)
+        terminal = board.copy()
+        for index, move in enumerate(first.review.pv):
+            if index % 2:
+                self.assertEqual(list(terminal.legal_moves), [move])
+            terminal.push(move)
+        self.assertTrue(terminal.is_repetition(3))
+        self.assertIsNone(_draw_rule(chess.Board(terminal.fen())))
+
+    def test_a_current_claim_is_displayed_before_the_next_move(self):
+        board = chess.Board("7k/8/8/8/8/6q1/8/K7 w - - 100 75")
+        report = analyze_defense(Mock(), board, (candidate(board, "Kb2", -300),), Event())
+        self.assertEqual(report.status, "همین موقعیت قابل‌مطالبهٔ مساوی است")
+        self.assertIn("همین حالا", report.options[0].reason)
+
+    def test_a_good_trap_states_the_reply_and_can_never_hide_a_refutation(self):
+        board = chess.Board(TRAP)
+        controls = (candidate(board, "Re2", -150), candidate(board, "Rb1", -173))
+        trap = candidate(board, "Re3+ Kh4", -152)
+        stockfish = Mock()
+        stockfish.analyse.side_effect = [(trap,), (controls[0], trap, controls[1])]
+        report = analyze_defense(stockfish, board, controls, Event())
+        first = report.options[0]
+        self.assertEqual(first.review.move, trap.move)
+        self.assertEqual(first.role, "دام پات")
+        self.assertIn("Qxe3", first.reason)
+        self.assertIn("می‌گریزد", first.reason)
+        self.assertIn(trap.move, stockfish.analyse.call_args_list[0].kwargs["root_moves"])
+        self.assertEqual(stockfish.analyse.call_args_list[1].kwargs["root_moves"][:2],
+                         tuple(line.move for line in controls))
+
+        refuted = candidate(board, "Re3+ Kh4", -290)
+        stockfish.analyse.side_effect = [(refuted,), (*controls, refuted)]
+        report = analyze_defense(stockfish, board, controls, Event())
+        self.assertTrue(all(option.review.move != trap.move for option in report.options))
+
+    def test_a_forced_loss_is_reported_as_resistance(self):
+        board = chess.Board("7k/8/8/8/8/6q1/8/K7 w - - 0 1")
+        lines = (candidate(board, "Kb2", engine.Mate(-9)), candidate(board, "Ka2", engine.Mate(-6)))
+        stockfish = Mock()
+        stockfish.analyse.return_value = []
+        report = analyze_defense(stockfish, board, lines, Event())
+        self.assertEqual(report.status, "تساوی پیدا نشد · دفاع مقاوم")
+        self.assertEqual([item.review.san for item in report.options], ["Kb2"])
+
+    def test_shallow_probe_cannot_replace_a_deeper_mate_with_a_draw(self):
+        board = chess.Board(TRAP)
+        original = (candidate(board, "Re2", engine.Mate(-9), depth=21),
+                    candidate(board, "Rb1", engine.Mate(-7), depth=21))
+        scout = candidate(board, "Re3+ Kh4", 0, depth=11)
+        stockfish = Mock()
+        stockfish.analyse.side_effect = [(scout,),
+                                        (scout, candidate(board, "Re2", -81, depth=11),
+                                         candidate(board, "Rb1", -87, depth=11))]
+        report = analyze_defense(stockfish, board, original, Event())
+        self.assertEqual(report.score.relative.mate(), -9)
+        self.assertEqual(report.depth, 21)
+        self.assertEqual(report.options[0].review.san, "Re2")
+
+    def test_elo_reranks_comparable_defenses_and_keeps_the_proven_draw_first(self):
+        board = chess.Board(TRAP)
+        hard = candidate(board, "Re3+ Kh4", -150)
+        easy = candidate(board, "Re2", -173)
+        complex_plan = DefenseOption(review_played_move(board, hard, hard), "دفاع", "", 1,
+                                     MoveDemand("پاسخ دقیق", "", Skill.PATTERNS, 5))
+        direct_plan = DefenseOption(review_played_move(board, hard, easy), "دفاع", "", 1,
+                                    MoveDemand("دفاع ساده", "", Skill.FUNDAMENTALS, 2))
+        report = DefenseReport("", (complex_plan, direct_plan), hard.score)
+        self.assertEqual(ordered_defenses(board, report, EloBand(800, 1000))[0], direct_plan)
+        self.assertEqual(ordered_defenses(board, report, EloBand(2400, 2600))[0], complex_plan)
+
+        position = chess.Board(PERPETUAL)
+        baseline = (candidate(position, "Qd5+", 0),)
+        exact = analyze_defense(Mock(), position, baseline, Event())
+        self.assertIn("مطالبه", ordered_defenses(position, exact, EloBand(800, 1000))[0].role)
+
+    def test_draw_claims_distinguish_an_announced_move_from_a_current_claim(self):
+        board = chess.Board()
+        for san in "Nf3 Nf6 Ng1 Ng8 Nf3 Nf6 Ng1".split():
+            board.push_san(san)
+        intended = board.parse_san("Ng8")
+        original = board.fen()
+        rule = chess.Termination.THREEFOLD_REPETITION
+        self.assertEqual(draw_claims(board), (DrawClaim(rule, intended),))
+        self.assertEqual(board.fen(), original)
+        board.push(intended)
+        self.assertEqual(draw_claims(board), (DrawClaim(rule),))
+
+    def test_fifty_move_claim_excludes_captures_pawn_moves_and_finished_games(self):
+        board = chess.Board("7k/8/8/8/8/5Q2/p7/7K w - - 99 50")
+        claims = draw_claims(board)
+        self.assertTrue(claims)
+        self.assertTrue(all(claim.rule == chess.Termination.FIFTY_MOVES
+                            and not board.is_zeroing(claim.move) for claim in claims))
+        board.halfmove_clock = 100
+        self.assertEqual(draw_claims(board), (DrawClaim(chess.Termination.FIFTY_MOVES),))
+        board.halfmove_clock = 150
+        self.assertFalse(draw_claims(board))
+
+    def test_winning_and_opening_positions_do_not_switch_objective(self):
+        board = chess.Board()
+        self.assertFalse(needs_defense(board, (candidate(board, "e4", 24),)))
+        self.assertFalse(needs_defense(board, (candidate(board, "e4", 190),)))
+        self.assertFalse(needs_defense(board, (candidate(board, "e4", -190, depth=5),)))
+
+
+    def test_multi_reply_perpetual_check_is_proven_automatically(self):
+        # 1. Qg5+ forces Black between Kf8 and Kh8 (2 replies), then 2. Qd8+ Kg7 3. Qg5+ proves perpetual.
+        board = chess.Board("8/5pkp/8/3Q4/8/1q6/2r5/K7 w - - 0 1")
+        losing = (candidate(board, "Qd1", -700),)
+        stockfish = Mock()
+        report = analyze_defense(stockfish, board, losing, Event())
+        first = report.options[0]
+        self.assertEqual(first.review.san, "Qg5+")
+        self.assertGreaterEqual(first.priority, 4)
+        self.assertIn("کیش دائم", first.role)
+        self.assertEqual(report.score.pov(board.turn).score(), 0)
+        stockfish.analyse.assert_not_called()
+
+    def test_mad_rook_forced_stalemate_sequence_overrides_losing_line(self):
+        # 1. Re8+ Kh7 2. Rh8+ Kxh8 is an unavoidable stalemate even when baseline only lists a losing move.
+        board = chess.Board("7k/5p2/5Pp1/8/8/7p/5q1P/4R2K w - - 0 1")
+        losing = (candidate(board, "Rg1", engine.Mate(-1)),)
+        stockfish = Mock()
+        report = analyze_defense(stockfish, board, losing, Event())
+        first = report.options[0]
+        self.assertEqual(first.review.san, "Re8+")
+        self.assertEqual(first.priority, 4)
+        self.assertEqual(first.role, "مساوی قطعی")
+        self.assertIn("پات", first.reason)
+        stockfish.analyse.assert_not_called()
+
+    def test_hopeless_position_prefers_stalemate_trap_and_last_pawn_clear(self):
+        # Down -600, a stalemate trap (-710 if avoided) is practically superior to passively losing (-600).
+        board = chess.Board(TRAP)
+        controls = (candidate(board, "Re2", -600), candidate(board, "Rb1", -620))
+        trap = candidate(board, "Re3+ Kh4", -710)
+        stockfish = Mock()
+        stockfish.analyse.side_effect = [(trap,), (controls[0], controls[1], trap)]
+        report = analyze_defense(stockfish, board, controls, Event())
+        self.assertEqual(report.options[0].review.san, "Re3+")
+        self.assertEqual(report.options[0].role, "دام پات")
+
+        # Clearing the opponent's last pawn in a hopeless endgame gets promoted over passive waiting.
+        endgame = chess.Board("8/8/4k3/4p3/8/3N4/2r5/4K3 w - - 0 1")
+        passive = (candidate(endgame, "Kd1", -460), candidate(endgame, "Nb4", -480))
+        clear = candidate(endgame, "Nxe5", -520)
+        stockfish = Mock()
+        stockfish.analyse.side_effect = [(clear,), (passive[0], passive[1], clear)]
+        report = analyze_defense(stockfish, endgame, passive, Event())
+        self.assertEqual(report.options[0].review.san, "Nxe5")
+        self.assertEqual(report.options[0].role, "پاک‌کردن آخرین پیادهٔ حریف")
+
+    def test_check_pressure_and_initiative_both_pivot_to_draw_survival_when_hopeless(self):
+        from pathlib import Path
+        from unittest.mock import patch as mock_patch
+        from chess_analyzer.check_pressure import CHECK_PRESSURE, INITIATIVE_PLAN
+        from chess_analyzer.session import AnalysisSession
+
+        board = chess.Board(STALEMATE)
+        losing = (candidate(board, "Ke6", -650),)
+        defense = analyze_defense(Mock(), board, losing, Event())
+        with mock_patch("chess_analyzer.session.AnalysisWorker"):
+            session = AnalysisSession(Path("."))
+            session.worker.forecast.lookup.return_value = None
+            for plan in (CHECK_PRESSURE, INITIATIVE_PLAN):
+                session._install_main_line(board, (), "test", cursor=0)
+                session.creative_plan_value.set(plan)
+                session._preferences_changed(None)
+                session.lines = losing
+                session.analysis_status = "ready"
+                session.defense_result = defense
+                session._draw_lines()
+                self.assertTrue(session.card_rows, f"Expected survival card for {plan}")
+                self.assertEqual(session.card_rows[0]["san"], "Rxg7")
+            session.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+
+============================================================================
+FILE: tests/test_elo_practice.py (123 lines, 6090 B)
+============================================================================
+"""Regression positions for choosing a sound lesson at the selected rating."""
+
+import unittest
+from dataclasses import replace
+
+import chess
+import chess.engine
+
+from chess_analyzer.coach import EloBand, review_played_move, review_position
+from chess_analyzer.engine import Candidate
+from chess_analyzer.practice import Skill, move_demand
+
+
+BEGINNER = EloBand(800, 1000)
+ADVANCED = EloBand(2400, 2600)
+TAL_LARSEN = "6k1/1b4pp/p2q4/3PR1P1/3BQ2P/1PP5/1P1K4/5r2 w - - 1 34"
+
+
+def line(board, san, score, depth=17):
+    position = board.copy()
+    pv = []
+    for token in san.split():
+        move = position.parse_san(token)
+        position.push(move)
+        pv.append(move)
+    value = chess.engine.Cp(score) if isinstance(score, int) else score
+    return Candidate(pv[0], chess.engine.PovScore(value, board.turn), tuple(pv), depth)
+
+
+class EloPracticeTests(unittest.TestCase):
+    def setUp(self):
+        self.board = chess.Board(TAL_LARSEN)
+        self.sacrifice = line(self.board, "Bc5 Qxc5 Re8+ Rf8 Qe6+ Kh8 Qf7", 875)
+        self.direct = line(self.board, "c4", 830)
+
+    def test_same_search_can_recommend_different_moves(self):
+        candidates = (self.sacrifice, self.direct)
+        beginner = review_position(self.board, candidates, BEGINNER)
+        experienced = review_position(self.board, candidates, ADVANCED)
+        self.assertEqual(beginner.best.move, self.sacrifice.move)
+        self.assertEqual(beginner.practical.move, self.direct.move)
+        self.assertEqual(experienced.practical.move, self.sacrifice.move)
+        self.assertEqual(beginner.demands[self.sacrifice.move].skill, Skill.ADVANCED)
+        self.assertEqual(beginner.demands[self.direct.move].theme, "پیشروی پیادهٔ رونده")
+        self.assertEqual([move.depth for move in beginner.moves], [move.depth for move in experienced.moves])
+
+    def test_elo_changes_selection_with_same_display_length(self):
+        early = EloBand(600, 800)
+        self.assertEqual(early.practice_plies, BEGINNER.practice_plies)
+        first = review_position(self.board, (self.direct,), early)
+        second = review_position(self.board, (self.direct,), BEGINNER)
+        self.assertIsNone(first.practical)
+        self.assertEqual(second.practical.move, self.direct.move)
+
+    def test_material_offer_is_visible_even_if_line_is_truncated(self):
+        short = replace(self.sacrifice, pv=self.sacrifice.pv[:1])
+        full = move_demand(self.board, self.sacrifice)
+        excerpt = move_demand(self.board, short)
+        self.assertEqual(full.theme, excerpt.theme)
+        self.assertFalse(BEGINNER.learning_level.fits(excerpt))
+
+    def test_no_simpler_choice_is_better_than_a_blunder(self):
+        inferior = line(self.board, "c4", -150)
+        result = review_position(self.board, (self.sacrifice, inferior), BEGINNER)
+        self.assertIsNone(result.practical)
+        self.assertIn(inferior.move, result.rejections)
+        self.assertIn(self.sacrifice.move, result.demands)
+
+    def test_simple_theme_cannot_justify_losing_a_balanced_position(self):
+        board = chess.Board()
+        strong = line(board, "e4", -10)
+        losing = line(board, "d4", -55)
+        for band in (BEGINNER, ADVANCED):
+            with self.subTest(band=band.label):
+                result = review_position(board, (strong, losing), band)
+                self.assertEqual(result.practical.move, strong.move)
+                self.assertIn(losing.move, result.rejections)
+
+    def test_simple_centre_play_is_recognized(self):
+        board = chess.Board()
+        centre = line(board, "c4 e5 Nc3", 20)
+        self.assertEqual(move_demand(board, centre).theme, "کنترل مرکز")
+        self.assertEqual(move_demand(board, centre).calculation_plies, 1)
+
+    def test_quick_queen_fork_is_a_teachable_tactic(self):
+        board = chess.Board("r2q3r/pb1p1Bkp/1p2pn1N/2p3B1/3n4/4Q3/PPP2PPP/R3K2R b KQ - 1 15")
+        fork = line(board, "Nxc2+ Ke2 Nxe3", 785)
+        demand = move_demand(board, fork)
+        self.assertEqual(demand.theme, "چنگال با کیش")
+        self.assertEqual(demand.calculation_plies, 3)
+        self.assertTrue(BEGINNER.learning_level.fits(demand))
+
+    def test_clear_mate_and_forced_reply_remain_accessible(self):
+        mating = chess.Board("7k/5Q2/6K1/8/8/8/8/8 w - - 0 1")
+        mate = line(mating, "Qg7#", chess.engine.Mate(1), depth=4)
+        self.assertEqual(review_position(mating, (mate,), BEGINNER).practical.move, mate.move)
+        forced = chess.Board("7k/R7/5K2/8/8/8/8/8 b - - 0 1")
+        reply = line(forced, forced.san(next(iter(forced.legal_moves))), -150, depth=4)
+        self.assertEqual(review_position(forced, (reply,), BEGINNER).practical.label, "Forced")
+
+    def test_compared_archive_move_uses_the_same_elo_decision(self):
+        feedback = review_played_move(self.board, self.sacrifice, self.direct)
+        comparison = ((feedback, self.sacrifice),)
+        preview = review_position(self.board, (self.sacrifice,), BEGINNER, complete=False,
+                                  local_comparisons=comparison)
+        ready = review_position(self.board, (self.sacrifice,), BEGINNER, local_comparisons=comparison)
+        too_shallow = review_position(self.board, (self.sacrifice,), BEGINNER,
+                                      local_comparisons=((replace(feedback, depth=9), self.sacrifice),))
+        self.assertIsNone(preview.practical)
+        self.assertEqual(ready.practical.move, self.direct.move)
+        self.assertIsNone(too_shallow.practical)
+
+    def test_grade_at_the_loss_boundary_is_symmetric_between_colors(self):
+        white = chess.Board("r1bqk2r/4bppp/p1np1n2/1p1Np1B1/4P3/N7/PPP2PPP/R2QKB1R w KQkq - 2 10")
+        black = white.mirror()
+        review_white = review_played_move(white, line(white, "Bxf6", 40), line(white, "Be2", -87))
+        review_black = review_played_move(black, line(black, "Bxf3", 40), line(black, "Be7", -87))
+        self.assertEqual(review_white.loss, review_black.loss)
+        self.assertEqual(review_white.label, review_black.label)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+
+============================================================================
+FILE: tests/test_engine_progress.py (84 lines, 3386 B)
+============================================================================
+"""Keep early move advice on complete, comparable UCI iterations."""
+
+import unittest
+
+import chess
+import chess.engine
+
+from chess_analyzer.engine import _search_result
+
+
+class EngineProgressTests(unittest.TestCase):
+    def test_publishes_first_complete_qualified_frame_before_final_result(self):
+        board = chess.Board()
+        first = chess.Move.from_uci("e2e4")
+        second = chess.Move.from_uci("d2d4")
+        published = []
+
+        def report(depth, rank, move, **flags):
+            return {"depth": depth, "multipv": rank, "pv": [move],
+                    "score": chess.engine.PovScore(chess.engine.Cp(22 - rank), board.turn), **flags}
+
+        def updates():
+            yield report(10, 1, first)
+            yield report(10, 2, second)
+            yield report(11, 1, first)
+            yield report(11, 2, second, lowerbound=True)
+            yield report(11, 2, chess.Move.from_uci("e7e5"))
+            self.assertEqual(published, [])
+            yield report(11, 2, second)
+            self.assertEqual([[line.depth for line in frame] for frame in published], [[11, 11]])
+            yield report(13, 1, second)
+            yield report(13, 2, first)
+
+        result = _search_result(updates(), board, 2, first_frame=(11, published.append))
+
+        self.assertEqual(len(published), 1)
+        self.assertEqual([line.move for line in published[0]], [first, second])
+        self.assertEqual([line.move for line in result], [second, first])
+        self.assertEqual([line.depth for line in result], [13, 13])
+
+
+
+    def test_worker_falls_back_to_berserk_when_stockfish_is_unavailable(self):
+        from collections import OrderedDict
+        from unittest.mock import Mock
+        from chess_analyzer.engine import Candidate, EngineInfo, EngineUnavailable
+        from chess_analyzer.worker import AnalysisWorker, Job
+        from pathlib import Path
+
+        board = chess.Board()
+        e4 = board.parse_san("e4")
+        berserk_line = Candidate(e4, chess.engine.PovScore(chess.engine.Cp(20), chess.WHITE), (e4,), 17)
+        berserk_info = EngineInfo("Berserk 14", Path("berserk.exe"), 2, 48, None, None)
+
+        worker = AnalysisWorker.__new__(AnalysisWorker)
+        worker.engine = Mock()
+        worker.engine.start.side_effect = EngineUnavailable("Stockfish crashed")
+        worker.engine.analyse.side_effect = EngineUnavailable("Stockfish crashed")
+        worker.berserk = Mock()
+        worker.berserk.start.return_value = berserk_info
+        worker.berserk.analyse.return_value = [berserk_line]
+        worker._fallback_to_berserk = False
+        worker._primary_retry_at = 0.0
+        worker._cache = OrderedDict()
+        worker._preview_cache = OrderedDict()
+        worker._preview_labels = OrderedDict()
+        worker._local_cache = OrderedDict()
+        worker._defense_cache = OrderedDict()
+        worker._tactical_cache = OrderedDict()
+        worker._emit = Mock()
+        worker._archive = Mock(return_value=())
+        worker._compare_local = Mock()
+        worker._run_tactical_scan = Mock()
+
+        worker._process(Job(1, board))
+        events = [call.args[1] for call in worker._emit.call_args_list]
+        self.assertIn("engine", events)
+        self.assertIn("lines", events)
+        self.assertNotIn("error", events)
+        self.assertTrue(worker._fallback_to_berserk)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+
+============================================================================
+FILE: tests/test_fair_play.py (127 lines, 6331 B)
+============================================================================
+import unittest
+from threading import Event
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import chess
+import chess.engine
+
+from chess_analyzer.engine import Candidate
+from chess_analyzer.fair_play import (
+    DEPTH, GameContext, Observation, Player, Reference, ReferenceGame,
+    _confirm_matches, _observation, assess, checkpoints, review_game,
+)
+
+
+class FairPlayTests(unittest.TestCase):
+    def setUp(self):
+        self.game = GameContext("target", "rapid", (Player("Alice", 800), Player("Bob", 800)))
+        self.matches = tuple(Observation(ply, chess.WHITE, "match", ply) for ply in range(15, 30, 2))
+        self.reference = Reference({
+            ("rapid", 800, chess.WHITE): tuple(
+                ReferenceGame(f"ref-{i}", f"player-{i}", {8: 4, 14: 7})
+                for i in range(100)
+            )
+        })
+
+    def evaluate(self, records, *, reference=None, confirm_matches=lambda plies: plies):
+        return assess(records, self.game, reference or self.reference, confirm_matches=confirm_matches)
+
+    def test_metadata_uses_recorded_rating_and_clock_even_if_game_unfinished(self):
+        context = GameContext.from_headers({
+            "Site": "https://lichess.org/abcdef12", "Result": "*", "White": "Alice", "Black": "Bob",
+            "WhiteElo": "945", "BlackElo": "1203", "TimeControl": "600+0",
+        })
+        self.assertEqual(context.speed, "rapid")
+        self.assertEqual(context.player(chess.WHITE).band, 800)
+        self.assertEqual(context.player(chess.BLACK).band, 1200)
+
+    def test_flag_requires_an_exceptional_pattern_in_matched_reference(self):
+        output = self.evaluate(self.matches)
+        self.assertEqual([ply for ply, mark in output.items() if mark.flagged], [23, 25, 27, 29])
+        self.assertIn("مشکوک", output[29].label)
+        self.assertIn("100", output[29].detail)
+
+    def test_single_move_and_course_of_only_forced_positions_cannot_flag(self):
+        records = (self.matches[0],) + tuple(
+            Observation(row.ply, row.color, "context", detail="تکرار") for row in self.matches[1:]
+        )
+        output = self.evaluate(records)
+        self.assertEqual(output[15].label, "شواهد ناکافی")
+        self.assertEqual(output[17].detail, "تکرار")
+        self.assertFalse(any(mark.flagged for mark in output.values()))
+
+    def test_ties_do_not_trigger_and_opponent_has_independent_result(self):
+        records = tuple(Observation(row.ply, row.color, "other" if row.ply < 23 else "match")
+                        for row in self.matches)
+        records += (Observation(30, chess.BLACK, "match"),)
+        output = self.evaluate(records)
+        self.assertEqual(output[29].label, "نشانه‌ای برای ارجاع پیدا نشد")
+        self.assertEqual(output[30].label, "شواهد ناکافی")
+        self.assertFalse(any(mark.flagged for mark in output.values()))
+
+    def test_excludes_the_same_game_player_duplicates_and_incompatible_cohorts(self):
+        good = ReferenceGame("a", "human", {8: 6})
+        other_game = ReferenceGame(self.game.key, "other", {8: 3})
+        same_player = ReferenceGame("b", self.game.player(chess.WHITE).key, {8: 3})
+        duplicate = ReferenceGame("third", "human", {8: 8, 14: 12})
+        ref = Reference({
+            ("rapid", 800, chess.WHITE): (good, other_game, same_player, duplicate),
+            ("blitz", 800, chess.WHITE): self.reference.rows["rapid", 800, chess.WHITE],
+        })
+        self.assertEqual(ref.counts(self.game, chess.WHITE, self.game.player(chess.WHITE), 8), [6])
+        self.assertFalse(any(mark.flagged for mark in self.evaluate(self.matches, reference=ref).values()))
+
+    def test_incomplete_search_cannot_be_skipped_to_reach_checkpoint(self):
+        records = self.matches[:2] + (Observation(18, chess.WHITE, "missing"),) + self.matches[2:]
+        self.assertEqual(checkpoints(records, chess.WHITE), {})
+        self.assertFalse(any(mark.flagged for mark in self.evaluate(records).values()))
+
+    def test_opening_position_is_not_analysed_as_evidence(self):
+        board = chess.Board()
+        move = board.parse_san("e4")
+        engine = Mock()
+        self.assertEqual(_observation(engine, board, move, 1, Event()).kind, "context")
+        engine.analyse.assert_not_called()
+
+    def test_deeper_search_must_reconfirm_the_played_move(self):
+        board = chess.Board()
+        board.push_san("e4")
+        other = chess.Move.from_uci("d2d4")
+        engine = SimpleNamespace(analyse=lambda *args, **kwargs: [
+            Candidate(other, chess.engine.PovScore(chess.engine.Cp(60), chess.WHITE), (other,), DEPTH + 4)
+        ])
+        self.assertEqual(_confirm_matches(engine, board, {1}, Event()), set())
+
+    def test_checks_every_match_and_retests_the_pattern(self):
+        verify = Mock(return_value=frozenset(row.ply for row in self.matches[:4]))
+        output = self.evaluate(self.matches, confirm_matches=verify)
+        verify.assert_called_once_with(frozenset(row.ply for row in self.matches))
+        self.assertFalse(any(mark.flagged for mark in output.values()))
+        self.assertEqual(output[29].label, "شواهد ناکافی")
+
+        verify.return_value = frozenset(row.ply for row in self.matches[:5])
+        output = self.evaluate(self.matches, confirm_matches=verify)
+        self.assertEqual([ply for ply, mark in output.items() if mark.flagged], [17, 19, 21, 23])
+        self.assertIn("5 از 8", output[23].detail)
+
+    def test_active_window_has_enough_distinct_peers_in_the_bundled_reference(self):
+        reference = Reference.load()
+        self.assertEqual(len(reference.rows), 12)
+        for speed, band, color in reference.rows:
+            player = Player("other player", band)
+            context = GameContext("other game", speed, (player, player))
+            peers = reference.counts(context, color, player, 8)
+            self.assertGreaterEqual(len(peers), 79)
+            self.assertLess(max(peers), 8)
+
+    def test_unknown_metadata_gives_insufficient_evidence_without_engine(self):
+        board = chess.Board()
+        board.push_san("e4")
+        engine = Mock()
+        self.assertEqual(review_game(engine, board, None, Event())[1].label, "شواهد ناکافی")
+        engine.start.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+
+============================================================================
+FILE: tests/test_initiative_panel.py (197 lines, 10025 B)
+============================================================================
+"""The desktop and phone share live-gated, style-specific suggestions."""
+
+import unittest
+from unittest.mock import patch
+from queue import SimpleQueue
+from threading import Event
+
+import chess
+import chess.engine
+
+from chess_analyzer.brilliant import BrilliantResult
+from chess_analyzer.check_pressure import CHECK_PRESSURE, FREE_PLAN, INITIATIVE_PLAN
+from chess_analyzer.training import FREE_OPENING
+from chess_analyzer.initiative_book import BOOK_MOVES, book_exit, opening_lines
+from chess_analyzer.coach import review_accepted_sacrifice, review_played_move
+from chess_analyzer.engine import Candidate
+from chess_analyzer.opening_mates import MATE_EXAMPLES
+from chess_analyzer.phone import PhoneBridge
+from chess_analyzer.practice import MoveDemand, Skill
+from chess_analyzer.sacrifice_plans import sacrifice_plan
+from chess_analyzer.session import AnalysisSession
+from chess_analyzer.style_search import PlanOption, PlanReport, preview_plan
+from chess_analyzer.white_repertoire import EVANS
+
+
+def line(board, sans, cp):
+    position = board.copy(stack=False)
+    pv = tuple(position.push_san(san) for san in sans.split())
+    return Candidate(pv[0], chess.engine.PovScore(chess.engine.Cp(cp), board.turn), pv, 17)
+
+
+class InitiativePanelTests(unittest.TestCase):
+    def setUp(self):
+        worker = patch("chess_analyzer.session.AnalysisWorker")
+        worker.start()
+        self.addCleanup(worker.stop)
+        self.session = AnalysisSession(".")
+        self.session.worker.forecast.lookup.return_value = None
+        self.session.worker.events = SimpleQueue()
+        self.addCleanup(self.session.close)
+        self.session.phone_bridge = PhoneBridge()
+
+    def test_book_waits_for_live_evaluation_and_respects_the_repertoire(self):
+        session = self.session
+        session.creative_plan_value.set(INITIATIVE_PLAN)
+        session._position_changed()
+        self.assertFalse(session.card_rows)
+        self.assertEqual(session.worker.submit.call_args.args[0].plan, INITIATIVE_PLAN)
+        session.white_opening_value.set(EVANS)
+        session._preferences_changed(None)
+        session.lines = (line(session.board, "Nf3 d5", 30), line(session.board, "e4 e5", 25))
+        session.plan_result = preview_plan(session.board, session.lines, INITIATIVE_PLAN, Event())
+        session.analysis_status = "ready"
+        session._draw_lines()
+        session._publish_phone_state()
+        state = session.phone_bridge.snapshot()
+        self.assertEqual([row["san"] for row in state["candidates"]], ["e4"])
+        self.assertIsNotNone(state["candidates"][0]["score"])
+        self.assertNotEqual(state["candidates"][0]["grade"], "Brilliant")
+        session.creative_plan_value.set(FREE_PLAN)
+        session._preferences_changed(None)
+        self.assertIn("e4", [row["san"] for row in session.card_rows])
+
+    def test_historical_trap_is_book_until_independently_confirmed(self):
+        session = self.session
+        session.creative_plan_value.set(INITIATIVE_PLAN)
+        example = MATE_EXAMPLES["legal"]
+        session._install_main_line(chess.Board(), example.moves, "test", cursor=8)
+        self.assertTrue(session.mating_examples)
+        self.assertFalse(session.card_rows)
+        session.lines = (line(session.board, "Nxe5 dxe5 Qxg4", 140),)
+        session.plan_result = preview_plan(session.board, session.lines, INITIATIVE_PLAN, Event())
+        session.analysis_status = "refining"
+        session._draw_lines()
+        row = next(row for row in session.card_rows if row["san"] == "Nxe5")
+        self.assertNotEqual(row["grade"], "Brilliant")
+        self.assertIsNone(row["sacrifice"])
+
+    def test_engine_mate_is_displayed_in_both_attacking_styles(self):
+        session = self.session
+        session.board = chess.Board("7k/8/5KQ1/8/8/8/8/8 w - - 0 1")
+        session.creative_plan_value.set(INITIATIVE_PLAN)
+        session._position_changed()
+        mate = session.board.parse_san("Qg7#")
+        session.board_mates = ((mate,),)
+        session.lines = (Candidate(mate, chess.engine.PovScore(chess.engine.Mate(1), chess.WHITE), (mate,), 17),)
+        session.plan_result = preview_plan(session.board, session.lines, INITIATIVE_PLAN, Event())
+        session._draw_lines()
+        self.assertEqual([row["san"] for row in session.card_rows], ["Qg7#"])
+        self.assertEqual(session.card_rows[0]["plan"], "ادامهٔ مات‌ساز")
+        session.creative_plan_value.set(CHECK_PRESSURE)
+        session._preferences_changed(None)
+        row, = session.card_rows
+        self.assertEqual(row["san"], "Qg7#")
+        self.assertNotEqual(row["grade"], "Brilliant")
+        self.assertEqual(len(session.arrows), 1)
+
+    def test_forecast_keeps_an_evaluated_card_until_live_refinement(self):
+        session = self.session
+        session.creative_plan_value.set(INITIATIVE_PLAN)
+        target = book_exit(chess.Board(), FREE_OPENING, FREE_OPENING)
+        self.assertEqual(target.fullmove_number, BOOK_MOVES + 1)
+        board = chess.Board()
+        for move in target.move_stack:
+            self.assertEqual(move, next(entry.move for entry in opening_lines(board) if entry.screened))
+            board.push(move)
+        self.assertFalse(opening_lines(board))
+        move = next(iter(board.legal_moves))
+        after = board.copy()
+        after.push(move)
+        pv = (move, next(iter(after.legal_moves)))
+        warmed = Candidate(move, chess.engine.PovScore(chess.engine.Cp(20), board.turn), pv, 17)
+        session.worker.forecast.lookup.return_value = ((warmed,), None)
+        session._install_main_line(chess.Board(), target.move_stack, "test", cursor=len(target.move_stack))
+        self.assertEqual(session.lines, (warmed,))
+        row, = session.card_rows
+        self.assertEqual(row["san"], target.san(move))
+        self.assertEqual(len(session.arrows), 1)
+        self.assertNotEqual(row["grade"], "Brilliant")
+        self.assertTrue(session.worker.submit.called)
+
+    def test_refuted_book_moves_yield_to_an_evaluated_card_and_keep_error_status(self):
+        session = self.session
+        session.creative_plan_value.set(INITIATIVE_PLAN)
+        session._position_changed()
+        best = line(session.board, "a3 d5", 25)
+        book = opening_lines(session.board)
+        session.lines = (best, *(line(session.board, session.board.san(item.move), -180) for item in book))
+        session.analysis_status = "refining"
+        session._draw_lines()
+        self.assertEqual([row["san"] for row in session.card_rows], ["a3"])
+        session.worker.events.put((session.analysis_revision, "error", "interrupted engine connection"))
+        session.poll()
+        self.assertEqual(len(session.arrows), 1)
+        self.assertEqual(session.analysis_status, "error")
+
+    def test_setup_card_explains_the_later_sacrifice_and_keeps_its_own_grade(self):
+        session = self.session
+        board = session.board = chess.Board("4kb1r/p2n1ppp/4q3/4p1B1/4P3/1Q6/PPP2PPP/2K2R2 w k - 0 16")
+        session.creative_plan_value.set(INITIATIVE_PLAN)
+        session._position_changed()
+        setup = line(board, "Rd1 h6 Qb8+ Nxb8 Rd8#", 530)
+        evidence = sacrifice_plan(board, setup.pv)
+        review = review_played_move(board, setup, setup)
+        demand = MoveDemand("تدارک قربانی", evidence.reason, Skill.CALCULATION, evidence.plies)
+        option = PlanOption(review, demand.theme, demand.idea, demand, 5, 6, sacrifice_ply=evidence.ply)
+        session.plan_result = PlanReport(INITIATIVE_PLAN, (option,))
+        session.lines = (setup, line(board, "f3", 505))
+        session.analysis_status = "refining"
+        session._draw_lines()
+        row, = session.card_rows
+        self.assertEqual(row["san"], "Rd1")
+        self.assertNotEqual(row["grade"], "Brilliant")
+        self.assertTrue(row["role"].startswith("تدارک قربانی"))
+        for san in ("Qb8+", "Nxb8", "Rd8#"):
+            self.assertIn(san, row["lesson"])
+            self.assertIn(san, row["pv"])
+        # A new broad frame and a partial scan on the same board may omit
+        # a witnessed sacrifice while investigating other candidates.
+        revision = session.analysis_revision
+        empty = PlanReport(INITIATIVE_PLAN, ())
+        session.worker.events.put((revision, "style_preview_lines", (session.lines, empty)))
+        session.worker.events.put((revision, "style_plan_partial", empty))
+        session.poll()
+        self.assertEqual(session.card_rows[0]["role"], row["role"])
+        self.assertEqual(len(session.arrows), 1)
+        session.worker.events.put((revision, "style_plan", PlanReport(INITIATIVE_PLAN, (), refuted=frozenset({setup.move}))))
+        session.poll()
+        self.assertNotIn(setup.move, {card.move for card in session.display_moves})
+
+    def test_separately_verified_brilliant_keeps_its_acceptance_line_on_the_phone(self):
+        session = self.session
+        board = session.board = chess.Board("6k1/1b4pp/p2q4/3PR1P1/3BQ2P/1PP5/1P1K4/5r2 w - - 1 34")
+        session.creative_plan_value.set(INITIATIVE_PLAN)
+        session._position_changed()
+        best = line(board, "b4", 875)
+        offer = line(board, "Bc5 Qxc5 Re8+ Rf8 Qe6+ Kh8 Qf7", 860)
+        after = board.copy(stack=False)
+        after.push(offer.move)
+        accept = line(after, "Qxc5 Re8+ Rf8 Qe6+ Kh8 Qf7", -860)
+        review = review_accepted_sacrifice(board, best, offer, accept, 330)
+        self.assertIsNotNone(review)
+        session.api_result = BrilliantResult("found", "", review)
+        session.lines = (best, line(board, "c4", 855))
+        session.analysis_status = "ready"
+        session._draw_lines()
+        session._publish_phone_state()
+        row, = session.phone_bridge.snapshot()["candidates"]
+        self.assertEqual(row["uci"], offer.move.uci())
+        self.assertEqual(row["grade"], "Brilliant")
+        self.assertIn("Qxc5", row["pv"])
+        self.assertEqual(row["sacrifice"]["acceptance"], "Qxc5")
+        self.assertEqual(session.selected, offer.move)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+
+============================================================================
+FILE: tests/test_live_pgn.py (127 lines, 5548 B)
+============================================================================
+from collections import OrderedDict
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
+import unittest
+from unittest.mock import Mock, patch
+
+import chess
+import chess.engine
+
+from chess_analyzer.engine import AnalysisInterrupted, Candidate
+from chess_analyzer.fair_play import DEPTH, _recorded_lines
+from chess_analyzer.pgn_input import LivePgn, file_stamp, read_pgn
+
+
+class LivePgnTests(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "current.pgn"
+        self.write("*")
+        self.source = LivePgn(self.path, file_stamp(self.path))
+
+    def write(self, moves, result="*"):
+        self.path.write_text(f'[Event "Test"]\n[Result "{result}"]\n\n{moves}\n', encoding="utf-8")
+
+    def test_reads_only_a_changed_settled_snapshot(self):
+        self.assertIsNone(self.source.poll())
+        self.write("1. e4 *")
+        self.assertIsNone(self.source.poll())
+        self.write("1. e4 e5 *")
+        self.assertIsNone(self.source.poll())
+        game = self.source.poll()
+        self.assertEqual(tuple(move.uci() for move in game.mainline_moves()), ("e2e4", "e7e5"))
+        self.assertIsNone(self.source.poll())
+
+    def test_ignores_invalid_snapshot_and_recovers_after_replacement(self):
+        self.write("1. e4 Ke7 *")
+        self.assertIsNone(self.source.poll())
+        with patch("chess.pgn.GameBuilder.handle_error", lambda builder, error: builder.game.errors.append(error)):
+            self.assertIsNone(self.source.poll())
+        self.path.unlink()
+        self.assertIsNone(self.source.poll())
+        replacement = self.path.with_suffix(".new")
+        replacement.write_text('[Event "Test"]\n[Result "1-0"]\n\n1. e4 c5 1-0\n', encoding="utf-8")
+        replacement.replace(self.path)
+        self.assertIsNone(self.source.poll())
+        self.assertEqual(self.source.poll().headers["Result"], "1-0")
+
+    def test_discards_a_snapshot_changed_while_reading(self):
+        self.write("1. e4 *")
+        self.assertIsNone(self.source.poll())
+
+        def simultaneous_update(path, **options):
+            game = read_pgn(path, **options)
+            self.write("1. e4 e5 2. Nf3 *")
+            return game
+
+        with patch("chess_analyzer.pgn_input.read_pgn", side_effect=simultaneous_update):
+            self.assertIsNone(self.source.poll())
+        self.assertIsNone(self.source.poll())
+        self.assertEqual(len(tuple(self.source.poll().mainline_moves())), 3)
+
+    def test_rejects_text_skipped_by_the_lenient_parser(self):
+        for text in ("Only plain text", "1. e4 e5 2. Ke9 *", "1.e4 e5 {unterminated",
+                     '[Result "1-0"]\n\n1. e4 0-1'):
+            with self.subTest(pgn=text):
+                self.path.write_text(text, encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    read_pgn(self.path)
+
+    def test_preserves_comments_variations_and_first_game_of_an_archive(self):
+        self.path.write_text(
+            '[Event "First"]\n\n1.e4 {multiline\ncomment} (1. d4 d5) e5 $1 *\n\n'
+            '[Event "Second"]\n\n1. c4 *\n', encoding="utf-8",
+        )
+        game = read_pgn(self.path, complete=True)
+        self.assertEqual(game.headers["Event"], "First")
+        self.assertEqual([move.uci() for move in game.mainline_moves()], ["e2e4", "e7e5"])
+        self.assertEqual(len(game.variations), 2)
+
+    def test_live_reader_ignores_complete_tokens_during_an_unfinished_write(self):
+        self.write("1. e4 e5")
+        self.assertEqual(len(list(read_pgn(self.path).mainline_moves())), 2)
+        self.assertIsNone(self.source.poll())
+        self.assertIsNone(self.source.poll())
+        self.write("1. e4 e5 2.Nf3 *")
+        self.assertIsNone(self.source.poll())
+        self.assertEqual(len(list(self.source.poll().mainline_moves())), 3)
+
+
+class ReplayCacheTests(unittest.TestCase):
+    def setUp(self):
+        self.board = chess.Board()
+        root = chess.engine.PovScore(chess.engine.Cp(25), self.board.turn)
+        self.exact = [Candidate(move, root, (move,), DEPTH)
+                      for move in (chess.Move.from_uci("e2e4"), chess.Move.from_uci("d2d4"))]
+        self.engine = Mock()
+        self.engine.analyse.return_value = self.exact
+        self.cache = OrderedDict()
+        self.cancel = Event()
+
+    def test_can_reuse_exact_search_but_not_a_shallow_or_cancelled_one(self):
+        shallow = [replace(line, depth=DEPTH - 1) for line in self.exact]
+        self.engine.analyse.side_effect = [self.exact[:1], shallow, self.exact]
+        for _ in range(4):
+            _recorded_lines(self.engine, self.board, DEPTH, 1.0, self.cancel, self.cache)
+        self.assertEqual(self.engine.analyse.call_count, 3)
+        self.cancel.set()
+        with self.assertRaises(AnalysisInterrupted):
+            _recorded_lines(self.engine, self.board, DEPTH, 1.0, self.cancel, self.cache)
+
+    def test_keeps_different_histories_with_the_same_final_fen_separate(self):
+        a, b = self.board.copy(), self.board.copy()
+        for san in ("Nf3", "Nf6", "Ng1", "Ng8"):
+            a.push_san(san)
+        for san in ("Nc3", "Nc6", "Nb1", "Nb8"):
+            b.push_san(san)
+        self.assertEqual(a.fen(), b.fen())
+        for board in (a, b, a):
+            _recorded_lines(self.engine, board, DEPTH, 1.0, self.cancel, self.cache)
+        self.assertEqual(self.engine.analyse.call_count, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+
+============================================================================
+FILE: tests/test_opening_mates.py (353 lines, 18718 B)
+============================================================================
+from pathlib import Path
+from threading import Event
+import unittest
+from unittest.mock import patch
+
+import chess
+import chess.engine
+import chess.pgn
+
+from chess_analyzer.app import AnalyzerApp, DisplayMove, MATE_EXAMPLE_COLOR
+from chess_analyzer.board import layout_arrows
+from chess_analyzer.check_pressure import FREE_PLAN, QUICK_MATE_PLAN
+from chess_analyzer.coach import DEFAULT_BAND, PositionReview
+from chess_analyzer.engine import Candidate
+from chess_analyzer.opening_mates import (ATTACK_EXAMPLES, MATE_EXAMPLES, attacking_examples, matching_examples,
+                                         mating_examples, short_opening_mates)
+from chess_analyzer.session import AnalysisSession
+
+
+class OpeningMateTests(unittest.TestCase):
+    def test_examples_are_real_checkmates_on_the_stated_move(self):
+        finishes, colors = set(), set()
+        for example in MATE_EXAMPLES.values():
+            with self.subTest(example=example.key):
+                position = chess.Board()
+                for move in example.moves:
+                    self.assertTrue(position.is_legal(move))
+                    position.push(move)
+                self.assertTrue(position.is_checkmate())
+                self.assertEqual((len(position.move_stack) + 1) // 2, example.finish)
+                finishes.add(example.finish)
+                colors.add(not position.turn)
+        self.assertIn(7, finishes)
+        self.assertIn(8, finishes)
+        self.assertEqual(colors, {chess.WHITE, chess.BLACK})
+
+    def test_legal_trap_is_conditional_until_the_queen_is_taken(self):
+        example = MATE_EXAMPLES["legal"]
+        position = chess.Board()
+        for move in example.moves[:8]:
+            position.push(move)
+        self.assertIn("legal", matching_examples(position))
+        continuation = example.moves[8:]
+        alleged_mate = Candidate(continuation[0], chess.engine.PovScore(chess.engine.Mate(3), chess.WHITE),
+                                 continuation, 20)
+        proofs = short_opening_mates(position, (alleged_mate,), Event())
+        self.assertNotIn(continuation[0], {line[0] for line in proofs})
+        position.push(continuation[0])
+        safer = position.copy()
+        safer.push_san("dxe5")
+        self.assertNotIn("legal", matching_examples(safer))
+        position.push(continuation[1])
+        self.assertEqual(short_opening_mates(position, (), Event()), (continuation[2:],))
+
+    def test_eighth_move_mate_is_found_without_an_engine_line(self):
+        example = MATE_EXAMPLES["haxo"]
+        position = chess.Board()
+        for move in example.moves[:-1]:
+            position.push(move)
+        self.assertEqual(position.fullmove_number, 8)
+        self.assertIn(example.moves[-1:], short_opening_mates(position, (), Event()))
+
+    def test_examples_follow_the_attacker_and_disappear_after_a_deviation(self):
+        for key, setup, expected, reply in (("legal", 8, "Nxe5", "Bxd1"),
+                                             ("stafford", 11, "Nxe4", "Bxd8")):
+            with self.subTest(example=key):
+                position = chess.Board()
+                for move in MATE_EXAMPLES[key].moves[:setup]:
+                    position.push(move)
+                line, = mating_examples(position)
+                self.assertEqual(position.san(line.moves[0]), expected)
+                self.assertEqual(line.reply, reply)
+                position.push(line.moves[0])
+                self.assertFalse(mating_examples(position))
+                position.push_san("dxe5" if key == "legal" else "dxe4")
+                self.assertFalse(mating_examples(position))
+
+    def test_new_examples_offer_the_setup_move_and_recorded_reply(self):
+        examples = (
+            ("mason", 6, chess.WHITE, "Bd3", "f6", "Qxg6#", 7),
+            ("vienna", 10, chess.WHITE, "Bg5", "Qg6", "Qd8#", 7),
+            ("owen", 10, chess.WHITE, "Nxe5", "Bxg2", "Bxf7#", 7),
+            ("cfile", 12, chess.WHITE, "Rc1", "Qf5", "Rxc8#", 8),
+            ("blackburne", 7, chess.BLACK, "Qg5", "Nxf7", "Nf3#", 7),
+            ("englund", 11, chess.BLACK, "Bb4", "Qd3", "Qc1#", 8),
+        )
+        for key, setup, color, start, reply, mate, finish in examples:
+            with self.subTest(example=key):
+                position = chess.Board()
+                for move in MATE_EXAMPLES[key].moves[:setup]:
+                    position.push(move)
+                self.assertEqual(position.turn, color)
+                line = next(line for line in mating_examples(position) if line.example.key == key)
+                self.assertEqual(position.san(line.moves[0]), start)
+                self.assertEqual(line.reply, reply)
+                self.assertEqual(line.finish, finish)
+                position.push(line.moves[0])
+                self.assertFalse(any(item.example.key == key for item in mating_examples(position)))
+                for move in line.moves[1:-1]:
+                    position.push(move)
+                self.assertEqual(position.san(line.moves[-1]), mate)
+                self.assertIn(line.moves[-1:], short_opening_mates(position, (), Event()))
+
+    def test_example_gets_a_numbered_card_without_an_engine_recommendation(self):
+        app = AnalyzerApp.__new__(AnalyzerApp)
+        app.board = chess.Board()
+        for move in MATE_EXAMPLES["philidor"].moves[:8]:
+            app.board.push(move)
+        app.mating_examples = mating_examples(app.board)
+        app.opening_options = ()
+        app.review = PositionReview(())
+        app.tactical_result = None
+        app.tactical_moves = set()
+        app.cards = [None] * 5
+
+        move = app.board.parse_san("Bxf7+")
+        usual = tuple(DisplayMove(choice, None, ()) for choice in app.board.legal_moves if choice != move)[:5]
+        cards = app._with_mating_examples(usual, {})
+        self.assertEqual(cards[:-1], usual[:4])
+        self.assertEqual(cards[-1].move, move)
+        arrows = layout_arrows(tuple(card.move for card in cards), (MATE_EXAMPLE_COLOR,) * len(cards))
+        row = app._candidate_row(cards[-1], DEFAULT_BAND, arrows[-1], usual[0].move)
+        self.assertEqual(row["arrow"]["number"], 5)
+        self.assertEqual(row["grade"], "Example")
+        self.assertEqual(row["mate_example"], "philidor")
+        self.assertIsNone(row["mate_in"])
+        self.assertIsNone(row["score"])
+        self.assertIn("Kxf7", row["lesson"])
+        self.assertTrue(row["pv"].endswith("Qe6#"))
+
+        shared = app._with_mating_examples((DisplayMove(move, None, ()), *usual[:4]), {})
+        self.assertEqual(len(shared), 5)
+        self.assertEqual(sum(card.move == move for card in shared), 1)
+        self.assertEqual(shared[0].mate_example.example.key, "philidor")
+
+    def test_defender_can_claim_draw_in_a_nominal_mating_line(self):
+        board = chess.Board("k7/8/1K6/8/8/8/8/1Q6 w - - 0 6")
+        move = board.parse_san("Qe4+")
+        self.assertIn(move, {line[0] for line in short_opening_mates(board, (), Event())})
+        for halfmove in (98, 99):
+            board.halfmove_clock = halfmove
+            self.assertNotIn(move, {line[0] for line in short_opening_mates(board, (), Event())})
+
+    def test_attacking_pgn_matches_the_catalog_with_distinct_mating_studies(self):
+        examples = [item for item in ATTACK_EXAMPLES.values() if item.group != "classic"]
+        self.assertEqual([item.group for item in examples], ["reference"] * 3 + ["study"] * 20)
+        pgn = Path(__file__).resolve().parents[1] / "Attacking-Studies.pgn"
+        with pgn.open(encoding="utf-8") as file:
+            for example in examples:
+                game = chess.pgn.read_game(file)
+                self.assertIsNotNone(game)
+                self.assertFalse(game.errors)
+                self.assertEqual(tuple(game.mainline_moves()), example.moves)
+                self.assertEqual(game.end().board().is_checkmate(), example.ends_in_mate)
+                self.assertEqual(game.headers["Result"] == "*", not example.ends_in_mate)
+            self.assertIsNone(chess.pgn.read_game(file))
+        self.assertEqual(len({item.moves for item in examples}), 23)
+
+    def test_quick_mate_plan_matches_albin_promotion_and_actual_defense(self):
+        with patch("chess_analyzer.session.AnalysisWorker"):
+            session = AnalysisSession(Path("."))
+            example = ATTACK_EXAMPLES["albin-supplied-2"]
+            session._install_main_line(chess.Board(), example.moves, "test", cursor=13)
+            self.assertEqual(session._creative_plan(), FREE_PLAN)
+            before = session.board.fen()
+            session._toggle_quick_mates()
+            self.assertEqual(session.board.fen(), before)
+            self.assertEqual(session._creative_plan(), QUICK_MATE_PLAN)
+            self.assertEqual(session.card_rows[0]["san"], "fxg1=N+")
+            self.assertEqual(session.card_rows[0]["arrow"]["color"], MATE_EXAMPLE_COLOR)
+            session._redo()
+            self.assertFalse(any(card["mate_example"] for card in session.card_rows))
+            session._redo()
+            self.assertEqual(session.card_rows[0]["san"], "Bg4+")
+            session._undo()
+            session._play(session.board.parse_san("Kf2"))
+            self.assertFalse(any(card["mate_example"] for card in session.card_rows))
+            session._toggle_quick_mates()
+            self.assertTrue(session.study_library_visible)
+            self.assertTrue(session._load_mate_example("damiano-supplied", tactical_start=True))
+            self.assertEqual(session.board.fullmove_number, 3)
+            self.assertEqual(session.board.san(session.redo_moves[-1].move), "Nxe5")
+            session.close()
+
+    def test_quick_mate_plan_withdraws_analyzed_example_that_loses_a_mate(self):
+        with patch("chess_analyzer.session.AnalysisWorker"):
+            session = AnalysisSession(Path("."))
+            example = ATTACK_EXAMPLES["albin-supplied-2"]
+            session._install_main_line(chess.Board(), example.moves, "test", cursor=19)
+            session._toggle_quick_mates()
+            self.assertIn("Qd2+", [card["san"] for card in session.card_rows if card["mate_example"]])
+
+            def line(san, score):
+                move = session.board.parse_san(san)
+                return Candidate(move, chess.engine.PovScore(score, chess.BLACK), (move,), 17)
+
+            session.lines = (line("Qd4+", chess.engine.Mate(5)), line("Qd2+", chess.engine.Cp(8)))
+            session.analysis_status = "ready"
+            session._draw_lines()
+            self.assertEqual(session.card_rows[0]["san"], "Qd4+")
+            self.assertIn(session.board.parse_san("Qd2+"), session.review.rejections)
+            self.assertNotIn("Qd2+", [card["san"] for card in session.card_rows if card["mate_example"]])
+            session.close()
+
+    def test_match_can_finish_with_a_proven_mate_or_the_end_of_an_incomplete_line(self):
+        for key, san, role in (("albin-supplied-1", "Qe4+", "ادامهٔ ثبت‌شده"),
+                               ("damiano-supplied", "Rxh5#", "مات قطعی در 1")):
+            with self.subTest(key=key), patch("chess_analyzer.session.AnalysisWorker"):
+                session = AnalysisSession(Path("."))
+                example = ATTACK_EXAMPLES[key]
+                session._install_main_line(chess.Board(), example.moves, "test", cursor=len(example.moves) - 1)
+                session._toggle_quick_mates()
+                row = session.card_rows[0]
+                self.assertEqual(row["san"], san)
+                self.assertEqual(row["role"], role)
+                self.assertEqual(row["arrow"]["color"], MATE_EXAMPLE_COLOR)
+                session.close()
+
+    def test_supplied_albin_variation_matches_after_the_branch(self):
+        example = ATTACK_EXAMPLES["albin-supplied-1"]
+        board = chess.Board()
+        for move in example.moves[:16]:
+            board.push(move)
+        for san in ("Kd2", "Nc6", "Bc3", "Bg4", "Qc2"):
+            board.push_san(san)
+        line = next(line for line in attacking_examples(board) if line.example.key == example.key)
+        self.assertEqual(board.san(line.moves[0]), "O-O-O+")
+        for move in line.moves:
+            board.push(move)
+        self.assertTrue(board.is_checkmate())
+
+
+    def test_at_least_40_classic_traps_exist_and_show_purple_arrow_when_sound(self):
+        from chess_analyzer.check_pressure import INITIATIVE_PLAN
+        from chess_analyzer.style_search import preview_plan
+
+        classic = [item for item in ATTACK_EXAMPLES.values() if item.group == "classic"]
+        self.assertGreaterEqual(len(classic), 40)
+        for item in classic:
+            with self.subTest(trap=item.key):
+                board = chess.Board()
+                for move in item.moves:
+                    self.assertTrue(board.is_legal(move))
+                    board.push(move)
+
+        # In a sound trap position (Petrov Nc6+), FREE_PLAN and INITIATIVE_PLAN both show the purple arrow
+        board = chess.Board()
+        for tok in ("e4", "e5", "Nf3", "Nf6", "Nxe5", "Nxe4", "Qe2", "Nf6"):
+            board.push_san(tok)
+        nc6 = board.parse_san("Nc6+")
+        alt = board.parse_san("d4")
+        lines = (
+            Candidate(nc6, chess.engine.PovScore(chess.engine.Cp(780), chess.WHITE), (nc6,), 17),
+            Candidate(alt, chess.engine.PovScore(chess.engine.Cp(20), chess.WHITE), (alt,), 17),
+        )
+        with patch("chess_analyzer.session.AnalysisWorker"):
+            session = AnalysisSession(Path("."))
+            session.worker.forecast.lookup.return_value = None
+            for plan in (FREE_PLAN, INITIATIVE_PLAN):
+                session._install_main_line(chess.Board(), tuple(board.move_stack), "test", cursor=len(board.move_stack))
+                session.creative_plan_value.set(plan)
+                session._preferences_changed(None)
+                session.lines = lines
+                session.analysis_status = "ready"
+                if plan == INITIATIVE_PLAN:
+                    session.plan_result = preview_plan(board, lines, INITIATIVE_PLAN, Event())
+                session._draw_lines()
+                row = next(r for r in session.card_rows if r["san"] == "Nc6+")
+                self.assertEqual(row["arrow"]["color"], MATE_EXAMPLE_COLOR)
+                self.assertEqual(row["mate_example"], "petrov-nc6")
+            session.close()
+
+    def test_zero_eval_stalemate_save_works_in_all_plans_and_elo_labels_stay_clean(self):
+        from chess_analyzer.check_pressure import CHECK_PRESSURE, INITIATIVE_PLAN
+        from chess_analyzer.defense import analyze_defense
+        from chess_analyzer.style_search import _elo_calibrated_option, PlanReport
+        from unittest.mock import Mock
+
+        # 1. Exact 0.00 stalemate save (7k/5Kq1/8/8/8/8/8/6R1) must display Rxg7 in FREE, INITIATIVE, CHECK_PRESSURE
+        board = chess.Board("7k/5Kq1/8/8/8/8/8/6R1 w - - 0 1")
+        rxg7 = board.parse_san("Rxg7")
+        ke6 = board.parse_san("Ke6")
+        lines = (
+            Candidate(rxg7, chess.engine.PovScore(chess.engine.Cp(0), chess.WHITE), (rxg7,), 17),
+            Candidate(ke6, chess.engine.PovScore(chess.engine.Cp(-800), chess.WHITE), (ke6,), 17),
+        )
+        defense = analyze_defense(Mock(), board, lines, Event())
+        with patch("chess_analyzer.session.AnalysisWorker"):
+            session = AnalysisSession(Path("."))
+            session.worker.forecast.lookup.return_value = None
+            for plan in (FREE_PLAN, INITIATIVE_PLAN, CHECK_PRESSURE):
+                session._install_main_line(board, (), "test", cursor=0)
+                session.creative_plan_value.set(plan)
+                session._preferences_changed(None)
+                session.lines = lines
+                session.analysis_status = "ready"
+                session.defense_result = defense
+                session._draw_lines()
+                self.assertTrue(session.card_rows, f"Empty cards in {plan}")
+                self.assertEqual(session.card_rows[0]["san"], "Rxg7")
+                self.assertIn("مساوی قطعی", session.card_rows[0]["role"])
+
+            # 2. Elo 900 card must NOT simultaneously display "فراتر از Elo" and must clear on band switch
+            mid = chess.Board("r1bq1rk1/ppp2ppp/2np1n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQ1RK1 w - - 2 7")
+            m1, m2 = mid.parse_san("Bg5"), mid.parse_san("h3")
+            mid_lines = (
+                Candidate(m1, chess.engine.PovScore(chess.engine.Cp(25), chess.WHITE), (m1,), 17),
+                Candidate(m2, chess.engine.PovScore(chess.engine.Cp(15), chess.WHITE), (m2,), 17),
+            )
+            fake_eng = Mock()
+            fake_eng.play_at_elo.return_value = m2
+            opt900 = _elo_calibrated_option(fake_eng, mid, {m1: mid_lines[0], m2: mid_lines[1]}, mid_lines[0], set(), 900, Event(), deadline=9e9)
+            self.assertIsNotNone(opt900)
+            session._install_main_line(mid, (), "test", cursor=0)
+            session.creative_plan_value.set(INITIATIVE_PLAN)
+            session._preferences_changed(None)
+            session.band_value.set("800–1000")
+            session.lines = mid_lines
+            session.analysis_status = "ready"
+            session.plan_result = PlanReport(INITIATIVE_PLAN, (opt900,), target_elo=900)
+            session._draw_lines()
+            self.assertIn("Elo 900", session.card_rows[0]["role"])
+            self.assertNotIn("فراتر از Elo", session.card_rows[0]["role"])
+            session.band_value.set("1800–2000")
+            session._band_changed(None)
+            self.assertFalse(any("Elo 900" in r["role"] for r in session.card_rows))
+            session.close()
+
+
+    def test_free_mode_withdraws_mating_trap_rejected_by_engine(self):
+        board = chess.Board()
+        for tok in ("d4", "f5", "Bg5", "h6", "Bh4", "g5"):
+            board.push_san(tok)
+        bad_trap = board.parse_san("e4")
+        solid = board.parse_san("Bg3")
+        lines = (
+            Candidate(solid, chess.engine.PovScore(chess.engine.Cp(80), chess.WHITE), (solid,), 17),
+            Candidate(bad_trap, chess.engine.PovScore(chess.engine.Cp(-180), chess.WHITE), (bad_trap,), 17),
+        )
+        with patch("chess_analyzer.session.AnalysisWorker"):
+            session = AnalysisSession(Path("."))
+            session.worker.forecast.lookup.return_value = None
+            session._install_main_line(chess.Board(), tuple(board.move_stack), "test", cursor=len(board.move_stack))
+            session.lines = lines
+            session.analysis_status = "ready"
+            session._draw_lines()
+            self.assertIn(bad_trap, session.review.rejections)
+            self.assertNotIn("e4", [row["san"] for row in session.card_rows])
+            session.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+
+============================================================================
+FILE: tests/test_phone_host.py (93 lines, 4428 B)
+============================================================================
+"""The paired web session works independently of the desktop window."""
+
+from concurrent.futures import ThreadPoolExecutor
+import json
+from pathlib import Path
+from queue import SimpleQueue
+from tempfile import TemporaryDirectory
+from threading import Event
+from time import monotonic, sleep
+import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+import chess
+
+from chess_analyzer.engine import _engine_candidates
+from chess_analyzer.session import AnalysisSession
+
+
+def action(url, payload):
+    req = Request(url + "api/action", json.dumps(payload).encode(),
+                  {"Content-Type": "application/json"}, method="POST")
+    try:
+        with urlopen(req, timeout=3) as response:
+            return response.status, json.load(response)
+    except HTTPError as error:
+        with error:
+            return error.code, json.load(error)
+
+
+class PhoneHostTests(unittest.TestCase):
+    def test_pairing_callback_requires_the_valid_session_and_phone_can_end_it(self):
+        with patch("chess_analyzer.session.AnalysisWorker") as worker:
+            worker.return_value.events = SimpleQueue()
+            session = AnalysisSession(".", phone_only=True)
+            session._position_changed()
+            connected = Event()
+            url, = session.start_phone(connected=connected.set, host="127.0.0.1", port=0)
+            try:
+                invalid = url.split("/s/", 1)[0] + "/s/invalid/api/state"
+                with self.assertRaises(HTTPError) as response:
+                    urlopen(invalid, timeout=3)
+                response.exception.close()
+                self.assertEqual(response.exception.code, 404)
+                self.assertFalse(connected.is_set())
+                with urlopen(url + "api/state", timeout=3) as response:
+                    state = json.load(response)
+                self.assertTrue(connected.wait(1))
+                self.assertTrue(state["phone_only"])
+                self.assertFalse(state["host_stopping"])
+                self.assertNotIn("api_key", state)
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    def apply(name, **args):
+                        payload = {"action": name, "revision": session.revision, **args}
+                        pending = pool.submit(action, url, payload)
+                        until = monotonic() + 3
+                        while not pending.done() and monotonic() < until:
+                            session.poll()
+                            sleep(0.005)
+                        return pending.result(timeout=1)
+
+                    code, response = apply("load_pgn", position="1. e4 e5 2. Nf3 *")
+                    self.assertEqual(code, 200)
+                    self.assertTrue(response["state"]["can_redo"])
+                    self.assertEqual(apply("redo")[0], 200)
+                    self.assertEqual(session.board.peek(), chess.Move.from_uci("e2e4"))
+                    self.assertEqual(apply("load_fen", position="broken")[0], 422)
+                    self.assertEqual(apply("load_fen", position=chess.STARTING_FEN)[0], 200)
+                    self.assertFalse(session.board.move_stack)
+                    self.assertEqual(apply("stop_host")[0], 200)
+                    self.assertTrue(session.phone_bridge.snapshot()["host_stopping"])
+                    self.assertEqual(apply("reset")[0], 503)
+            finally:
+                session.close()
+            self.assertIsNone(session.phone_server)
+
+    def test_the_phone_launcher_is_never_started_as_a_chess_engine(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("Stockfish Studio.exe", "Stockfish Phone.exe", "stockfish-avx2.exe"):
+                (root / name).touch()
+            with patch("chess_analyzer.engine._is_executable", return_value=True):
+                candidates = _engine_candidates(root)
+            self.assertEqual(candidates, [root / "stockfish-avx2.exe"])
+
+    def test_desktop_pairing_does_not_expose_host_shutdown(self):
+        with patch("chess_analyzer.session.AnalysisWorker"):
+            session = AnalysisSession(".")
+            session._position_changed()
+            self.assertEqual(session._apply_phone_action({"action":"stop_host", "revision": session.revision})[0], 422)
+            self.assertIsNone(session.stop_at)
+            session.close()
+
+
+
+============================================================================
+FILE: tests/test_play_style.py (228 lines, 12122 B)
+============================================================================
+"""Repertoire choices and authenticated tactical ideas in the main panel."""
+
+import unittest
+from types import SimpleNamespace
+
+import chess
+import chess.engine
+
+from chess_analyzer.app import AnalyzerApp, DisplayMove
+from chess_analyzer.board import layout_arrows
+from chess_analyzer.check_pressure import CHECK_PRESSURE, CheckSequence, PressureOption, PressureReport
+from chess_analyzer.coach import (DEFAULT_BAND, EloBand, assess_position, review_accepted_sacrifice,
+                                 review_played_move, review_position)
+from chess_analyzer.engine import Candidate
+from chess_analyzer.mixed import ENGINE_SOURCE, LocalCandidate, MoveSource, compare_local, compared_tactics
+from chess_analyzer.practice import MoveDemand, Skill
+from chess_analyzer.tactics import TacticalScan
+from chess_analyzer.training import (CREATIVE_STYLE, FREE_OPENING, SCANDINAVIAN, SWEDISH, board_tactical_idea,
+                                     WHITE_OPENING_CHOICES, opening_lessons)
+from chess_analyzer.white_repertoire import EVANS, POLISH, PONZIANI, TROMPOWSKY
+
+
+def position(sequence):
+    board = chess.Board()
+    for san in sequence.split():
+        board.push_san(san)
+    return board
+
+
+def candidate(board, sequence, cp):
+    current = board.copy(stack=False)
+    pv = tuple(current.push_san(san) for san in sequence.split())
+    return Candidate(pv[0], chess.engine.PovScore(chess.engine.Cp(cp), board.turn), pv, 18)
+
+
+def panel(board, lines, *, opening=FREE_OPENING, style=CREATIVE_STYLE, local=(), band=DEFAULT_BAND):
+    app = AnalyzerApp.__new__(AnalyzerApp)
+    app.board = board
+    app.lines = lines
+    app.review = review_position(board, lines, band, local_comparisons=((item.review, item.control) for item in local))
+    app.analysis_status = "ready" if lines else "pending"
+    app.opening_options = opening_lessons(board, opening)
+    app.opening_value = SimpleNamespace(get=lambda: opening)
+    app.white_opening_value = SimpleNamespace(get=lambda: opening)
+    app.board_mates = ()
+    app.style_value = SimpleNamespace(get=lambda: style)
+    app.tactical_result = None
+    app.cards = [None] * 5
+    return app, {item.move: item for item in local}
+
+
+class PlayStyleTests(unittest.TestCase):
+    def test_scandinavian_shows_only_book_replies_and_waits_for_a_real_score(self):
+        board = position("e4")
+        app, local = panel(board, (), opening=SCANDINAVIAN)
+        moves = app._candidate_moves(local)
+        self.assertEqual([board.san(item.move) for item in moves], ["d5"])
+        arrow = layout_arrows((moves[0].move,), ("#B5B5B5",))[0]
+        row = app._candidate_row(moves[0], DEFAULT_BAND, arrow, moves[0].move)
+        self.assertEqual(row["grade"], "Book")
+        self.assertIsNone(row["score"])
+
+        lines = (candidate(board, "e5", 0), candidate(board, "c5", -8), candidate(board, "d5", -48))
+        app, local = panel(board, lines, opening=SCANDINAVIAN)
+        self.assertEqual([item.review.san for item in app._candidate_moves(local)], ["d5"])
+        retreats = position("e4 d5 exd5 Qxd5 Nc3")
+        self.assertEqual({retreats.san(item.move) for item in opening_lessons(retreats, SCANDINAVIAN)},
+                         {"Qa5", "Qd6", "Qd8"})
+        advance = position("e4 d5 e5")
+        self.assertEqual([advance.san(item.move) for item in opening_lessons(advance, SCANDINAVIAN)], ["c5"])
+
+    def test_swedish_tarrasch_and_incompatible_opening(self):
+        board = position("d4 d5 c4 e6 Nc3 c5 cxd5 exd5 Nf3 Nc6 g3")
+        app, local = panel(board, (), opening=SWEDISH)
+        self.assertEqual([board.san(item.move) for item in app._candidate_moves(local)], ["c4"])
+        self.assertFalse(opening_lessons(board, SCANDINAVIAN))
+        self.assertFalse(opening_lessons(position("d4 d5"), SWEDISH))  # White to move.
+        board.push_san("c4")
+        board.push_san("e4")
+        self.assertEqual([board.san(item.move) for item in opening_lessons(board, SWEDISH)], ["dxe4"])
+
+        board = position("e4")
+        app, local = panel(board, (candidate(board, "e5", 0),), opening=SWEDISH)
+        self.assertEqual([item.review.san for item in app._candidate_moves(local)], ["e5"])
+
+    def test_white_repertoires_have_independent_legal_branches(self):
+        board = chess.Board()
+        self.assertEqual(len(WHITE_OPENING_CHOICES) - 1, 7)
+        self.assertEqual([board.san(opening_lessons(board, name)[0].move) for name in WHITE_OPENING_CHOICES[1:]],
+                         ["b4", "b3", "f4", "Nc3", "d4", "e4", "e4"])
+        for sequence, opening, expected in (
+            ("b4 e5", POLISH, ["Bb2"]),
+            ("e4 e5 Nf3 Nc6 Bc4 Bc5", EVANS, ["b4"]),
+            ("e4 e5 Nf3 Nc6 c3 d5", PONZIANI, ["Qa4", "Bb5"]),
+            ("d4 Nf6 Bg5 Ne4", TROMPOWSKY, ["Bf4", "h4"]),
+        ):
+            with self.subTest(opening=opening):
+                app, local = panel(position(sequence), (), opening=opening)
+                self.assertEqual([app.board.san(item.move) for item in app._candidate_moves(local)], expected)
+        self.assertFalse(opening_lessons(position("b4"), POLISH))
+        self.assertFalse(opening_lessons(position("b4 g5"), POLISH))
+
+    def test_verified_quiet_fork_can_be_featured_above_the_best_line(self):
+        board = chess.Board("6k1/8/5r2/2r5/8/2N5/8/K2Q4 w - - 0 1")
+        baseline = (candidate(board, "Na2", 20), candidate(board, "Qd3", 15))
+        fork = candidate(board, "Ne4", 13)
+        extra = compared_tactics(board, baseline, (baseline[0], fork))
+        self.assertEqual(len(extra), 1)
+        self.assertFalse(compared_tactics(board, baseline, (baseline[1], fork)))
+
+        app, local = panel(board, baseline, local=extra)
+        app.tactical_result = TacticalScan(baseline, (*baseline, fork), (), discovered=frozenset({fork.move}))
+        featured = app._candidate_moves(local)[0]
+        self.assertEqual(featured.move, fork.move)
+        self.assertEqual(featured.review.label, "Good")
+        self.assertIsNotNone(featured.idea)
+        self.assertIn("حملهٔ دوگانه", featured.idea.theme)
+        self.assertIn("کاوش خلاقانه", {source.label for source in featured.sources})
+
+        balanced, local = panel(board, baseline, style="متوازن", local=extra)
+        self.assertNotEqual(balanced._candidate_moves(local)[0].move, fork.move)
+
+        bad_fork = candidate(board, "Ne4", -180)
+        app, local = panel(board, baseline, local=compared_tactics(board, baseline, (baseline[0], bad_fork)))
+        self.assertNotIn(bad_fork.move, {item.move for item in app._candidate_moves(local)})
+
+    def test_outpost_requires_pawn_support_and_cannot_be_chased_by_a_pawn(self):
+        for fen, theme in (
+            ("6k1/6pp/8/8/8/2NP4/8/6K1 w - - 0 16", "پایگاه اسب"),
+            ("6k1/5ppp/8/8/8/2NP4/8/6K1 w - - 0 16", None),
+        ):
+            board = chess.Board(fen)
+            move = board.parse_san("Ne4")
+            after = board.copy()
+            after.push(move)
+            idea = board_tactical_idea(board, move, after)
+            self.assertEqual(idea.theme if idea else None, theme)
+
+    def test_elo_controls_the_first_card_even_in_creative_style(self):
+        board = chess.Board("6k1/1b4pp/p2q4/3PR1P1/3BQ2P/1PP5/1P1K4/5r2 w - - 1 34")
+        sacrifice = candidate(board, "Bc5 Qxc5 Re8+ Rf8 Qe6+ Kh8 Qf7", 875)
+        simple = candidate(board, "c4", 830)
+        search = (sacrifice, simple)
+        assessment = assess_position(board, search)
+        panels = []
+        for band in (EloBand(800, 1000), EloBand(2400, 2600)):
+            app, local = panel(board, search, band=band)
+            app.review = assessment.for_band(band)
+            moves = app._candidate_moves(local)
+            arrows = layout_arrows(tuple(card.move for card in moves), ("#B5B5B5",) * len(moves))
+            panels.append([app._candidate_row(card, band, arrow, moves[0].move)
+                           for card, arrow in zip(moves, arrows, strict=True)])
+        beginner, advanced = panels
+        self.assertEqual([row["san"] for row in beginner], ["c4", "Bc5"])
+        self.assertTrue(beginner[0]["practical"])
+        self.assertFalse(beginner[1]["elo_fit"])
+        self.assertEqual(advanced[0]["san"], "Bc5")
+        self.assertTrue(advanced[0]["practical"])
+        self.assertEqual(beginner[1]["score"], advanced[0]["score"])
+        self.assertEqual(beginner[1]["grade"], "Brilliant")
+
+    def test_pressure_keeps_the_verified_berserk_sacrifice_with_no_ordinary_cards(self):
+        board = chess.Board("6k1/1b4pp/p2q4/3PR1P1/3BQ2P/1PP5/1P1K4/5r2 w - - 1 34")
+        reference = candidate(board, "b4", 875)
+        choices = tuple(candidate(board, san, score) for san, score in (("c4", 857), ("h5", 851), ("Ke2", 845)))
+        offer = candidate(board, "Bc5 Qxc5 Re8+ Rf8 Qe6+ Kh8 Qf7", 860)
+        after = board.copy()
+        after.push(offer.move)
+        acceptance = candidate(after, "Qxc5 Re8+ Rf8 Qe6+ Kh8 Qf7", -860)
+        brilliant = review_accepted_sacrifice(board, reference, offer, acceptance, 330)
+        app, _ = panel(board, (reference, *choices))
+        app.creative_plan_value = SimpleNamespace(get=lambda: CHECK_PRESSURE)
+        app.defense_result = None
+        sequence = CheckSequence(1, 2, 2, 2, 2, 2, 1, 0, False)
+        demand = MoveDemand("pressure", "continued checks", Skill.FUNDAMENTALS, 3)
+        checks = tuple(candidate(board, san, 863) for san in ("Re8+", "Qxh7+", "Qg6"))
+        options = tuple(PressureOption(review_played_move(board, reference, line), "pressure", "",
+                                       demand, 3, sequence, nominated=True) for line in checks)
+        app.pressure_result = PressureReport(options, "Berserk 14")
+        app.tactical_result = TacticalScan((reference,), (), (brilliant,), scout_name="Berserk 14",
+                                          scout_moves=frozenset({offer.move}))
+        app.tactical_moves = set()
+
+        displayed = app._check_pressure_moves(DEFAULT_BAND)
+        self.assertEqual(len(displayed), 4)
+        self.assertTrue(all(any(move.move == check.move for move in displayed) for check in checks))
+        self.assertNotIn(reference.move, {c.move for c in displayed})
+        shown = next(move for move in displayed if move.move == offer.move)
+        self.assertTrue(shown.scout_brilliant)
+        self.assertLess(shown.review.score.relative, reference.score.relative)
+        self.assertEqual(shown.review.pv, (offer.move, *acceptance.pv))
+
+    def test_local_comparison_publishes_completed_batches_without_waiting_for_the_rest(self):
+        board = chess.Board()
+        baseline = (candidate(board, "e4", 24), candidate(board, "d4", 23))
+        archive = tuple(LocalCandidate(board.parse_san(san), (ENGINE_SOURCE,)) for san in ("Nf3", "c4", "a3", "b3"))
+        progress = []
+        calls = []
+
+        def analyse(_, *, root_moves, **options):
+            self.assertEqual(len(progress), len(calls))
+            calls.append(root_moves)
+            return tuple(candidate(board, board.san(move), 20) for move in root_moves)
+
+        result = compare_local(SimpleNamespace(analyse=analyse), board, baseline, archive, None, on_progress=progress.append)
+        self.assertGreaterEqual(len(calls), 2)
+        self.assertEqual(len(progress), len(calls) - 1)
+        self.assertEqual(sum(item.review is not None for item in progress[0]), 3)
+        self.assertTrue(all(next(entry for entry in result if entry.move == item.move).review for item in archive))
+
+    def test_position_evidence_is_reused_until_the_position_or_search_changes(self):
+        board = chess.Board()
+        app, _ = panel(board, (candidate(board, "e4", 22),))
+        app.assessment_cache = None
+        app.local_moves = ()
+        app.revision = 3
+        first, _ = app._assess_lines(True)
+        second, _ = app._assess_lines(True)
+        self.assertIs(first, second)
+        app.lines = (candidate(board, "Nf3", 26),)
+        refreshed, _ = app._assess_lines(True)
+        self.assertIsNot(first, refreshed)
+        app.revision += 1
+        self.assertIsNot(refreshed, app._assess_lines(True)[0])
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+
+============================================================================
+FILE: tests/test_sacrifice_chains.py (100 lines, 4837 B)
+============================================================================
+"""Verify tactical chains separately from the engines' suggested variations."""
+
+from threading import Event
+from unittest import TestCase
+from unittest.mock import Mock
+
+import chess
+import chess.engine
+
+from chess_analyzer.engine import AnalysisInterrupted, Candidate
+from chess_analyzer.sacrifice_chains import describe_chain, prove_mate
+from chess_analyzer.tactics import _mating_chains, scan_tactics
+
+
+DAMIANO = "4qrk1/6p1/5pP1/8/8/8/4P3/2KQ1R1R w - - 0 25"
+TWO_ROOKS = "Rh8+ Kxh8 Rh1+ Kg8 Rh8+ Kxh8 Qh1+ Kg8 Qh7#"
+
+
+def moves(board, sans):
+    line = board.copy()
+    return tuple(line.push_san(token) for token in sans.split())
+
+
+def candidate(board, san, cp):
+    line = moves(board, san)
+    return Candidate(line[0], chess.engine.PovScore(chess.engine.Cp(cp), board.turn), line, 16)
+
+
+class SacrificeChainTests(TestCase):
+    def test_both_rooks_are_counted_and_the_queen_finishes_for_either_color(self):
+        board = chess.Board(DAMIANO)
+        white_line = moves(board, TWO_ROOKS)
+        black_line = tuple(chess.Move(chess.square_mirror(move.from_square), chess.square_mirror(move.to_square))
+                           for move in white_line)
+        for position, pv, mate in ((board, white_line, "Qh7#"), (board.mirror(), black_line, "Qh2#")):
+            with self.subTest(color=position.turn):
+                chain = describe_chain(position, pv)
+                self.assertEqual([step.piece for step in chain.steps], [chess.ROOK, chess.ROOK])
+                self.assertEqual([step.ply for step in chain.steps], [0, 4])
+                self.assertEqual([step.number for step in chain.steps], [25, 27])
+                self.assertEqual(chain.deficit, 1000)
+                self.assertTrue(chain.last_piece)
+                self.assertEqual(chain.mate_move, mate)
+                self.assertEqual(chain.decoy_square, "h8" if position.turn else "h1")
+                self.assertFalse(chain.forced_mate_in)
+                self.assertEqual(prove_mate(position, pv[0], 5, Event(), hint=pv), pv)
+
+    def test_an_extra_defender_keeps_the_same_mating_pv_conditional(self):
+        board = chess.Board("4qrk1/5np1/5pP1/8/8/8/4P3/2KQ1R1R w - - 0 25")
+        pv = moves(board, TWO_ROOKS)
+        chain = describe_chain(board, pv)
+        self.assertEqual(chain.mate_move, "Qh7#")
+        self.assertFalse(chain.forced_mate_in)
+        after = board.copy()
+        after.push(pv[0])
+        self.assertIn("Nxh8", [after.san(reply) for reply in after.legal_moves])
+        self.assertIsNone(prove_mate(board, pv[0], 5, Event(), hint=pv))
+
+    def test_board_can_nominate_the_chain_when_the_engines_omit_its_first_move(self):
+        board = chess.Board(DAMIANO)
+        baseline = (candidate(board, "Qd3", 420), candidate(board, "Rf3", 380))
+        stockfish = Mock()
+        stockfish.analyse.side_effect = [(baseline[0],), baseline]
+        scan = scan_tactics(stockfish, board, Event(), baseline=baseline, chains=True)
+        result, = scan.chains
+        self.assertNotIn(result.move, {line.move for line in baseline})
+        self.assertEqual(result.san, "Rh8+")
+        self.assertEqual(result.chain.forced_mate_in, 5)
+        self.assertEqual(result.score.relative.mate(), 5)
+        self.assertEqual(result.label, "Brilliant")
+        self.assertEqual(result.sacrifice.acceptance, "Kxh8")
+
+    def test_a_later_offering_is_attributed_to_the_preparation(self):
+        board = chess.Board("4qrk1/6p1/5pP1/8/8/8/2Q1P3/2K2R1R w - - 0 25")
+        following = moves(board, f"Qd1 f5 {TWO_ROOKS}")
+        chain = describe_chain(board, following)
+        self.assertIsNotNone(chain)
+        self.assertGreater(chain.steps[0].ply, 0)
+        self.assertFalse(chain.forced_mate_in)
+        self.assertIn("تدارک", chain.theme)
+
+    def test_rook_for_knight_and_pawn_can_continue_a_full_piece_offer(self):
+        board = chess.Board("r3k2r/p4pp1/bp1b1n2/3Pp1N1/2q5/2N1B1Q1/PP4PP/R4RK1 w kq - 2 18")
+        pv = moves(board, "Ne6 fxe6 Qg6+ Kf8 Rxf6+ gxf6 Qxf6+ Kg8")
+        chain = describe_chain(board, pv)
+        self.assertEqual([(step.piece, step.cost) for step in chain.steps],
+                         [(chess.KNIGHT, 320), (chess.ROOK, 80)])
+        self.assertIsNone(chain.mate_move)
+        self.assertFalse(chain.forced_mate_in)
+        self.assertEqual(chain.steps[1].acceptance, "gxf6")
+
+    def test_a_single_sacrifice_and_cancelled_proof(self):
+        board = chess.Board("4kb1r/p2n1ppp/4q3/4p1B1/4P3/1Q6/PPP2PPP/2KR4 w k - 0 16")
+        self.assertIsNone(describe_chain(board, moves(board, "Qb8+ Nxb8 Rd8#")))
+        cancelled = Event()
+        cancelled.set()
+        mate = chess.Board(DAMIANO)
+        controls = (candidate(mate, "Qd3", 420), candidate(mate, "Rf3", 380))
+        with self.assertRaises(AnalysisInterrupted):
+            _mating_chains(mate, controls, (), cancelled, quick=True)
+
+
+
+============================================================================
+FILE: tests/test_sacrifice_plans.py (78 lines, 3847 B)
+============================================================================
+import unittest
+
+import chess
+
+from chess_analyzer.sacrifice_plans import sacrifice_plan
+
+
+OPERA = "4kb1r/p2n1ppp/4q3/4p1B1/4P3/1Q6/PPP2PPP/2K2R2 w k - 0 16"
+FINISH = "Qb8+ Nxb8 Rd8#"
+
+
+def moves(board, notation):
+    replay = board.copy()
+    return tuple(replay.push_san(san) for san in notation.split())
+
+
+class SacrificePlanTests(unittest.TestCase):
+    def test_quiet_rook_preparation_and_immediate_queen_sacrifice_for_both_sides(self):
+        board = chess.Board(OPERA)
+        line = moves(board, "Rd1 h6 " + FINISH)
+        mirror = tuple(chess.Move(chess.square_mirror(m.from_square), chess.square_mirror(m.to_square)) for m in line)
+        for root, pv in ((board, line), (board.mirror(), mirror)):
+            with self.subTest(color=root.turn):
+                prepared = sacrifice_plan(root, pv)
+                self.assertEqual((prepared.ply, prepared.piece, prepared.cost, prepared.plies), (2, chess.QUEEN, 900, 5))
+                self.assertIn(root.san(pv[0]), prepared.reason)
+                position = root.copy()
+                for move in pv[:2]:
+                    position.push(move)
+                prior = position.fen(), list(position.move_stack)
+                direct = sacrifice_plan(position, pv[2:])
+                self.assertEqual((direct.ply, direct.offer, direct.acceptance), (0, prepared.offer, prepared.acceptance))
+                self.assertIn(position.variation_san(pv[2:]).split()[-1], prepared.reason)
+                self.assertEqual((position.fen(), position.move_stack), prior)
+
+    def test_clearance_counts_even_when_a_second_blocker_only_moves_later(self):
+        board = chess.Board("4kb1r/p2n1ppp/4q3/4p1B1/4P3/1Q6/PPPB1PPP/2KR4 w k - 0 16")
+        pv = moves(board, "Bc3 h6 " + FINISH)
+        prepared = sacrifice_plan(board, pv)
+        self.assertEqual(prepared.ply, 2)
+        self.assertIn("d2", prepared.reason)
+        self.assertIn("Rd8#", prepared.reason)
+
+    def test_waiting_move_before_an_already_available_combination_is_not_preparation(self):
+        board = chess.Board("4kb1r/p2n1ppp/4q3/4p1B1/4P3/1Q6/PPP2PPP/2KR4 w k - 0 16")
+        self.assertIsNotNone(sacrifice_plan(board, moves(board, FINISH)))
+        self.assertIsNone(sacrifice_plan(board, moves(board, "a3 h6 " + FINISH)))
+
+    def test_new_guard_denies_a_real_king_escape_after_the_sacrifice(self):
+        board = chess.Board("7k/1p4p1/8/2N5/8/3B4/3Q4/R3K3 w - - 0 1")
+        pv = moves(board, "Ne6 b6 Qh6+ gxh6 Ra8#")
+        prepared = sacrifice_plan(board, pv)
+        self.assertEqual(prepared.ply, 2)
+        self.assertIn("g7", prepared.reason)
+        self.assertIn("Ra8#", prepared.reason)
+
+    def test_ordinary_development_pawn_gambit_and_prompt_recovery(self):
+        initial = chess.Board()
+        self.assertIsNone(sacrifice_plan(initial, moves(initial, "e4 e5 Nf3 Nc6 Bc4 Bc5")))
+        for move in moves(initial, "e4 e5 Nf3 Nc6 Bc4 Bc5"):
+            initial.push(move)
+        self.assertIsNone(sacrifice_plan(initial, moves(initial, "b4 Bxb4 c3 Ba5 d4 d6")))
+        fork = chess.Board("r5k1/8/7p/8/8/5N2/6B1/6K1 w - - 0 1")
+        self.assertIsNone(sacrifice_plan(fork, moves(fork, "Ng5 hxg5 Bxa8")))
+
+    def test_net_piece_for_pawns_with_two_followup_checks(self):
+        board = chess.Board()
+        for move in moves(board, "e4 e5 Nf3 d6 d4 Bg4 dxe5 Bxf3 Qxf3 dxe5 Bc4 Nf6 Qb3 Qe7 Nc3 c6 Bg5 b5"):
+            board.push(move)
+        pv = moves(board, "Nxb5 cxb5 Bxb5+ Kd8 O-O-O+")
+        plan = sacrifice_plan(board, pv)
+        self.assertEqual((plan.ply, plan.cost, plan.offer), (0, 120, "Nxb5"))
+
+    def test_incomplete_or_illegal_lines_cannot_qualify(self):
+        board = chess.Board(OPERA)
+        pv = moves(board, "Rd1 h6 " + FINISH)
+        self.assertIsNone(sacrifice_plan(board, pv[:-1]))
+        self.assertIsNone(sacrifice_plan(board, (*pv, chess.Move.null())))
+
+
+
+============================================================================
+FILE: tests/test_screen_960.py (161 lines, 8159 B)
+============================================================================
+"""Chess960 coverage independent of the installed engine or an internet connection."""
+
+from pathlib import Path
+from queue import SimpleQueue
+from unittest import TestCase
+from unittest.mock import patch
+
+import chess
+from PIL import Image
+
+from chess_analyzer.opening_forecast import position_key
+from chess_analyzer.pgn_input import read_pgn_text, read_position
+from chess_analyzer.phone import PhoneBridge
+from chess_analyzer.screen_pieces import board_options
+from chess_analyzer.screen_sync import BoardTracker, ScreenSync, _legal_continuation, orient
+from chess_analyzer.session import AnalysisSession
+
+
+class Chess960Tests(TestCase):
+    def sync(self):
+        sync = ScreenSync()
+        self.addCleanup(sync.close)
+        sync.begin()
+        return sync
+
+    def test_all_starts_both_orientations(self):
+        for number in range(960):
+            expected = chess.Board.from_chess960_pos(number)
+            for flipped in (True, False):
+                labels = orient(expected.piece_map(), flipped)
+                direction, board, pending = next(board_options(labels))
+                self.assertEqual(direction, flipped, number)
+                self.assertEqual(board.chess960_pos(), number)
+                self.assertEqual(board.chess960, number != 518)
+                self.assertEqual(board.shredder_fen(), expected.shredder_fen())
+                self.assertFalse(pending)
+
+    def test_identical_518_requires_explicit_mode_and_its_own_cache(self):
+        standard = chess.Board()
+        target = chess.Board.from_chess960_pos(518)
+        sync = self.sync()
+        sync.force_960 = True
+        self.assertNotEqual(position_key(standard), position_key(target))
+        crop = Image.new("RGB", (480, 480))
+        with patch("chess_analyzer.screen_sync.read_shapes", return_value=standard.piece_map()):
+            result = sync._read_position(crop, standard, ())
+            update = sync._commit_position((0, 0, 480, 480), crop, standard, *result)
+        self.assertTrue(update.position.chess960)
+        self.assertFalse(update.pending_turn)
+        self.assertEqual(update.position, target)
+
+    def test_switching_known_game_to_518_replays_castle_and_preserves_history(self):
+        board = chess.Board()
+        for san in ("e4", "e5", "Nf3", "Nc6", "Bc4", "Nf6", "O-O", "a5"):
+            board.push_san(san)
+        sync = self.sync()
+        sync.force_960 = True
+        with patch("chess_analyzer.screen_sync.read_shapes", return_value=board.piece_map()):
+            _, converted, pending = sync._read_position(None, board, ())
+        self.assertFalse(pending)
+        self.assertTrue(converted.chess960)
+        self.assertEqual(converted.move_stack[-2].uci(), "e1h1")
+        self.assertEqual(converted.fen(en_passant="fen"), board.fen(en_passant="fen"))
+        self.assertEqual(board.move_stack[-2].uci(), "e1g1")
+
+    def test_partial_read_cannot_use_unknown_set_calibration(self):
+        sync = self.sync()
+        with patch("chess_analyzer.screen_sync.read_shapes", return_value={}), \
+                patch("chess_analyzer.screen_sync.known_pieces") as weaker:
+            self.assertIsNone(sync._read_position(None, chess.Board(), ()))
+            weaker.assert_not_called()
+
+    def test_early_knight_and_pawn_restore_rights_and_stack(self):
+        start = chess.Board.from_chess960_pos(3)
+        sync = self.sync()
+        for san in ("Nc3", "e5"):
+            start.push_san(san)
+            with patch("chess_analyzer.screen_sync.read_shapes", return_value=start.piece_map()):
+                _, result, pending = sync._read_position(None, chess.Board(), ())
+            self.assertFalse(pending)
+            self.assertTrue(result.chess960)
+            self.assertEqual(result.move_stack, start.move_stack)
+            self.assertEqual(result.shredder_fen(en_passant="fen"), start.shredder_fen(en_passant="fen"))
+
+    def test_forced_midgame_does_not_invent_rights(self):
+        target = chess.Board.from_chess960_pos(121)
+        for move in ("d4", "e5", "dxe5"):
+            target.push_san(move)
+        sync = self.sync()
+        sync.force_960 = True
+        with patch("chess_analyzer.screen_sync.read_shapes", return_value=target.piece_map()):
+            _, diagram, pending = sync._read_position(None, chess.Board(), ())
+            _, preserved, _ = sync._read_position(None, target, ())
+        self.assertTrue(pending)
+        self.assertTrue(diagram.chess960)
+        self.assertEqual(diagram.castling_rights, 0)
+        self.assertIs(preserved, target)
+
+    def test_castling_stationary_king_or_rook_and_swap_with_missed_reply(self):
+        for rank, rights, san in (("6KR", "H", "O-O"), ("4KR2", "F", "O-O"),
+                                  ("5KR1", "G", "O-O"), ("R1K5", "A", "O-O-O"),
+                                  ("3RK3", "D", "O-O-O"), ("2RK4", "C", "O-O-O")):
+            root = chess.Board(f"4k3/p7/8/8/8/8/8/{rank} w {rights} - 0 1", chess960=True)
+            after = root.copy()
+            for step in (san, "a6"):
+                after.push_san(step)
+                line = _legal_continuation(root, after.piece_map())
+                self.assertIsNotNone(line, rank)
+                self.assertEqual(line[1], tuple(after.move_stack))
+
+    def test_fen_and_pgn_keep_variant_and_castling_notation(self):
+        root = read_position("960 3")
+        self.assertTrue(read_position("960 518").chess960)
+        self.assertFalse(read_position(chess.STARTING_FEN).chess960)
+        self.assertTrue(read_position(root.shredder_fen()).chess960)
+        game = read_pgn_text(f'[Variant "Chess960"]\n[SetUp "1"]\n[FEN "{root.fen()}"]\n\n1. O-O O-O *')
+        self.assertTrue(game.board().chess960)
+        self.assertEqual([m.uci() for m in game.mainline_moves()], ["f1g1", "f8g8"])
+        for text in ("960 960", "960 -1", "960 bad"):
+            with self.assertRaises(ValueError):
+                read_position(text)
+
+    def test_stable_frames_reuse_labels_but_still_need_confirmation(self):
+        root = chess.Board.from_chess960_pos(3)
+        after = root.copy()
+        castle = after.push_san("O-O")
+        sync = self.sync()
+        sync.mode = "watching"
+        sync.region = (0, 0, 420, 420)
+        sync.tracker = BoardTracker()
+        a, b = [Image.new("RGB", (420, 420), shade) for shade in ("white", "gray")]
+        with patch("chess_analyzer.screen_sync.read_shapes",
+                   side_effect=[root.piece_map(), after.piece_map()]) as classifier:
+            self.assertTrue(sync.tracker.calibrate(a, root))
+            self.assertIsNone(sync._consume_frame(b, root, cropped=True))
+            update = sync._consume_frame(b.copy(), root, cropped=True)
+            self.assertEqual(update.moves, (castle,))
+            self.assertIsNone(sync._consume_frame(b, after, cropped=True))
+            self.assertEqual(classifier.call_count, 2)
+
+    def test_phone_mode_switch_and_atomic_castles(self):
+        screen = ScreenSync()
+        with patch("chess_analyzer.session.AnalysisWorker") as worker:
+            worker.return_value.events = SimpleQueue()
+            session = AnalysisSession(Path("."), phone_only=True, screen_sync=screen)
+            self.addCleanup(session.close)
+            session.phone_bridge = PhoneBridge()
+            payload = {"action": "screen_start", "revision": session.revision}
+            self.assertEqual(session._apply_phone_action(dict(payload, chess960="false"))[0], 422)
+            self.assertFalse(screen.active)
+            self.assertEqual(session._apply_phone_action(dict(payload, chess960=True))[0], 200)
+            self.assertTrue(screen.force_960)
+            root = chess.Board.from_chess960_pos(3)
+            moves = tuple(map(chess.Move.from_uci, ("f1g1", "f8g8")))
+            self.assertTrue(session._apply_screen_update(root, moves, pending_turn=False))
+            state = session.phone_bridge.snapshot()
+            self.assertTrue(state["chess960"])
+            self.assertEqual(state["last_move"]["san"], "O-O")
+            self.assertEqual(state["board"]["f8"], "r")
+            self.assertEqual(state["board"]["g1"], "K")
+            worker.return_value.submit.assert_called_once()
+

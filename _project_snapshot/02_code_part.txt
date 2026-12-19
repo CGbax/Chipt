@@ -1,0 +1,3477 @@
+
+============================================================================
+FILE: chess_analyzer/screen_shapes.py (247 lines, 11920 B)
+============================================================================
+"""Piece recognition from pooled edges and intensities on a rectified 8x8 board."""
+
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+
+import chess
+import numpy as np
+from PIL import Image, ImageFilter
+
+SYMBOLS = "PNBRQKpnbrqk"
+LABELS = tuple(map(chess.Piece.from_symbol, SYMBOLS))
+
+
+def features(crop, *, blur=False):
+    """Pool opposing edge directions separately, preserving crowns and internal detail."""
+    gray = crop.convert("L").resize((256, 256), Image.Resampling.BILINEAR)
+    cells = np.asarray(gray).reshape(8, 32, 8, 32).transpose(0, 2, 1, 3)
+    if blur:
+        # Keep the neighboring square and its grid line out of the smoothing kernel.
+        padded = np.pad(cells[:, :, 2:-2, 2:-2], ((0, 0), (0, 0), (6, 6), (6, 6)), mode="reflect")
+        mosaic = padded.transpose(0, 2, 1, 3).reshape(320, 320)
+        filtered = Image.fromarray(mosaic).filter(ImageFilter.GaussianBlur(1.45))
+        cells = np.asarray(filtered).reshape(8, 40, 8, 40).transpose(0, 2, 1, 3)[:, :, 4:-4, 4:-4]
+    cells = cells[::-1].reshape(64, 32, 32).astype(np.float32)
+    smooth = (cells[:, 1:-1, 1:-1] * 4 + cells[:, 1:-1, :-2] + cells[:, 1:-1, 2:]
+              + cells[:, :-2, 1:-1] + cells[:, 2:, 1:-1]) * .125
+    dx = smooth[:, 1:-1, 2:] - smooth[:, 1:-1, :-2]
+    dy = smooth[:, 2:, 1:-1] - smooth[:, :-2, 1:-1]
+    # Exclude coordinates at the four corners.
+    grad = np.stack((dx, -dx, dy, -dy), axis=1)
+    grad[:, :, :7, :4] = 0
+    grad[:, :, -7:, -4:] = 0
+    np.maximum(grad, 0, out=grad)
+    pooled = grad.reshape(64, 4, 7, 4, 7, 4).mean(axis=(3, 5))
+    pooled[:, :, (0, 0, 6, 6), (0, 6, 0, 6)] = 0
+    # Remove recurring diagonal hatching before normalising the edge energy.
+    parity = np.indices((8, 8)).sum(axis=0).ravel() % 2
+    for side in (0, 1):
+        block = pooled[parity == side]
+        noise = np.median(block[:, :, (0, 0, 6, 6), (1, 5, 1, 5)])
+        if noise > 2:
+            pooled[parity == side] = np.maximum(0, block - noise * 1.15)
+    edges = pooled.reshape(64, -1)
+    strength = np.linalg.norm(edges, axis=1)
+    edges /= np.maximum(strength[:, None], 1)
+    core = smooth[:, 5:25, 5:25].reshape(64, 5, 4, 5, 4).mean(axis=(2, 4))
+    return np.concatenate([edges, (core.reshape(64, -1) - 128) / 800], axis=1), strength
+
+
+@lru_cache(maxsize=2)
+def references(blur=False):
+    with np.load(Path(__file__).with_name("screen_shapes.npz"), allow_pickle=False) as archive:
+        return archive["smooth" if blur else "profiles"].astype(np.float32) / 255
+
+
+@lru_cache(maxsize=2)
+def _probes(blur):
+    bank = np.ascontiguousarray(references(blur)[:, :, (1, 6, 11, 14, 17)])
+    return bank, np.square(bank).sum(axis=-1).ravel()
+
+
+@dataclass
+class ShapeHint:
+    """A per-board search hint, discarded with the tracker."""
+    style: int | None = None
+    alternatives: dict[int, tuple[chess.Piece, ...]] | None = None
+    runner_up: tuple[int, chess.Piece] | None = None
+
+
+def costs(shapes, profiles, norms=None):
+    """Euclidean distances to the nearest backgrounds and scales within each piece set."""
+    vectors = profiles.reshape(-1, shapes.shape[1])
+    if norms is None:
+        norms = np.square(vectors).sum(axis=1)
+    d2 = np.square(shapes).sum(axis=1)[:, None] + norms
+    d2 -= 2 * np.einsum("ic,jc->ij", shapes, vectors)
+    return np.sqrt(np.maximum(0, d2.reshape(len(shapes), *profiles.shape[:-1]).min(axis=-1)))
+
+
+def read_shapes(crop, *, hint=None):
+    """Return a map, {} for an uncertain read of a supported set, or None for a new set.
+
+    A single outlier matters. No average board score can excuse an ambiguous piece.
+    """
+    if hint is not None:
+        hint.alternatives = None
+        hint.runner_up = None
+    # Dense hatching can cancel the outline of light pieces. Detect the
+    # repeating high-frequency pattern before interpreting empty squares.
+    mono = crop.convert("L").resize((256, 256), Image.Resampling.BILINEAR)
+    rows = np.asarray(mono, dtype=np.int16).reshape(8, 32, 8, 32)
+    variation = np.abs(np.diff(rows[:, 3:-3, :, 3:-3], axis=1)).mean(axis=(1, 3))
+    if np.count_nonzero(variation > 25) >= 20:
+        smooth = _recognize(mono, blur=True, hint=hint)
+        if smooth:
+            return smooth
+    primary = _recognize(mono, blur=False, hint=hint)
+    if primary or primary is None or crop.mode not in ("RGB", "RGBA"):
+        return primary
+    # A piece can blend into a square in luminance but retain a silhouette
+    # in two color channels. Never splice labels from different readings.
+    rgb = crop.convert("RGB").resize((256, 256), Image.Resampling.BILINEAR)
+    if np.ptp(np.asarray(rgb), axis=-1).max() < 12:
+        return {}
+    votes = []
+    for channel in rgb.split():
+        result = _recognize(channel, blur=False)
+        if result:
+            if votes and votes[0] != result:
+                if hint is not None:
+                    hint.alternatives = None
+                return {}
+            votes.append(result)
+    if votes and hint is not None and hint.alternatives:
+        # A conflicting color channel is evidence against the whole observation.
+        if (votes[0].keys() != hint.alternatives.keys()
+                or any(p not in hint.alternatives[s] for s, p in votes[0].items())):
+            hint.alternatives = None
+    return votes[0] if len(votes) >= 2 else {}
+
+
+def _close_choices(occupied, group, first, ambiguous):
+    """Keep only reliable occupancy and same-color type ties, never blank/king guesses."""
+    if not 1 <= int(ambiguous.sum()) <= 2 or len(occupied) > 32 or first.max() > .58:
+        return None
+    options = {}
+    for sq, scores, best, tied in zip(occupied, group, first, ambiguous):
+        if tied:
+            if best > .52:
+                return None
+            candidates = tuple(LABELS[i] for i in np.flatnonzero(scores <= best + max(.065, .18 * best)))
+            if (not 2 <= len(candidates) <= 3 or len({p.color for p in candidates}) != 1
+                    or any(p.piece_type == chess.KING for p in candidates)):
+                return None
+        else:
+            candidates = (LABELS[scores.argmin()],)
+        options[int(sq)] = candidates
+    return options
+
+
+def _recognize(crop, *, blur, prior=None, hint=None):
+    vectors, strength = features(crop, blur=blur)
+    # The outer ring of the core avoids coordinate labels and central move dots.
+    core = vectors[:, -25:].reshape(64, 5, 5)
+    ring = core[:, np.maximum.outer(np.abs(np.arange(5) - 2), np.abs(np.arange(5) - 2)) == 2]
+    spread = ring.std(axis=1) * 800
+    # Small glyphs (e.g. letter pawns) can lie entirely inside the ring.
+    # Treat textured squares as candidates until the piece set is known.
+    occupied = np.flatnonzero((strength > 6) & ((spread > 1.2) | (strength > 35)))
+    if len(occupied) < 2:
+        return None
+    profiles = references(blur)
+    # A locked board usually keeps the same theme. Allow the shortcut only
+    # when every piece is a close, well-separated match. A theme change or
+    # noisy frame goes through the independent full search below.
+    if hint is not None and hint.style is not None and len(occupied) <= 32:
+        style = hint.style
+        scores = costs(vectors[occupied], profiles[style:style + 1])[:, 0]
+        order = np.argsort(scores, axis=1)
+        first, second = np.take_along_axis(scores, order[:, :2], axis=1).T
+        if first.max() < .32 and first.mean() < .18 and (second - first).min() > .09:
+            pieces = {int(sq): LABELS[idx] for sq, idx in zip(occupied, order[:, 0])}
+            if plausible_material(pieces):
+                return pieces
+    # Search a small selection of backgrounds on the clearest squares first.
+    # Then compare all squares and backgrounds within the shortlisted sets.
+    clear = occupied[np.argsort(-strength[occupied])[:24]]
+    probe = clear[np.linspace(0, len(clear) - 1, min(len(clear), 9), dtype=int)]
+    rough = costs(vectors[probe], *_probes(blur))
+    shortlist = np.argsort(np.median(rough.min(axis=-1), axis=0))[:5]
+    d = costs(vectors[occupied], profiles[shortlist])
+    nearest = d.min(axis=-1)
+    strong = nearest[np.isin(occupied, clear)]
+    fit = .65 * np.median(strong, axis=0) + .35 * np.percentile(strong, 80, axis=0)
+    best = int(fit.argmin())
+    if fit[best] > .53:
+        return None if blur else _recognize(crop, blur=True, hint=hint)
+    group = d[:, best]
+    # Grain on wood, marble or paper has weak edges and is a poor match
+    # to every piece. Require both tests before discarding such a square.
+    confidence = nearest[:, best]
+    possible = occupied[(confidence < .77) & (strength[occupied] > 22)]
+    good = confidence < .45
+    if good.any():
+        typical = np.median(strength[occupied[good]])
+        texture = (confidence > .77) & (strength[occupied] < min(86, .62 * typical))
+        if prior is not None:
+            # Smoothing must not erase a faint piece seen in the raw image.
+            texture &= ~np.isin(occupied, prior)
+        occupied, group = occupied[~texture], group[~texture]
+        # Close designs may agree on pawns but disagree on a single major piece.
+        for other in np.flatnonzero(fit <= fit[best] + .02):
+            alt = d[~texture, other]
+            if other == best or alt.min(axis=1).max() > .60:
+                continue
+            runner_up = np.partition(alt, 1, axis=1)[:, 1]
+            conflict = alt.argmin(axis=1) != group.argmin(axis=1)
+            if np.any(conflict & (runner_up - alt.min(axis=1) > .065)):
+                return {} if blur else _recognize(crop, blur=True, prior=possible, hint=hint)
+    if prior is not None and not np.isin(prior, occupied).all():
+        return {}
+    order = np.argsort(group, axis=1)
+    first, second = np.take_along_axis(group, order[:, :2], axis=1).T
+    # Demand a larger lead for an unfamiliar glyph. At low absolute
+    # distances similar-looking pieces can still be separated reliably.
+    ambiguous = (second - first) < np.maximum(.065, .18 * first)
+    if first.max() > .60 or ambiguous.any() or len(occupied) > 32:
+        if blur:
+            return {}
+        smooth = _recognize(crop, blur=True, prior=possible, hint=hint)
+        if not smooth and hint is not None and fit[best] < .35:
+            hint.alternatives = _close_choices(occupied, group, first, ambiguous)
+            if hint.alternatives:
+                return {}
+        return smooth
+    pieces = {int(sq): LABELS[idx] for sq, idx in zip(occupied, order[:, 0])}
+    if not plausible_material(pieces):
+        return {}
+    if hint is not None:
+        hint.style = int(shortlist[best])
+        # Preserve one borderline alternative for a later movement check.
+        # A visual runner-up alone never authorizes a correction.
+        close = np.flatnonzero((second - first < .12) & (first < .46))
+        if len(close) == 1:
+            i = int(close[0])
+            top, other = (LABELS[j] for j in order[i, :2])
+            if top.color == other.color and all(p.piece_type not in (chess.KING, chess.PAWN)
+                                                  for p in (top, other)):
+                hint.runner_up = int(occupied[i]), other
+    return pieces
+
+
+def plausible_material(pieces):
+    """Reject extra pieces that would require more promotions than missing pawns."""
+    for color in chess.COLORS:
+        army = [p.piece_type for p in pieces.values() if p.color == color]
+        if len(army) > 16 or army.count(chess.KING) != 1:
+            return False
+        promotions = sum(max(0, army.count(kind) - n) for kind, n in (
+            (chess.ROOK, 2), (chess.KNIGHT, 2), (chess.QUEEN, 1)))
+        bishops = [sq for sq, p in pieces.items() if p == chess.Piece(chess.BISHOP, color)]
+        for parity in (0, 1):
+            promotions += max(0, sum((sq // 8 + sq % 8) % 2 == parity for sq in bishops) - 1)
+        if army.count(chess.PAWN) + promotions > 8:
+            return False
+    return True
+
+
+
+============================================================================
+FILE: chess_analyzer/screen_sync.py (1341 lines, 60807 B)
+============================================================================
+"""Find and follow a visible chessboard without guessing uncertain game states."""
+
+from bisect import bisect_left
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from copy import copy, deepcopy
+import ctypes
+from dataclasses import dataclass
+import logging
+import os
+from statistics import median
+from time import monotonic
+
+import chess
+import numpy as np
+from PIL import Image, ImageGrab
+
+from .screen_history import (PieceHistory, Review, advance, branch_roots, fingerprint, initial_branches, oriented,
+                             uncertainty_message, unique_position)
+from .screen_pieces import board_options, describe, known_pieces, starting_board
+from .screen_shapes import ShapeHint, read_shapes
+from .screen_vision import _checkerboard, box_blur, find_boards, refine_grid
+
+
+CELL = 24
+MARGIN = 2
+PIXELS = (CELL - 2 * MARGIN) ** 2
+EMPTY = bytes(PIXELS)
+CHANGE = 0.043
+SCAN_INTERVAL = 0.055
+CONFIRM_INTERVAL = 0.035
+SEARCH_INTERVAL = 0.25
+PROMOTIONS = (chess.QUEEN, chess.ROOK, chess.BISHOP, chess.KNIGHT)
+LOGGER = logging.getLogger(__name__)
+
+
+def virtual_screen_origin():
+    """Return (x, y) offset of the Windows virtual desktop for all-screen captures."""
+    if os.name == "nt":
+        try:
+            user32 = ctypes.windll.user32
+            return int(user32.GetSystemMetrics(76)), int(user32.GetSystemMetrics(77))
+        except (AttributeError, OSError):
+            pass
+    return 0, 0
+
+
+def _grab_screen(region=None):
+    if region is not None:
+        vx, vy = virtual_screen_origin()
+        bbox = (vx + region[0], vy + region[1], vx + region[2], vy + region[3])
+        try:
+            return ImageGrab.grab(bbox=bbox, all_screens=True)
+        except TypeError:
+            return ImageGrab.grab(bbox=bbox)
+    try:
+        return ImageGrab.grab(all_screens=True)
+    except TypeError:
+        return ImageGrab.grab()
+
+
+def _smooth3_cells(group):
+    """3x3 box mean on a batch of (N, 20, 20, 3) cells."""
+    p = np.pad(group, ((0, 0), (1, 1), (1, 1), (0, 0)), mode="edge")
+    return (
+        p[:, 0:-2, 0:-2] + p[:, 0:-2, 1:-1] + p[:, 0:-2, 2:]
+        + p[:, 1:-1, 0:-2] + p[:, 1:-1, 1:-1] + p[:, 1:-1, 2:]
+        + p[:, 2:, 0:-2] + p[:, 2:, 1:-1] + p[:, 2:, 2:]
+    ) / 9.0
+
+
+def _signatures(image):
+    resampling = Image.Resampling.BOX if min(image.size) >= CELL * 8 else Image.Resampling.BILINEAR
+    rgb = np.asarray(image.convert("RGB").resize((CELL * 8, CELL * 8), resampling))
+    cells = rgb.reshape(8, CELL, 8, CELL, 3).transpose(0, 2, 1, 3, 4).astype(np.float32)
+    rim = [2, 3, CELL - 4, CELL - 3]
+    rim_pixels = cells[:, :, rim][:, :, :, rim]
+    center = cells[:, :, MARGIN:-MARGIN, MARGIN:-MARGIN]
+    foreground = np.zeros((8, 8, 20, 20), dtype=bool)
+    parity_grid = (np.indices((8, 8)).sum(axis=0) % 2)
+    bg_red_map = np.zeros((8, 8, 1, 1), dtype=np.float32)
+
+    for parity in (0, 1):
+        mask = parity_grid == parity
+        group = center[mask]  # (32, 20, 20, 3)
+        sq_rims = rim_pixels[mask]  # (32, 4, 4, 3)
+        smooth1 = _smooth3_cells(group)
+        # Cluster on 1-pass smoothed interiors so empty squares group together even with hatched textures.
+        s_core = smooth1[:, 4:16, 4:16, :].reshape(32, -1)
+        diffs = np.mean(np.abs(s_core[:, None, :] - s_core[None, :, :]), axis=2)
+        cluster_counts = np.sum(diffs < 14.0, axis=1)
+        core_rim_gap = np.mean(
+            np.abs(group[:, 4:16, 4:16, :].mean(axis=(1, 2)) - sq_rims.mean(axis=(1, 2))),
+            axis=1,
+        )
+        seed = int(np.lexsort((core_rim_gap, -cluster_counts))[0])
+        if int(cluster_counts[seed]) < 4:
+            bg = np.median(sq_rims, axis=(1, 2), keepdims=True)
+            foreground[mask] = np.max(np.abs(group - bg), axis=-1) >= 24.0
+            bg_red = np.maximum(0.0, bg[..., 0] - np.maximum(bg[..., 1], bg[..., 2]))
+            bg_red_map[mask] = bg_red[:, :, :, None]
+            continue
+
+        cluster_idx = np.argsort(diffs[seed])[:min(8, int(cluster_counts[seed]))]
+        cluster = group[cluster_idx]
+        bg_template = np.median(cluster, axis=0)
+        bg_rim_samples = sq_rims[cluster_idx].reshape(-1, 3)
+        bg_rim_med = np.median(bg_rim_samples, axis=0)
+        bg_red_val = max(0.0, float(bg_rim_med[0] - max(bg_rim_med[1], bg_rim_med[2])))
+        bg_red_map[mask] = bg_red_val
+        bg_p20 = np.percentile(bg_rim_samples, 20, axis=0)
+        bg_p80 = np.percentile(bg_rim_samples, 80, axis=0)
+        bg_span = bg_p80 - bg_p20
+
+        sq_rim_med = np.median(sq_rims, axis=(1, 2))
+        sq_p20 = np.percentile(sq_rims, 20, axis=(1, 2))
+        sq_p80 = np.percentile(sq_rims, 80, axis=(1, 2))
+        tinted = np.max(np.abs(sq_rim_med - bg_rim_med[None]), axis=1) > 8.0
+        # Apply affine contrast scaling only on truly hatched/striped squares (high rim spread).
+        textured_ch = bg_span >= 22.0
+        raw_scale = np.where(
+            textured_ch[None],
+            np.clip((sq_p80 - sq_p20) / np.maximum(bg_span[None], 1.0), 0.35, 1.25),
+            1.0,
+        )
+        scale = np.where(tinted[:, None], raw_scale, 1.0)
+        shift = np.where(
+            tinted[:, None] & textured_ch[None],
+            sq_p80 - scale * bg_p80[None],
+            sq_rim_med - bg_rim_med[None],
+        )
+
+        cluster_diff = np.max(np.abs(cluster[:, 4:16, 4:16] - bg_template[4:16, 4:16]), axis=-1)
+        residual = float(np.percentile(cluster_diff, 92))
+        if residual < 22.0:
+            pred = bg_template[None] * scale[:, None, None, :] + shift[:, None, None, :]
+            thresh = max(24.0, residual + 8.0)
+            fg_p = np.max(np.abs(group - pred), axis=-1) >= thresh
+        else:
+            emp_raw = cluster[:, 4:16, 4:16, :].reshape(-1, 3)
+            emp_sm = smooth1[cluster_idx, 4:16, 4:16, :].reshape(-1, 3)
+            r_lo = np.percentile(emp_raw, 3, axis=0)[None, None, None, :] * scale[:, None, None, :] + shift[:, None, None, :]
+            r_hi = np.percentile(emp_raw, 97, axis=0)[None, None, None, :] * scale[:, None, None, :] + shift[:, None, None, :]
+            s_lo = np.percentile(emp_sm, 3, axis=0)[None, None, None, :] * scale[:, None, None, :] + shift[:, None, None, :]
+            s_hi = np.percentile(emp_sm, 97, axis=0)[None, None, None, :] * scale[:, None, None, :] + shift[:, None, None, :]
+            fg_raw = np.any((group < r_lo - 16.0) | (group > r_hi + 16.0), axis=-1)
+            fg_sm = np.any((smooth1 < s_lo - 16.0) | (smooth1 > s_hi + 16.0), axis=-1)
+            fg_p = fg_raw | fg_sm
+        foreground[mask] = fg_p
+
+    # Neutralize red radial check glows (Lichess/Chess.com) and red right-click highlights
+    # without touching white pieces (high G/B) or black pieces (low R).
+    px_red = center[..., 0] - np.maximum(center[..., 1], center[..., 2])
+    red_overlay = (
+        (center[..., 0] >= 145.0)
+        & (px_red >= bg_red_map + 42.0)
+        & (np.minimum(center[..., 1], center[..., 2]) < 155.0)
+    )
+    foreground &= ~red_overlay
+
+    coordinates = np.arange(MARGIN, CELL - MARGIN)
+    edges = (coordinates < 8) | (coordinates >= CELL - 8)
+    foreground &= ~(edges[:, None] & edges[None, :])
+    # Fill enclosed piece interiors (e.g. white piece on white square or black piece on dark square)
+    # while ignoring full-square border rings.
+    left_hit = np.maximum.accumulate(foreground, axis=3)
+    right_hit = np.maximum.accumulate(foreground[:, :, :, ::-1], axis=3)[:, :, :, ::-1]
+    top_hit = np.maximum.accumulate(foreground, axis=2)
+    bot_hit = np.maximum.accumulate(foreground[:, :, ::-1, :], axis=2)[:, :, ::-1, :]
+    enclosed = left_hit & right_hit & top_hit & bot_hit
+    border_frame = (foreground[:, :, 0, :].mean(axis=2) > 0.4) & (foreground[:, :, -1, :].mean(axis=2) > 0.4)
+    foreground |= enclosed & (~border_frame)[:, :, None, None]
+    rows = np.any(foreground, axis=3)
+    # Ignore move dots. A real piece spans more rows, even at small sizes.
+    foreground &= ((20 - np.argmax(rows, axis=2) - np.argmax(rows[:, :, ::-1], axis=2)) >= 9)[:, :, None, None]
+    luminance = (center.astype(np.uint16) * [77, 150, 29]).sum(axis=-1) // 258 + 1
+    return np.where(foreground, luminance, 0).astype(np.uint8)
+
+
+def _distance(before, after):
+    if before == after:
+        return 0.0
+    if before == EMPTY:
+        return (PIXELS - after.count(0)) / PIXELS
+    if after == EMPTY:
+        return (PIXELS - before.count(0)) / PIXELS
+    return sum(1 if not a or not b else abs(a - b) / 340
+               for a, b in zip(before, after) if a != b) / PIXELS
+
+
+def _looks_like_board(crop):
+    """Fast check (<1ms) verifying a cropped region still contains an 8x8 checkerboard."""
+    if crop.width < 64 or crop.height < 64:
+        return False
+    thumb = np.asarray(crop.convert("RGB").resize((160, 160), Image.Resampling.BOX), dtype=np.float32)
+    smooth = box_blur(thumb, 3)
+    return _checkerboard(smooth, (0, 0, 160, 160)) >= 40
+
+
+def _smooth_palette(smooth_box):
+    """Extract the two dominant square colors from a box-smoothed board region."""
+    h, w, _ = smooth_box.shape
+    if h == 0 or w == 0:
+        return None
+    ys = np.linspace(0, h - 1, min(80, h), dtype=np.intp)
+    xs = np.linspace(0, w - 1, min(80, w), dtype=np.intp)
+    pts = smooth_box[ys[:, None], xs[None, :]].reshape(-1, 3)
+    buckets = (pts // 12).astype(np.int16)
+    keys = buckets[:, 0] * 1024 + buckets[:, 1] * 32 + buckets[:, 2]
+    _, inv, counts = np.unique(keys, return_inverse=True, return_counts=True)
+    min_count = max(16, len(pts) // 45)
+    order = np.argsort(counts)[::-1]
+    colors = []
+    for idx in order:
+        if counts[idx] < min_count:
+            break
+        colors.append((int(counts[idx]), np.median(pts[inv == idx], axis=0)))
+        if len(colors) >= 12:
+            break
+    if len(colors) < 2:
+        return None
+    first = colors[0][1]
+    for _, second in colors[1:]:
+        contrast = float(np.max(np.abs(first - second)))
+        if contrast >= 10.0:
+            return first, second, max(6.0, min(42.0, contrast * .42))
+    return None
+
+
+def _snap_axis(shades, start, end, cross_start, cross_end, *, horizontal, blur_k):
+    """Vectorized boundary detection across both solid and hatched/textured boards."""
+    grid = shades if horizontal else shades.T
+    cross_max, extent = grid.shape
+    estimate = (end - start) / 8
+    cross = cross_end - cross_start
+    samples = np.clip(np.round(cross_start + cross * np.arange(2, 31) / 32).astype(np.intp), 0, cross_max - 1)
+    stride = max(2, blur_k)
+    margin = round(estimate * 0.85)
+    lo = max(stride, start - margin)
+    hi = min(extent - stride, end + margin)
+    if hi <= lo:
+        return None
+    sub = grid[samples, :]
+    a = sub[:, lo - stride:hi - stride]
+    b = sub[:, lo + stride:hi + stride]
+    counts = np.sum((a >= 0) & (b >= 0) & (a != b), axis=0)
+    scores = {int(lo + i): int(c) for i, c in enumerate(counts) if c >= 6}
+
+    suppressed = set()
+    peaks = {}
+    sup_r = max(2, margin // 5)
+    plat_limit = max(4, round(estimate * 0.28))
+    for point in sorted(scores, key=scores.get, reverse=True):
+        if len(peaks) == 16:
+            break
+        if point in suppressed:
+            continue
+        peak_val = scores[point]
+        lo_p = hi_p = point
+        while lo_p > point - plat_limit and scores.get(lo_p - 1, 0) >= peak_val * .95:
+            lo_p -= 1
+        while hi_p < point + plat_limit and scores.get(hi_p + 1, 0) >= peak_val * .95:
+            hi_p += 1
+        edge = round((lo_p + hi_p) / 2.0 + .5)
+        peaks[edge] = peak_val
+        suppressed.update(range(lo_p - sup_r, hi_p + sup_r + 1))
+
+    points = sorted(peaks)
+    best = None
+    best_score = (4, 0)
+    for left_index, left in enumerate(points):
+        for right in points[left_index + 4:]:
+            for gap in (4, 5, 6):
+                tile = (right - left) / gap
+                if not 0.72 * estimate <= tile <= 1.35 * estimate:
+                    continue
+                tolerance = max(2, .055 * tile)
+                for index in range(1, 8 - gap):
+                    first = left - index * tile
+                    last = first + 8 * tile
+                    offset = abs(first - start) + abs(last - end)
+                    if first < -1 or last > extent + 1 or offset > 2.4 * estimate:
+                        continue
+                    matched = []
+                    for cell in range(1, 8):
+                        target = first + cell * tile
+                        slot = bisect_left(points, target)
+                        nearby = points[max(0, slot - 1):slot + 1]
+                        peak = min(nearby, key=lambda p: abs(p - target))
+                        if abs(peak - target) <= tolerance:
+                            matched.append((cell, peak))
+                    support = [peaks[peak] for _, peak in matched]
+                    quality = (min(support) + median(support)) / 2 - offset / estimate * 2
+                    score = (len(matched), quality)
+                    if score > best_score:
+                        best_score, best = score, matched
+    if best is None:
+        return None
+    tile = median((b - a) / (j - i) for index, (i, a) in enumerate(best) for j, b in best[index + 1:])
+    origin = median(point - cell * tile for cell, point in best)
+    return max(0, round(origin)), min(extent, round(origin + 8 * tile))
+
+
+def _find_region(image, box):
+    precise = refine_grid(image, box)
+    if precise is not None:
+        return precise
+    left, top, right, bottom = box
+    est_tile = ((right - left) + (bottom - top)) / 16.0
+    if est_tile < 10:
+        return None
+    pad = round(est_tile * 0.9)
+    cx1, cy1 = max(0, left - pad), max(0, top - pad)
+    cx2, cy2 = min(image.width, right + pad), min(image.height, bottom + pad)
+    if cx2 <= cx1 or cy2 <= cy1:
+        return None
+    crop = np.asarray(image.crop((cx1, cy1, cx2, cy2)).convert("RGB"))
+    blur_k = max(3, min(7, int(round(est_tile * 0.09)) | 1))
+    smooth = box_blur(box_blur(crop, blur_k), blur_k)
+    lx1, ly1 = max(0, left - cx1), max(0, top - cy1)
+    lx2, ly2 = min(crop.shape[1], right - cx1), min(crop.shape[0], bottom - cy1)
+    if lx2 <= lx1 or ly2 <= ly1:
+        return None
+    palette = _smooth_palette(smooth[ly1:ly2, lx1:lx2])
+    if palette is None:
+        return None
+    light, dark, tolerance = palette
+    d_light = np.max(np.abs(smooth - light), axis=2)
+    d_dark = np.max(np.abs(smooth - dark), axis=2)
+    shades = np.where((d_light <= tolerance) & (d_light <= d_dark), 0,
+                      np.where(d_dark <= tolerance, 1, -1)).astype(np.int8)
+
+    x = _snap_axis(shades, left - cx1, right - cx1, top - cy1, bottom - cy1, horizontal=True, blur_k=blur_k)
+    y = _snap_axis(shades, top - cy1, bottom - cy1, left - cx1, right - cx1, horizontal=False, blur_k=blur_k)
+    if x is None or y is None:
+        return None
+    x1, x2 = x
+    y1, y2 = y
+    width, height = x2 - x1, y2 - y1
+    if abs(width - height) > .05 * max(width, height):
+        return None
+    offsets = np.array([.15, .85])
+    xs = np.clip((x1 + (np.arange(8)[:, None] + offsets) * width / 8).astype(np.intp), 0, shades.shape[1] - 1)
+    ys = np.clip((y1 + (np.arange(8)[:, None] + offsets) * height / 8).astype(np.intp), 0, shades.shape[0] - 1)
+    corners = shades[ys[:, None, :, None], xs[None, :, None, :]]
+    v0 = np.sum(corners == 0, axis=(2, 3))
+    v1 = np.sum(corners == 1, axis=(2, 3))
+    decided = v0 != v1
+    cell_shade = (v1 > v0).astype(np.int8)
+    parity = (np.indices((8, 8)).sum(axis=0) + cell_shade) % 2
+    m0 = decided & (parity == 0)
+    m1 = decided & (parity == 1)
+    matching = m0 if int(np.sum(m0)) >= int(np.sum(m1)) else m1
+    if int(np.sum(matching)) < 46 or any(int(np.sum(edge)) < 5
+                                         for edge in (matching[0], matching[-1], matching[:, 0], matching[:, -1])):
+        return None
+    return cx1 + x1, cy1 + y1, cx1 + x2, cy1 + y2
+
+
+def _piece_color_gap(frame, pieces):
+    brightness = {chess.WHITE: [], chess.BLACK: []}
+    for square, piece in pieces.items():
+        pixels = [value for value in frame[square] if value]
+        if pixels:
+            brightness[piece.color].append(median(pixels))
+    white, black = brightness[chess.WHITE], brightness[chess.BLACK]
+    return median(white) - median(black) if min(len(white), len(black)) >= 3 else 0
+
+
+def _consistent_pairs(frame, pieces):
+    """Reject learning a shuffled back rank as a known starting formation.
+
+    Require evidence of repeated pairs on at least one side. Allow for
+    small differences from background stripes, never strong contradictions.
+    """
+    supported = 0
+    for kind in (chess.ROOK, chess.BISHOP, chess.KNIGHT):
+        margins = []
+        for offset in (0, 56):
+            rank = range(offset, offset + 8)
+            pair = [s for s in rank if pieces[s].piece_type == kind]
+            if len(pair) != 2:
+                return False
+            within = _distance(frame[pair[0]], frame[pair[1]])
+            between = min(_distance(frame[sq], frame[other]) for sq in pair for other in rank
+                          if other not in pair)
+            margins.append(between - within)
+        if max(margins) < -.03:
+            return False
+        supported += max(margins) > .005
+    return supported >= 2
+
+
+def orient(labels, flipped):
+    return {63 - sq: p for sq, p in labels.items()} if flipped else labels
+
+
+def orientations(labels):
+    for flipped in (False, True):
+        yield flipped, orient(labels, flipped)
+
+
+class BoardTracker:
+    """Infer stable legal moves using the actual board's piece images."""
+
+    def __init__(self, *, flipped=False):
+        self.flipped = flipped
+        self.visual = False
+        self.reference = None
+        self.templates = defaultdict(list)
+        self.pending = None
+        self.pending_frame = None
+        self.last_change_count = 0
+        self.mismatches = 0
+        self._fingerprint = self._labels = None
+        self._hint = ShapeHint()
+        self.history = PieceHistory(())
+        self.review = None
+        self.corrected_origin = None
+        self.waiting = self.possible = ()
+        self.last_observation = None
+
+    @property
+    def choices(self):
+        if self._labels:
+            return {s: (p,) for s, p in self._labels.items()}
+        return self._hint.alternatives if self._labels == {} else None
+
+    def install(self, board, flipped, history):
+        self.flipped = flipped
+        self.reference = board.piece_map()
+        self.history = history
+        self.review = None
+        self.corrected_origin = None
+        self.visual = True
+        self.pending = self.pending_frame = self.last_observation = None
+        self.waiting = self.possible = ()
+
+    def labels(self, image):
+        # Cache only the last crop's digest and labels. A fresh capture must
+        # still pass the normal second-frame and legal-transition checks.
+        digest = hash((image.mode, image.size, image.tobytes()))
+        if digest != self._fingerprint:
+            self._labels = read_shapes(image, hint=self._hint)
+            self._fingerprint = digest
+        return self._labels
+
+    def _frame(self, image):
+        signatures = _signatures(image)
+        ordered = signatures[:, ::-1] if self.flipped else signatures[::-1]
+        return tuple(square.tobytes() for square in ordered.reshape(64, 20, 20))
+
+    def _remember(self, frame, pieces):
+        for square, piece in pieces.items():
+            images = self.templates[piece]
+            sample = frame[square]
+            if not any(_distance(sample, saved) < 0.027 for saved in images):
+                images.append(sample)
+                del images[:-6]
+
+    def calibrate(self, image, board):
+        pieces = board.piece_map()
+        labels = self.labels(image)
+        if labels is not None:
+            for flipped, samples in orientations(labels):
+                if samples == pieces:
+                    self.install(board, flipped, PieceHistory.from_board(board))
+                    return True
+            return False
+        frame = self._frame(image)
+        occupied = tuple(_distance(EMPTY, sample) > CHANGE for sample in frame)
+        expected = tuple(square in pieces for square in chess.SQUARES)
+        self.mismatches = sum(a != b for a, b in zip(occupied, expected))
+        # Auto-correct orientation across both light and dark themes when reversed layout fits better.
+        gap_normal = _piece_color_gap(frame, pieces)
+        gap_flipped = _piece_color_gap(frame[::-1], pieces)
+        if occupied[::-1] == expected and (
+            (occupied != expected and gap_flipped >= 12)
+            or (gap_flipped >= 28 and gap_flipped > gap_normal + 20)
+        ):
+            frame = frame[::-1]
+            self.flipped = not self.flipped
+            self.mismatches = 0
+        if self.mismatches:
+            return False
+        self.reference = frame
+        self.history = PieceHistory.from_board(board)
+        self._remember(frame, pieces)
+        return True
+
+    def _extra_square_ok(self, frame, pieces, sq, *, check_kings):
+        if sq in check_kings:
+            return _distance(EMPTY, frame[sq]) > CHANGE
+        piece = pieces.get(sq)
+        sample = frame[sq]
+        if piece is None:
+            return _distance(EMPTY, sample) <= 0.08
+        if _distance(EMPTY, sample) <= CHANGE:
+            return False
+        alternatives = self.templates.get(piece, ())
+        return min((_distance(sample, ref) for ref in alternatives), default=1.0) <= 0.22
+
+    def _matches(self, frame, board, changes, *, multiplier=1):
+        pieces = board.piece_map()
+        before_king = board.king(board.turn) if board.is_check() else None
+        found = []
+
+        def consider(position, moves):
+            after = position.piece_map()
+            affected = {sq for sq in pieces.keys() | after.keys() if pieces.get(sq) != after.get(sq)}
+            if not affected.issubset(changes):
+                return
+            extra = changes - affected
+            if len(extra) > 2:
+                return
+            check_kings = set()
+            if before_king is not None:
+                check_kings.add(before_king)
+            if position.is_check():
+                after_king = position.king(position.turn)
+                if after_king is not None:
+                    check_kings.add(after_king)
+            for sq in extra:
+                if not self._extra_square_ok(frame, pieces, sq, check_kings=check_kings):
+                    return
+            distances = []
+            for square in affected:
+                piece = after.get(square)
+                alternatives = self.templates.get(piece, ()) if piece else (EMPTY,)
+                distance = min((_distance(frame[square], ref) for ref in alternatives), default=1.0)
+                if distance > (0.23 if piece else 0.048):
+                    return
+                # A plausible match in isolation can still be the wrong piece.
+                if piece and any(_distance(frame[square], ref) + .015 < distance
+                                 for other, refs in self.templates.items()
+                                 if other != piece for ref in refs):
+                    return
+                distances.append(distance)
+            found.append((sum(distances) + 0.06 * len(extra), moves))
+
+        position = board.copy(stack=False)
+        for first in board.legal_moves:
+            if first.from_square not in changes and not board.is_castling(first):
+                continue
+            if first.promotion and any(chess.Piece(kind, board.turn) not in self.templates for kind in PROMOTIONS):
+                continue
+            position.push(first)
+            if multiplier == 1:
+                consider(position, (first,))
+            else:
+                for second in tuple(position.legal_moves):
+                    if (second.from_square in changes or position.is_castling(second)) and not second.promotion:
+                        position.push(second)
+                        consider(position, (first, second))
+                        position.pop()
+            position.pop()
+        return found
+
+    def estimate(self, image, board, *, unknown_turn=False, catch_up=False):
+        """Compare a capture with the incumbent and legal successor positions."""
+        self.possible = ()
+        if self.visual:
+            labels = self.labels(image)
+            if not labels and self.choices:
+                choices = self.choices
+                paths = tuple(branch_roots(board, self.history, self.flipped, unknown_turn))
+                matches = advance(paths, choices, catch_up=catch_up)
+                if matches and not matches[0].elapsed:
+                    self.last_change_count = 0
+                    return (), None, board.piece_map()
+                if len(matches) == 1:
+                    branch = matches[0]
+                    target = branch.board.piece_map()
+                    current = board.piece_map()
+                    self.last_change_count = sum(current.get(sq) != target.get(sq) for sq in chess.SQUARES)
+                    moves = tuple(branch.board.move_stack[-branch.elapsed:])
+                    side = branch.board.turn if branch.elapsed % 2 == 0 else not branch.board.turn
+                    return moves, side, target
+                self.possible = matches
+            if not labels:
+                self.last_change_count = 64
+                return None
+            target = orient(labels, self.flipped)
+            current = board.piece_map()
+            self.last_change_count = sum(current.get(sq) != target.get(sq) for sq in chess.SQUARES)
+            if not self.last_change_count:
+                return (), None, target
+            line = _legal_continuation(board, target, unknown_turn=unknown_turn,
+                                       max_plies=2 if catch_up else 1)
+            if line is None:
+                return None
+            root, moves = line
+            return moves, root.turn, target
+
+        frame = self._frame(image)
+        pieces = board.piece_map()
+        changes = set()
+        for square, sample in enumerate(frame):
+            if _distance(self.reference[square], sample) <= CHANGE:
+                continue
+            piece = pieces.get(square)
+            if piece is None:
+                if _distance(EMPTY, sample) <= CHANGE:
+                    continue
+            elif any(_distance(sample, saved) < 0.080 for saved in self.templates.get(piece, ())):
+                continue
+            changes.add(square)
+        self.last_change_count = len(changes)
+        if not changes:
+            return (), None, frame
+        if len(changes) > (10 if catch_up else 6):
+            return None
+        roots = [board]
+        if unknown_turn:
+            other = board.copy(stack=False)
+            other.turn = not other.turn
+            if other.is_valid():
+                roots.append(other)
+        matches = [(score, moves, root.turn) for root in roots for score, moves in self._matches(frame, root, changes)]
+        if not matches and catch_up and len(changes) >= 2:
+            matches = [(score, moves, root.turn) for root in roots
+                       for score, moves in self._matches(frame, root, changes, multiplier=2)]
+        matches.sort(key=lambda result: result[0])
+        if not matches or (len(matches) > 1 and matches[1][0] - matches[0][0] < 0.020):
+            return None
+        _, moves, color = matches[0]
+        return moves, color, frame
+
+    def observe(self, image, board):
+        """Read a single move for callers that track one known position."""
+        estimate = self.estimate(image, board)
+        if estimate is None:
+            self.pending = None
+            return None, False
+        moves, _, frame = estimate
+        if not moves or self.pending != moves:
+            self.pending = moves
+            return None, True
+        self.commit(frame, board, moves)
+        return moves[0], True
+
+    def commit(self, frame, before, moves):
+        self.history = self.history.follow(before, moves)
+        self.corrected_origin = None
+        self.pending = None
+        self.pending_frame = None
+        self.reference = frame
+        # Calibration is immutable while tracking. Highlights, animation and
+        # dragged pieces must not become templates for subsequent moves.
+
+    def learned_profiles(self):
+        labels = tuple(self.templates)
+        if len(labels) < 4:
+            return ()
+        exemplars = []
+        max_k = min(4, max(len(self.templates[piece]) for piece in labels))
+        for piece in labels:
+            vecs = [describe(sample) for sample in self.templates[piece][-max_k:]]
+            while len(vecs) < max_k:
+                vecs.append(vecs[0])
+            exemplars.append(vecs)
+        return ((labels, np.array(exemplars, dtype=np.float32)),)
+
+
+@dataclass(frozen=True)
+class ScreenUpdate:
+    position: chess.Board | None = None
+    moves: tuple[chess.Move, ...] = ()
+    pending_turn: bool = False
+
+
+def _legal_continuation(board, target_pieces, *, unknown_turn=False, max_plies=2):
+    """If target_pieces is a unique 1..max_plies legal continuation from board, return (root, moves)."""
+    cur = board.piece_map()
+    if cur == target_pieces:
+        return None
+    changed = sum(cur.get(sq) != target_pieces.get(sq) for sq in chess.SQUARES)
+    if changed > 10:
+        return None
+    roots = [board]
+    if unknown_turn:
+        other = board.copy(stack=False)
+        other.turn = not other.turn
+        if other.is_valid():
+            roots.append(other)
+    target = chess.BaseBoard.empty()
+    target.set_piece_map(target_pieces)
+    one_ply = []
+    for root in roots:
+        pos = root.copy(stack=False)
+        for move in root.legal_moves:
+            pos.push(move)
+            if target == pos:
+                one_ply.append((root, (move,)))
+            pos.pop()
+    if len(one_ply) == 1:
+        return one_ply[0]
+    if len(one_ply) > 1 or max_plies < 2 or changed < 2:
+        return None
+    two_ply = []
+    changed_sq = {sq for sq in chess.SQUARES if cur.get(sq) != target_pieces.get(sq)}
+    for root in roots:
+        pos = root.copy(stack=False)
+        for first in root.legal_moves:
+            if first.from_square not in changed_sq and not root.is_castling(first):
+                continue
+            pos.push(first)
+            for second in tuple(pos.legal_moves):
+                pos.push(second)
+                if target == pos:
+                    two_ply.append((root, (first, second)))
+                pos.pop()
+            pos.pop()
+            if len(two_ply) > 1:
+                return None
+    if len(two_ply) == 1:
+        return two_ply[0]
+    if len(two_ply) > 1 or max_plies < 3 or changed < 3:
+        return None
+    three_ply = []
+    for root in roots:
+        pos = root.copy(stack=False)
+        for first in root.legal_moves:
+            if first.from_square not in changed_sq and not root.is_castling(first):
+                continue
+            pos.push(first)
+            for second in tuple(pos.legal_moves):
+                if (second.from_square not in changed_sq and second.from_square != first.to_square
+                        and not pos.is_castling(second)):
+                    continue
+                pos.push(second)
+                for third in tuple(pos.legal_moves):
+                    if (third.from_square not in changed_sq and third.from_square != first.to_square
+                            and not pos.is_castling(third)):
+                        continue
+                    pos.push(third)
+                    if target == pos:
+                        three_ply.append((root, (first, second, third)))
+                    pos.pop()
+                pos.pop()
+                if len(three_ply) > 1:
+                    pos.pop()
+                    return None
+            pos.pop()
+    return three_ply[0] if len(three_ply) == 1 else None
+
+
+def _early_position(diagram, *, force_960):
+    """Recover a start after at most one pawn or knight move by each side.
+
+    Only reconstruct missing back-rank knights. Never assign rights unless
+    replay from a verified start produces exactly this diagram.
+    """
+    if chess.popcount(diagram.occupied) != 32:
+        return None
+    draft = chess.Board()
+    for color, rank in ((chess.WHITE, 0), (chess.BLACK, 7)):
+        for file in range(8):
+            sq = chess.square(file, rank)
+            piece = diagram.piece_at(sq) or chess.Piece(chess.KNIGHT, color)
+            draft.set_piece_at(sq, piece)
+    root = starting_board(draft, force_960=force_960)
+    if root is None:
+        return None
+    path = _legal_continuation(root, diagram.piece_map())
+    if path is None:
+        return None
+    for move in path[1]:
+        root.push(move)
+    return root
+
+
+def _match_history(board, frame, tracker):
+    """If the cropped PC board stepped back in the current game's move history, return that exact board."""
+    if not board.move_stack or tracker is None:
+        return None
+    occupied = tuple(_distance(EMPTY, sample) > CHANGE for sample in frame)
+    probe = board.copy()
+    for _ in range(min(12, len(board.move_stack))):
+        probe.pop()
+        pieces = probe.piece_map()
+        if any(occupied[sq] != (sq in pieces) for sq in chess.SQUARES):
+            continue
+        ok = True
+        for sq, piece in pieces.items():
+            alts = tracker.templates.get(piece, ())
+            if not alts or min(_distance(frame[sq], ref) for ref in alts) > 0.16:
+                ok = False
+                break
+        if ok:
+            return probe
+    return None
+
+
+class ScreenSync:
+    """Import a stable position, then follow verified changes on the same board."""
+
+    def __init__(self, *, grab=_grab_screen, clock=monotonic, exclude_rect=None):
+        self.force_960 = False
+        self.grab = grab
+        self.clock = clock
+        self.exclude_rect = exclude_rect
+        self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="board-screen")
+        self.future = self.region = self.tracker = self.pending_position = None
+        self._source = self._grid_digest = None
+        self.next_frame = 0.0
+        self.mode = "idle"
+        self.message = ""
+        self.unmatched = 0
+        self.last_san = None
+        self.turn_pending = False
+
+    @property
+    def active(self):
+        return self.mode != "idle"
+
+    @property
+    def flipped(self):
+        if self.tracker is None:
+            return None
+        if self.tracker.waiting:
+            directions = {path.flipped for path in self.tracker.waiting}
+            return next(iter(directions)) if len(directions) == 1 else None
+        return self.tracker.flipped
+
+    def begin(self, *, unknown_turn=False):
+        if self.active:
+            return
+        self.turn_pending = unknown_turn
+        self.mode = "searching"
+        self.message = "در حال پیدا کردن صفحهٔ شطرنج روی کامپیوتر…"
+        self.next_frame = 0.0
+
+    def resolve_turn(self):
+        self.pending_position = None
+        self.turn_pending = False
+        if self.tracker is not None and self.tracker.reference is None:
+            self.tracker = None
+            self.mode = "searching"
+        if self.tracker is not None:
+            self.tracker.pending = None
+            self.tracker.pending_frame = None
+            self.tracker.waiting = self.tracker.possible = ()
+            self.tracker.last_observation = None
+        if self.mode == "watching":
+            self.message = self._ready_message()
+
+    def stop(self, message="اسکن صفحه متوقف شد."):
+        if self.future is not None:
+            self.future.cancel()
+        self.future = self.region = self.tracker = self.pending_position = None
+        self._source = self._grid_digest = None
+        self.unmatched = 0
+        self.last_san = None
+        self.turn_pending = False
+        self.mode = "idle"
+        self.message = message
+
+    def close(self):
+        self.stop("")
+        self.pool.shutdown(wait=False, cancel_futures=True)
+
+    def _read_position(self, crop, board, local_profiles, *, probe=None):
+        """A low-confidence reading cannot fall through to a weaker classifier."""
+        reader = probe or self.tracker
+        labels = reader.labels(crop) if reader else read_shapes(crop)
+        if labels == {}:
+            return None
+        if labels is None:
+            if self.tracker is not None and self.tracker.visual:
+                return None
+            frame = BoardTracker()._frame(crop)
+            labels = known_pieces(frame, EMPTY, local_profiles)
+        if labels:
+            for flipped, actual in orientations(labels):
+                if actual != board.piece_map():
+                    continue
+                if self.force_960 and not board.chess960:
+                    # Switching a known game to 960 must retain its history,
+                    # including EP and clocks. Replay converts e1g1 to e1h1.
+                    converted = board.root()
+                    converted.chess960 = True
+                    try:
+                        for move in board.move_stack:
+                            converted.push_uci(move.uci())
+                    except ValueError:
+                        return None
+                    if converted.piece_map() != actual:
+                        return None
+                    return flipped, converted, self.turn_pending
+                return flipped, board, self.turn_pending
+            result = next(board_options(labels, force_960=self.force_960), None)
+            if result is None:
+                return None
+            flipped, diagram, pending = result
+            if self.tracker is None and pending and not board.move_stack:
+                early = _early_position(diagram, force_960=self.force_960)
+                if early is not None:
+                    return flipped, early, False
+            if board.chess960 and diagram.chess960_pos() is None:
+                diagram.chess960 = True
+            return flipped, diagram, pending
+
+        # A new design may be learned from a known, repeated layout only.
+        if self.force_960 and not board.chess960:
+            return None
+        for known in ((board,) if board.chess960 else (board, chess.Board())):
+            pieces = known.piece_map()
+            if len(pieces) < 12:
+                continue
+            best = None
+            for flipped, samples in ((False, frame), (True, frame[::-1])):
+                if any((_distance(EMPTY, value) > CHANGE) != (square in pieces) for square, value in enumerate(samples)):
+                    continue
+                gap = _piece_color_gap(samples, pieces)
+                if gap < 20:
+                    continue
+                if known.chess960_pos() is not None and not _consistent_pairs(samples, pieces):
+                    continue
+                groups = defaultdict(list)
+                for square, piece in pieces.items():
+                    groups[piece].append(samples[square])
+                if all(all(_distance(group[0], sample) < .24 for sample in group[1:]) for group in groups.values()):
+                    if best is None or gap > best[0]:
+                        same = pieces == board.piece_map()
+                        best = (gap, flipped, board if same else known, self.turn_pending if same else False)
+            if best is not None:
+                return best[1], best[2], best[3]
+        return None
+
+    def _accept_estimate(self, estimate, board):
+        moves, color, frame = estimate
+        self.unmatched = 0
+        self.pending_position = None
+        self.mode = "watching"
+        if not moves:
+            self.tracker.pending = None
+            self.tracker.pending_frame = None
+            self.message = self._ready_message()
+            return None
+        key = (moves, color)
+        prior = self.tracker.pending
+        prior_frame = self.tracker.pending_frame
+        if prior != key:
+            # Rapid back-to-back moves: commit already-observed prefix immediately and keep reply pending.
+            if (prior is not None and prior_frame is not None
+                    and prior[1] == color and len(moves) > len(prior[0])
+                    and moves[:len(prior[0])] == prior[0]):
+                confirmed = prior[0]
+                remaining = moves[len(confirmed):]
+                before = board
+                if color != board.turn:
+                    before = board.copy(stack=False)
+                    before.turn = color
+                after = before.copy(stack=False)
+                for move in confirmed[:-1]:
+                    after.push(move)
+                self.last_san = after.san(confirmed[-1])
+                after.push(confirmed[-1])
+                self.tracker.commit(prior_frame, before, confirmed)
+                self.tracker.pending = (remaining, after.turn)
+                self.tracker.pending_frame = frame
+                self.turn_pending = False
+                self.message = self._ready_message()
+                return ScreenUpdate(before if before is not board else None, confirmed)
+            self.tracker.pending = key
+            self.tracker.pending_frame = frame
+            self.message = "حرکت دیده شد. در حال تأیید تصویر…"
+            return None
+        before = board
+        if color != board.turn:
+            before = board.copy(stack=False)
+            before.turn = color
+        previous = before.copy(stack=False)
+        for move in moves[:-1]:
+            previous.push(move)
+        self.last_san = previous.san(moves[-1])
+        self.tracker.commit(frame, before, moves)
+        self.turn_pending = False
+        self.message = self._ready_message()
+        return ScreenUpdate(before if before is not board else None, moves)
+
+    def _ready_message(self):
+        if self.turn_pending:
+            return "صفحه همگام شد. نوبت با اولین حرکت مشخص می‌شود."
+        if self.last_san:
+            sq = self.tracker.corrected_origin if self.tracker else None
+            note = f" · تشخیص اولیهٔ {chess.square_name(sq)} اصلاح شد" if sq is not None else ""
+            return f"آخرین حرکت خوانده‌شده {self.last_san}{note}"
+        return "صفحه همگام است. خواندن زندهٔ حرکت‌ها برقرار است."
+
+    def _is_excluded(self, region):
+        if self.exclude_rect is None:
+            return False
+        try:
+            box = self.exclude_rect()
+        except Exception:
+            return False
+        if not box:
+            return False
+        ex1, ey1, ex2, ey2 = box
+        cx, cy = (region[0] + region[2]) / 2, (region[1] + region[3]) / 2
+        return ex1 <= cx <= ex2 and ey1 <= cy <= ey2
+
+    def _commit_position(self, region, crop, board, flipped, position, unknown_turn, *, max_cont_plies=2, probe=None):
+        continuation = None
+        if position is not board and position.chess960 == board.chess960:
+            continuation = _legal_continuation(
+                board, position.piece_map(), unknown_turn=self.turn_pending, max_plies=max_cont_plies,
+            )
+            if continuation is not None:
+                before, moves = continuation
+                after = before.copy()
+                for move in moves:
+                    after.push(move)
+                position, unknown_turn = after, False
+        if (self.tracker is not None and position is not board and continuation is None
+                and position.chess960_pos() is None):
+            # A legal diagram alone does not establish a legal transition.
+            target = position.board_fen()
+            prior = board.copy()
+            while prior.move_stack and prior.board_fen() != target:
+                prior.pop()
+            if prior.board_fen() != target:
+                self.pending_position = None
+                self.message = "تغییر تأیید نشد. برای وارد کردن یک چیدمان دیگر اسکن را دوباره شروع کن."
+                return None
+            position, unknown_turn = prior, False
+        tracker = probe or BoardTracker()
+        tracker.flipped = flipped
+        if not tracker.calibrate(crop, position):
+            self.pending_position = None
+            return None
+        if (self.tracker is None and tracker.visual and tracker._hint.runner_up
+                and position is not board and continuation is None and not position.move_stack
+                and position.chess960_pos() is None):
+            square, alternative = tracker._hint.runner_up
+            tracker.review = Review(position.board_fen(), 63 - square if flipped else square, alternative)
+        self.tracker = tracker
+        self.region = region
+        self.pending_position = None
+        self.unmatched = 0
+        self.turn_pending = unknown_turn
+        self.mode = "watching"
+        if continuation is not None:
+            before, moves = continuation
+            prev = before.copy(stack=False)
+            for move in moves[:-1]:
+                prev.push(move)
+            self.last_san = prev.san(moves[-1])
+            self.message = self._ready_message()
+            return ScreenUpdate(before if before is not board else None, moves, pending_turn=False)
+        self.last_san = None
+        self.message = self._ready_message()
+        same_state = (
+            position is board
+            or (position.board_fen() == board.board_fen()
+                and position.chess960 == board.chess960
+                and position.castling_rights == board.castling_rights
+                and position.turn == board.turn
+                and len(position.move_stack) == len(board.move_stack))
+        )
+        return None if same_state else ScreenUpdate(position, pending_turn=unknown_turn)
+
+    def _sync_from_crop(self, crop, board):
+        """Directly sync new game, takeback, or jumped position on the locked board crop."""
+        prior_board = None
+        if not self.tracker.visual:
+            prior_board = _match_history(board, self.tracker._frame(crop), self.tracker)
+        if prior_board is not None:
+            result = (self.tracker.flipped, prior_board, False)
+        else:
+            result = self._read_position(crop, board, self.tracker.learned_profiles())
+        if result is None:
+            self.pending_position = None
+            return None
+        flipped, position, unknown_turn = result
+        if position is board and flipped == self.tracker.flipped:
+            self.pending_position = None
+            return None
+        key = (self.region, position.fen(en_passant="fen"), position.chess960, flipped, len(position.move_stack))
+        prior = self.pending_position
+        if prior is None or prior != key:
+            self.pending_position = key
+            self.message = "تغییر موقعیت دیده شد. در حال همگام‌سازی…"
+            return None
+        return self._commit_position(self.region, crop, board, flipped, position, unknown_turn, max_cont_plies=3)
+
+    def _confirm_paths(self, region, probe, board, paths):
+        """Keep tentative histories off the analysis queue until two captures agree."""
+        key = (region, "motion", fingerprint(probe.choices))
+        if self.pending_position != key:
+            self.pending_position = key
+            self.message = "در حال تطبیق تصویر با مسیر حرکت مهره‌ها…"
+            return None
+        self.pending_position = None
+        self.region = region
+        self.mode = "watching"
+        self.unmatched = 0
+        self.tracker = probe
+        resolved = unique_position(paths)
+        if resolved is None:
+            probe.visual = True
+            probe.waiting = paths
+            probe.possible = ()
+            probe.last_observation = key[2]
+            self.message = uncertainty_message(probe.waiting)
+            return None
+        branch, pending = resolved
+        position = branch.board
+        anchored = probe.reference is not None
+        review = probe.review
+        probe.install(position, branch.flipped, branch.history)
+        was_pending = self.turn_pending
+        self.turn_pending = pending
+        self.last_san = None
+        if branch.elapsed:
+            previous = position.copy(stack=1)
+            last = previous.pop()
+            self.last_san = previous.san(last)
+        self.message = self._ready_message()
+        if anchored and branch.elapsed:
+            start = position.copy()
+            for _ in range(branch.elapsed):
+                start.pop()
+            if start == board and start.chess960 == board.chess960:
+                return ScreenUpdate(None, tuple(position.move_stack[-branch.elapsed:]))
+            if review and start.board_fen() != board.board_fen():
+                probe.corrected_origin = review.origin
+                self.message = self._ready_message()
+        if (position == board and position.chess960 == board.chess960
+                and position.move_stack == board.move_stack and not pending and not was_pending):
+            return None
+        return ScreenUpdate(position, pending_turn=pending)
+
+    def _follow_paths(self, crop, board):
+        probe = self.tracker
+        probe.labels(crop)
+        choices = probe.choices
+        if choices and fingerprint(choices) == probe.last_observation:
+            self.pending_position = None
+            self.unmatched = 0
+            self.message = uncertainty_message(probe.waiting)
+            return None
+        paths = advance(probe.waiting, choices) if choices else ()
+        if paths:
+            return self._confirm_paths(self.region, probe, board, paths)
+        self.pending_position = None
+        self.unmatched += 1
+        self.message = "تصویر با مسیر مهره‌ها سازگار نیست. آخرین موقعیت معتبر حفظ شد."
+        if self.unmatched >= 3:
+            # Search the whole screen again. Never replay a speculative line
+            # on a different board or train on an occluded frame.
+            if probe.reference is None:
+                self.tracker = None
+            else:
+                probe.waiting = ()
+                probe.last_observation = None
+            self.mode = "searching"
+        return None
+
+    def _search(self, image, board):
+        candidates = []
+        local_profiles = self.tracker.learned_profiles() if self.tracker else ()
+        # Otherwise a clean grid in our own window can terminate the
+        # multi-scale search before a textured external board is found.
+        search_image = image
+        excluded = self.exclude_rect() if self.exclude_rect else None
+        if excluded:
+            search_image = image.copy()
+            search_image.paste(0, excluded)
+        # Only reuse geometry for a byte-identical desktop during the
+        # confirmation pass. Still classify the newly captured board.
+        digest = hash((search_image.mode, search_image.size, search_image.tobytes()))
+        same = self.pending_position is not None and digest == self._grid_digest
+        self._grid_digest = digest
+        grids = [self.pending_position[0]] if same else find_boards(search_image)
+        inspected = []
+        had_tracker = self.tracker is not None
+        for rough in grids:
+            region = rough if same else (_find_region(image, rough) or rough)
+            if self._is_excluded(region):
+                continue
+            if any(max(abs(a - b) for a, b in zip(region, prior)) < (region[2] - region[0]) / 28
+                   for prior in inspected):
+                continue
+            inspected.append(region)
+            crop = image.crop(region)
+            estimate = None
+            if self.tracker is not None:
+                estimate = self.tracker.estimate(crop, board, unknown_turn=self.turn_pending, catch_up=True)
+            probe = self.tracker or BoardTracker()
+            result = None if estimate is not None else self._read_position(crop, board, local_profiles, probe=probe)
+            paths = ()
+            if result is None and self.tracker is None and probe._labels == {} and probe.choices:
+                choices = probe.choices
+                # A known position supplies rights, clocks and the identities
+                # of promoted pieces. Keep it only when every square agrees.
+                if (board.move_stack or board.chess960 or board.fen() != chess.STARTING_FEN) and (
+                        not self.force_960 or board.chess960):
+                    memory = PieceHistory.from_board(board)
+                    for flipped in (False, True):
+                        if memory.fits(oriented(choices, flipped)):
+                            paths = tuple(branch_roots(board, memory, flipped, self.turn_pending))
+                            break
+                if not paths:
+                    paths = initial_branches(choices, force_960=self.force_960 or board.chess960)
+            if result or estimate is not None or paths:
+                candidates.append((region, crop, result, estimate, probe, paths))
+        if not candidates:
+            self.pending_position = None
+            hint = ("چیدمان واضح نیست. در ورود FEN شمارهٔ شروع را مثل 960 123 وارد کن."
+                    if self.force_960 else "چیدمان واضح نیست. صفحه را بزرگ کن یا از شروع بازی اسکن کن.")
+            self.message = hint if grids else "در حال جست‌وجو. صفحهٔ دوبعدی شطرنج را کامل روی نمایشگر باز نگه دار."
+            return None
+        candidates.sort(key=lambda result: result[0][2] - result[0][0], reverse=True)
+        region, crop, result, estimate, probe, paths = candidates[0]
+        # Do not silently import a thumbnail if the main board is obscured.
+        # Aligned side-by-side boards can also produce a spurious grid
+        # straddling both. Count unreadable grids only when disjoint.
+        others = [item[0] for item in candidates[1:]]
+        others.extend(rect for rect in inspected if rect[2] <= region[0] or rect[0] >= region[2]
+                      or rect[3] <= region[1] or rect[1] >= region[3])
+        if any(other[2] - other[0] >= .76 * (region[2] - region[0]) for other in others):
+            self.pending_position = None
+            self.message = "چند صفحهٔ شطرنج پیدا شد. صفحهٔ موردنظر را بزرگ‌تر کن."
+            return None
+        if paths:
+            return self._confirm_paths(region, probe, board, paths)
+        if estimate is not None:
+            self.region = region
+            return self._accept_estimate(estimate, board)
+        flipped, position, unknown_turn = result
+        key = (region, position.fen(en_passant="fen"), position.chess960, flipped, len(position.move_stack))
+        prior = self.pending_position
+        if prior is None or prior[1:] != key[1:] or max(abs(a - b) for a, b in zip(region, prior[0])) > 5:
+            self.pending_position = key
+            self.message = "صفحه پیدا شد. در حال تأیید چیدمان…"
+            return None
+        return self._commit_position(
+            region, crop, board, flipped, position, unknown_turn,
+            max_cont_plies=3 if had_tracker else 2, probe=None if had_tracker else probe,
+        )
+
+    def _consume_frame(self, image, board, *, cropped=False):
+        if self.mode == "watching":
+            crop = image if cropped else image.crop(self.region)
+            if self.tracker.waiting:
+                return self._follow_paths(crop, board)
+            estimate = self.tracker.estimate(crop, board, unknown_turn=self.turn_pending, catch_up=True)
+            if estimate is not None:
+                return self._accept_estimate(estimate, board)
+            self.tracker.pending = None
+            self.tracker.pending_frame = None
+            if self.tracker.review and not self.tracker.possible:
+                self.tracker.possible = self.tracker.review.replay(
+                    board, self.tracker.history, self.tracker.flipped, self.tracker.choices,
+                    unknown_turn=self.turn_pending,
+                )
+            if self.tracker.possible:
+                return self._confirm_paths(self.region, self.tracker, board, self.tracker.possible)
+            # Check for a takeback, new game, board flip or a missed sequence
+            # before searching the entire desktop again.
+            synced = self._sync_from_crop(crop, board)
+            if synced is not None or self.pending_position is not None:
+                return synced
+            self.unmatched += 1
+            if self.unmatched == 2:
+                self.message = "تصویر نامطمئن است. آخرین موقعیت معتبر حفظ شد."
+            still_board = 1 <= self.tracker.last_change_count <= 12 and _looks_like_board(crop)
+            limit = 8 if still_board else 3
+            if self.unmatched < limit:
+                return None
+            self.mode = "searching"
+            if cropped:
+                return None
+        return self._search(image, board)
+
+    def _capture_and_read(self, board):
+        # Runs entirely in the capture thread on a private tracker and board.
+        # Full-desktop images never cross the queue back into the UI.
+        cropped = self.mode == "watching" and self.region and self.grab is _grab_screen
+        frame = self.grab(self.region) if cropped else self.grab()
+        return self, self._consume_frame(frame, board, cropped=bool(cropped))
+
+    def _snapshot(self):
+        snapshot = copy(self)
+        snapshot.tracker = deepcopy(self.tracker)
+        # Tk's window geometry may only be accessed on its owning thread.
+        if self.exclude_rect is not None:
+            rect = self.exclude_rect()
+            snapshot.exclude_rect = lambda: rect
+            if snapshot.region and snapshot._is_excluded(snapshot.region):
+                snapshot.mode = "searching"
+                snapshot.pending_position = None
+                if snapshot.tracker and snapshot.tracker.waiting:
+                    if snapshot.tracker.reference is None:
+                        snapshot.tracker = None
+                    else:
+                        snapshot.tracker.waiting = ()
+        return snapshot
+
+    def poll(self, board):
+        """Apply completed work only if it still belongs to this game and turn."""
+        if not self.active:
+            return None
+        try:
+            if self.future is not None:
+                if not self.future.done():
+                    return None
+                future, self.future = self.future, None
+                if self._source != (board.fen(en_passant="fen"), board.chess960, len(board.move_stack), self.turn_pending):
+                    self.next_frame = 0.0
+                    return None
+                state, update = future.result()
+                self.mode, self.message = state.mode, state.message
+                self.region, self.tracker = state.region, state.tracker
+                self._grid_digest = state._grid_digest
+                self.unmatched, self.pending_position = state.unmatched, state.pending_position
+                self.last_san, self.turn_pending = state.last_san, state.turn_pending
+                confirming = (self.pending_position is not None
+                              or (self.tracker is not None and self.tracker.pending is not None))
+                interval = (CONFIRM_INTERVAL if confirming
+                            else SCAN_INTERVAL if self.mode == "watching"
+                            else SEARCH_INTERVAL)
+                self.next_frame = self.clock() + interval
+                return update
+            if self.clock() >= self.next_frame:
+                self._submitted = self.clock()
+                self._source = (board.fen(en_passant="fen"), board.chess960, len(board.move_stack), self.turn_pending)
+                self.future = self.pool.submit(self._snapshot()._capture_and_read, board.copy())
+        except FileNotFoundError as error:
+            LOGGER.exception("Missing screen capture component")
+            if error.filename and str(error.filename).endswith("screen_shapes.npz"):
+                self.stop("فایل تشخیص مهره‌ها screen_shapes.npz در پوشهٔ chess_analyzer پیدا نشد.")
+            else:
+                self.stop("ابزار گرفتن تصویر در دسترس نیست.")
+        except Exception:
+            LOGGER.exception("ScreenSync poll failed")
+            self.stop("خواندن صفحه ممکن نشد. صفحهٔ کامپیوتر را باز نگه دار و دوباره اسکن را شروع کن.")
+        return None
+
+
+
+============================================================================
+FILE: chess_analyzer/screen_vision.py (247 lines, 11787 B)
+============================================================================
+"""Locate a 2D chess grid from repeated color transitions, without theme presets."""
+
+from collections import defaultdict
+
+import numpy as np
+from PIL import Image, ImageFilter
+
+
+def box_blur(pixels: np.ndarray, k: int) -> np.ndarray:
+    """Fast O(H*W) separable box mean filter for smoothing hatched/textured squares."""
+    if k <= 1:
+        return pixels.astype(np.float32)
+    k = k | 1
+    pad = k // 2
+    arr = np.pad(pixels.astype(np.float32), ((pad, pad), (pad, pad), (0, 0)), mode="edge")
+    cs = np.cumsum(arr, axis=0)
+    v = np.empty((pixels.shape[0], arr.shape[1], pixels.shape[2]), dtype=np.float32)
+    v[0] = cs[k - 1]
+    v[1:] = cs[k:] - cs[:-k]
+    cs2 = np.cumsum(v, axis=1)
+    h = np.empty(pixels.shape, dtype=np.float32)
+    h[:, 0] = cs2[:, k - 1]
+    h[:, 1:] = cs2[:, k:] - cs2[:, :-k]
+    return h / float(k * k)
+
+
+def _row_peaks(grad: np.ndarray, *, radius: int, threshold: float) -> np.ndarray:
+    """Vectorized 1D non-maximum suppression; emits exactly one index per peak or plateau."""
+    n = grad.shape[1]
+    is_peak = grad >= threshold
+    for d in range(1, radius + 1):
+        left = np.empty_like(grad)
+        left[:, :d] = -1.0
+        left[:, d:] = grad[:, :-d]
+        right = np.empty_like(grad)
+        right[:, -d:] = -1.0
+        right[:, :-d] = grad[:, d:]
+        is_peak &= (grad >= left) & (grad > right)
+    return is_peak
+
+
+def _axis_runs(pixels, *, span=6, nms_radius=5, row_step=4, min_contrast=9.0):
+    """Find lines with a run of alternating, equally spaced color changes."""
+    sampled = pixels[2:-2:row_step]
+    grad = np.max(np.abs(sampled[:, span:] - sampled[:, :-span]), axis=2)
+    peak_mask = _row_peaks(grad, radius=nms_radius, threshold=min_contrast)
+    shift = span / 2.0
+    width = pixels.shape[1]
+    groups = defaultdict(list)
+
+    # Test all five-edge windows in one pass. Discard windows crossing
+    # a scan line before evaluating the colors between the boundaries.
+    rows, xs = np.nonzero(peak_mask)
+    if len(xs) < 5:
+        return []
+    marks = np.lib.stride_tricks.sliding_window_view(np.rint(xs + shift).astype(np.int32), 5)
+    steps = (marks[:, -1] - marks[:, 0]) * .25
+    uniform = np.abs(np.diff(marks, axis=1) - steps[:, None]).max(axis=1)
+    valid = ((rows[:-4] == rows[4:]) & (steps >= 13) & (steps <= width / 8 + 1)
+             & (uniform <= np.maximum(2.2, steps * .072)))
+    if not valid.any():
+        return []
+    marks, rows, steps = marks[valid], rows[:-4][valid], steps[valid]
+    mids = (marks[:, 1:] + marks[:, :-1]) >> 1
+    colors = sampled[rows[:, None], mids]
+    contrast = np.abs(colors[:, 0] - colors[:, 1]).max(axis=1)
+    difference = np.abs(colors[:, :2] - colors[:, 2:]).max(axis=(1, 2))
+    match = (contrast >= min_contrast) & (difference <= np.clip(contrast * .58, 8, 32))
+    for edge, step, idx in zip(marks[match, 0].tolist(), steps[match].tolist(), rows[match].tolist()):
+        row = 2 + idx * row_step
+        for at in range(5):
+            start = round(edge - step * at)
+            end = round(start + step * 8.0)
+            if start < -2 or end > width + 2:
+                continue
+            key = round(start / 5.0), round(step / 2.0)
+            groups[key].append((start, step, row))
+    return sorted(groups.values(), key=len, reverse=True)[:24]
+
+
+def _checkerboard(smooth_pixels, box, *, corners=False):
+    left, top, right, bottom = box
+    width, height = right - left, bottom - top
+    if not (0 <= left < right <= smooth_pixels.shape[1] and 0 <= top < bottom <= smooth_pixels.shape[0]):
+        return 0
+    offsets = np.array([.105, .16, .84, .895] if corners else [.18, .26, .74, .82])
+    xs = np.clip(np.asarray(left + (np.arange(8)[:, None] + offsets) * width / 8, dtype=np.intp), 0, smooth_pixels.shape[1] - 1)
+    ys = np.clip(np.asarray(top + (np.arange(8)[:, None] + offsets) * height / 8, dtype=np.intp), 0, smooth_pixels.shape[0] - 1)
+    squares = smooth_pixels[ys[:, None, :, None], xs[None, :, None, :]]
+    colors = np.median(squares, axis=(2, 3))
+    parity = np.indices((8, 8)).sum(axis=0) % 2 == 0
+    even = np.median(colors[parity], axis=0)
+    odd = np.median(colors[~parity], axis=0)
+    contrast = float(np.max(np.abs(even - odd)))
+    if contrast < 9.0:
+        return 0
+    expected = np.where(parity[:, :, None], even, odd)
+    other = np.where(parity[:, :, None], odd, even)
+    distance = np.max(np.abs(colors - expected), axis=2)
+    alternate = np.max(np.abs(colors - other), axis=2)
+    good = (distance < alternate - 2.0) & (distance < max(11.0, contrast * .56))
+    if any(int(np.sum(edge)) < 5 for edge in (good[0], good[-1], good[:, 0], good[:, -1])):
+        return 0
+    return int(np.sum(good))
+
+
+def _match_runs(x_runs, y_runs, verify_pixels, *, corners=False):
+    candidates = []
+    y_groups = [(data, np.median(data, axis=0)) for data in map(np.asarray, y_runs) if len(data) >= 3]
+    for x_group in x_runs:
+        if len(x_group) < 3:
+            continue
+        x_data = np.array(x_group)
+        left, x_step, _ = np.median(x_data, axis=0)
+        for y_data, (top, y_step, _) in y_groups:
+            if abs(x_step - y_step) > max(1.8, x_step * .048):
+                continue
+            right, bottom = left + x_step * 8, top + y_step * 8
+            if (np.count_nonzero((x_data[:, 2] >= top) & (x_data[:, 2] < bottom)) < 3
+                    or np.count_nonzero((y_data[:, 2] >= left) & (y_data[:, 2] < right)) < 3):
+                continue
+            box = tuple(round(v) for v in (left, top, right, bottom))
+            strength = _checkerboard(verify_pixels, box, corners=corners)
+            if not strength and corners and len(x_group) >= 6 and len(y_data) >= 6:
+                # Broad filtering shifts edges a few pixels. Try the common
+                # pitch in both directions before rejecting the grid.
+                pitch = round((x_step + y_step) * 4)
+                box = (round(left + 4 * x_step - pitch / 2), round(top + 4 * y_step - pitch / 2),
+                       round(left + 4 * x_step + pitch / 2), round(top + 4 * y_step + pitch / 2))
+                strength = _checkerboard(verify_pixels, box, corners=True)
+            if strength >= 46:
+                candidates.append((strength + x_step / 5, box, x_step))
+    return candidates
+
+
+def _find_at_scale(image, limit):
+    scale = min(1.0, limit / max(image.size))
+    sample = image.convert("RGB")
+    if scale < 1:
+        resampling = Image.Resampling.BOX if scale <= 0.75 else Image.Resampling.BILINEAR
+        sample = sample.resize(tuple(round(value * scale) for value in image.size), resampling)
+    # Two 5x5 means suppress diagonal hatching without full-size float scratch buffers.
+    smooth = np.asarray(sample.filter(ImageFilter.BoxBlur(2)).filter(ImageFilter.BoxBlur(2)), dtype=np.float32)
+    candidates = _match_runs(
+        _axis_runs(smooth, span=6, nms_radius=5, row_step=4),
+        _axis_runs(smooth.swapaxes(0, 1), span=6, nms_radius=5, row_step=4),
+        smooth,
+    )
+    # Strong wood grain and diagonal patterns break up individual edges.
+    # Average them out and sample nearer the corners, clear of large icons.
+    if not candidates:
+        wide = np.asarray(sample.filter(ImageFilter.GaussianBlur(4.5)), dtype=np.float32)
+        candidates = _match_runs(
+            _axis_runs(wide, span=8, nms_radius=7, row_step=3, min_contrast=7),
+            _axis_runs(wide.swapaxes(0, 1), span=8, nms_radius=7, row_step=3, min_contrast=7),
+            smooth, corners=True,
+        )
+    # Fallback pass for tiny sharp boards where tile size is small.
+    if not candidates:
+        smooth3 = np.asarray(sample.filter(ImageFilter.BoxBlur(1)), dtype=np.float32)
+        candidates = _match_runs(
+            _axis_runs(smooth3, span=2, nms_radius=4, row_step=3),
+            _axis_runs(smooth3.swapaxes(0, 1), span=2, nms_radius=4, row_step=3),
+            smooth3,
+        )
+    boxes = []
+    for _, box, tile in sorted(candidates, reverse=True):
+        source = tuple(round(value / scale) for value in box)
+        if all(max(abs(a - b) for a, b in zip(source, other)) > tile / scale * .36 for other in boxes):
+            boxes.append(source)
+        if len(boxes) == 5:
+            break
+    return boxes
+
+
+def find_boards(image):
+    """Return the best grid rectangles in source pixels, including hatched themes and multi-monitor desktops."""
+    for limit in (960, 1600, 2400):
+        if limit > 960 and max(image.size) <= limit - 640:
+            break
+        boxes = _find_at_scale(image, limit)
+        if boxes:
+            return boxes
+    return []
+
+
+def _grid_edges(pixels, start, end, cross_start, cross_end):
+    """Refine the seven interior boundaries by alternating signs on successive ranks."""
+    tile = (end - start) / 8
+    stride = (cross_end - cross_start) / 8
+    radius = max(4, round(tile * .21))
+    # Integrate across every rank so shadows, labels and a few highlights cancel.
+    offsets = np.linspace(.08, .92, min(80, int(stride)))
+    ys = np.clip((cross_start + (np.arange(8)[:, None] + offsets) * stride).astype(int),
+                 0, len(pixels) - 1)
+    centers = np.rint(start + np.arange(1, 8) * tile).astype(int)
+    xs = centers[:, None] + np.arange(-radius, radius)
+    if xs.min() < 0 or xs.max() >= pixels.shape[1]:
+        return None
+    samples = pixels[ys[..., None, None], xs]
+    lines = samples.mean(axis=1, dtype=np.float32)
+    signal = (lines[::2] - lines[1::2]).mean(axis=0)
+    # Compensate for a single-pixel line drawn on a boundary.
+    step = np.linalg.norm(np.diff(signal, axis=1), axis=2)
+    peak = step.max(axis=1)
+    if np.count_nonzero(peak >= 9) < 5:
+        return None
+    points = []
+    for i, row in enumerate(step):
+        indices = np.flatnonzero(row >= max(9, peak[i] * .75))
+        if not len(indices) or np.ptp(indices) > 3:
+            continue
+        # A dark grid line spans both adjoining squares. Its centre is
+        # more accurate than either edge, even when stripes break symmetry.
+        zeros = np.flatnonzero(np.linalg.norm(signal[i], axis=1) < 1)
+        zeros = zeros[np.abs(zeros - np.mean(indices) - .5) <= 2]
+        boundary = .5 + np.mean(zeros) if len(zeros) and np.ptp(zeros) <= 2 else 1 + np.mean(indices)
+        points.append((i + 1, xs[i, 0] + boundary))
+    if len(points) < 5:
+        # On hatched tiles consecutive pixels alternate. Average several
+        # pixels on both sides of each interior edge to locate the transition.
+        width = max(2, min(5, radius // 3))
+        csum = np.cumsum(signal, axis=1)
+        means = csum[:, width:] - csum[:, :-width]
+        response = np.linalg.norm(means[:, width:] - means[:, :-width], axis=-1) / width
+        points = [(i + 1, xs[i, 0] + int(line.argmax()) + width + 1)
+                  for i, line in enumerate(response) if line.max() > 15]
+        if len(points) < 5:
+            return None
+    pitch = np.median([(b - a) / (j - i) for n, (i, a) in enumerate(points) for j, b in points[n + 1:]])
+    origin = np.median([edge - i * pitch for i, edge in points])
+    if abs(tile - pitch) > tile * .05 or sum(abs(edge - origin - i * pitch) < 1.6 for i, edge in points) < 5:
+        return None
+    return max(0, round(origin)), min(pixels.shape[1], round(origin + 8 * pitch))
+
+
+def refine_grid(image, box):
+    """Recover sub-tile errors introduced when the search thumbnail was downsampled."""
+    x1, y1, x2, y2 = box
+    if min(x2 - x1, y2 - y1) < 100:
+        return None
+    pixels = np.asarray(image.convert("RGB") if image.mode != "RGB" else image)
+    x = _grid_edges(pixels, x1, x2, y1, y2)
+    y = _grid_edges(pixels.swapaxes(0, 1), y1, y2, x1, x2)
+    if not x or not y or abs((x[1] - x[0]) - (y[1] - y[0])) > max(3, (x2 - x1) * .025):
+        return None
+    return x[0], y[0], x[1], y[1]
+
+
+
+============================================================================
+FILE: chess_analyzer/mobile/app.js (863 lines, 37093 B)
+============================================================================
+"use strict";
+
+const svgNS = "http://www.w3.org/2000/svg";
+const files = "abcdefgh";
+const grades = {
+  Best:       { name: "بهترین",      icon: "★",  tone: "best",       arrow: "#16724a" },
+  Great:      { name: "عالی",        icon: "!",  tone: "great",      arrow: "#2147bf" },
+  Brilliant:  { name: "درخشان",      icon: "‼",  tone: "brilliant",  arrow: "#66d6f7" },
+  Good:       { name: "خوب",         icon: "✓",  tone: "good",       arrow: "#79a73c" },
+  Book:       { name: "گشایش",       icon: "◇",  tone: "pending" },
+  Example:    { name: "نمونه",       icon: "◇",  tone: "pending" },
+  Forced:     { name: "اجباری",      icon: "↦",  tone: "forced",     arrow: "#586a68" },
+  Inaccuracy: { name: "اشتباه جزئی", icon: "?!", tone: "inaccuracy", arrow: "#edbd38" },
+  Mistake:    { name: "اشتباه جدی",  icon: "?",  tone: "mistake",    arrow: "#d44858" },
+  Blunder:    { name: "خطای بزرگ",   icon: "??", tone: "mistake",    arrow: "#b8203c" },
+};
+const unknownGrade = { name: "در حال ارزیابی", icon: "…", tone: "pending" };
+const missingGrade = { name: "ارزیابی در دسترس نیست", icon: "—", tone: "pending" };
+const historicalGrade = { name: "نمونهٔ تاریخی", icon: "◇", tone: "pending" };
+const unconfirmedGrade = { name: "نیاز به تأیید", icon: "…", tone: "pending" };
+const sourceNames = { engine: "موتور", archive: "آرشیو بازی‌ها", lesson: "الگوی آموزشی", scout: "موتور دوم", chatgpt: "ChatGPT" };
+const names = { white: "سفید", black: "سیاه" };
+const pieces = {
+  p: ["pawn", "پیاده"], n: ["knight", "اسب"], b: ["bishop", "فیل"],
+  r: ["rook", "رخ"], q: ["queen", "وزیر"], k: ["king", "شاه"],
+};
+const statusLabels = {
+  loading: "در حال اتصال", connected: "متصل به کامپیوتر", lost: "اتصال قطع شد",
+};
+const moveNumbers = new Intl.NumberFormat("fa");
+
+const byId = (id) => document.getElementById(id);
+const board = byId("board");
+const arrows = byId("arrows");
+const candidates = byId("candidates");
+const promotion = byId("promotion");
+const band = byId("band");
+const style = byId("style");
+const creativePlan = byId("creative-plan");
+const opening = byId("opening");
+const whiteOpening = byId("white-opening");
+const newGame = byId("new-game");
+const undo = byId("undo");
+const redo = byId("redo");
+const flip = byId("flip");
+const claimButton = byId("claim-draw");
+const claimDialog = byId("draw-claim");
+const claimMove = byId("claim-move");
+const mateButton = byId("mate-examples");
+const studyLibrary = byId("study-library");
+const mateGallery = byId("mate-gallery");
+const mateChoice = byId("mate-example-choice");
+
+let state = null;
+let selectedSquare = null;
+let selectedCandidate = null;
+let focusSquare = "e2";
+let flipped = false;
+let connected = false;
+let submitting = false;
+let linkExpired = false;
+let pointerOrigin = null;
+let suppressClick = false;
+let arrowSignature = "";
+let lastScreenFlipped = null;
+
+function graphic(tag, attributes = {}) {
+  const element = document.createElementNS(svgNS, tag);
+  for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+  return element;
+}
+
+function textElement(tag, value = "", className = "") {
+  const result = document.createElement(tag);
+  result.textContent = value;
+  if (className) result.className = className;
+  return result;
+}
+
+function updateText(element, value) {
+  if (element.textContent !== value) element.textContent = value;
+}
+
+function makePiece() {
+  const element = graphic("svg", { class: "piece", viewBox: "0 0 64 64", "aria-hidden": "true" });
+  const artwork = graphic("use");
+  element.append(artwork);
+  return { element, artwork };
+}
+
+function paintPiece(piece, symbol) {
+  const exists = Boolean(symbol);
+  piece.element.toggleAttribute("hidden", !exists);
+  if (exists) {
+    const name = pieces[symbol.toLowerCase()][0];
+    const reference = `assets/pieces.svg#chess-${name}-${pieceColor(symbol)}`;
+    if (piece.artwork.getAttribute("href") !== reference) {
+      piece.artwork.setAttribute("href", reference);
+    }
+  }
+}
+
+function pieceColor(symbol) {
+  return symbol === symbol.toUpperCase() ? "white" : "black";
+}
+
+const squares = Array.from({ length: 64 }, () => {
+  const tile = textElement("button", "", "square");
+  tile.type = "button";
+  const piece = makePiece();
+  const rankMark = textElement("span", "", "coordinate rank");
+  const fileMark = textElement("span", "", "coordinate file");
+  rankMark.setAttribute("aria-hidden", "true");
+  fileMark.setAttribute("aria-hidden", "true");
+  tile.append(rankMark, fileMark, piece.element);
+  board.append(tile);
+  return { tile, piece, rankMark, fileMark };
+});
+const moveBadge = textElement("span", "", "move-badge");
+moveBadge.setAttribute("aria-hidden", "true");
+
+function squareAt(col, row) {
+  return flipped ? `${files[7 - col]}${row + 1}` : `${files[col]}${8 - row}`;
+}
+
+function center(square) {
+  const file = files.indexOf(square[0]);
+  const rank = Number(square[1]);
+  const column = flipped ? 7 - file : file;
+  const row = flipped ? rank - 1 : 8 - rank;
+  return [column * 100 + 50, row * 100 + 50];
+}
+
+function arrowPoint([x, y]) {
+  return flipped ? [(8 - x) * 100, (8 - y) * 100] : [x * 100, y * 100];
+}
+
+function matchingMoves(from, to) {
+  const legal = state?.legal_moves ?? [];
+  const direct = legal.filter((move) => move.startsWith(from + to));
+  if (direct.length) return direct;
+  const piece = state?.board?.[from];
+  if (!piece || piece.toLowerCase() !== "k") return [];
+  const rank = piece === "K" ? "1" : "8";
+  if (from[1] !== rank || to[1] !== rank) return [];
+  const fromFile = files.indexOf(from[0]);
+  const castleMoves = legal.filter((move) => {
+    if (move.slice(0, 2) !== from || move[3] !== rank) return false;
+    const dest = move.slice(2, 4);
+    const destPiece = state?.board?.[dest];
+    const isOwnRook = destPiece && destPiece.toLowerCase() === "r" && pieceColor(destPiece) === pieceColor(piece);
+    return isOwnRook || Math.abs(files.indexOf(dest[0]) - fromFile) === 2;
+  });
+  for (const move of castleMoves) {
+    const destFile = files.indexOf(move[2]);
+    const short = destFile > fromFile;
+    const kingDest = (short ? "g" : "c") + rank;
+    const rookSq = state?.chess960 ? move.slice(2, 4) : (short ? "h" : "a") + rank;
+    if (to === kingDest || to === rookSq) return [move];
+  }
+  return [];
+}
+
+function lastMoveGrade(last) {
+  if (last?.status === "fair_play") {
+    return {
+      name: last.fair_play_label,
+      icon: last.fair_play_flagged ? "!" : "—",
+      tone: last.fair_play_flagged ? "inaccuracy" : "pending",
+    };
+  }
+  if (last?.status === "unavailable") return missingGrade;
+  const grade = grades[last?.grade] ?? unknownGrade;
+  return last?.status === "preview" ? { ...grade, name: `${grade.name} · اولیه` } : grade;
+}
+
+function renderBoard() {
+  const allowed = (state?.legal_moves ?? []).filter((move) => move.slice(0, 2) === selectedSquare);
+  const targets = new Set(allowed.map((move) => move.slice(2, 4)));
+  const last = state?.last_move;
+  const source = last?.uci.slice(0, 2);
+  const destination = last?.uci.slice(2, 4);
+  const grade = lastMoveGrade(last);
+  let badgeTile = null;
+  squares.forEach(({ tile, piece, rankMark, fileMark }, index) => {
+    const col = index % 8;
+    const row = Math.floor(index / 8);
+    const square = squareAt(col, row);
+    const symbol = state?.board?.[square];
+    tile.dataset.square = square;
+    tile.tabIndex = square === focusSquare ? 0 : -1;
+    tile.classList.toggle("dark", (row + col) % 2 === 1);
+    tile.classList.toggle("last", source === square || destination === square);
+    tile.classList.toggle("selected", selectedSquare === square);
+    tile.classList.toggle("target", targets.has(square));
+    tile.classList.toggle("occupied", Boolean(symbol));
+    const isCheckedKing = symbol?.toLowerCase() === "k" && state?.turn === pieceColor(symbol)
+      && state.turn_label?.includes("کیش");
+    tile.classList.toggle("checked", Boolean(isCheckedKing));
+    tile.setAttribute("aria-pressed", String(selectedSquare === square));
+    const pieceLabel = symbol ? `، ${pieces[symbol.toLowerCase()][1]} ${names[pieceColor(symbol)]}` : "";
+    const targetLabel = targets.has(square) ? "، مقصد مجاز" : "";
+    const gradeLabel = destination === square && symbol ? `، آخرین حرکت: ${grade.name}` : "";
+    if (gradeLabel) badgeTile = tile;
+    tile.setAttribute("aria-label", `${square}${pieceLabel}${targetLabel}${gradeLabel}`);
+    updateText(rankMark, col === 0 ? square[1] : "");
+    updateText(fileMark, row === 7 ? square[0] : "");
+    paintPiece(piece, symbol);
+  });
+  if (badgeTile) {
+    moveBadge.className = `move-badge ${grade.tone}`;
+    updateText(moveBadge, grade.icon);
+    if (moveBadge.parentElement !== badgeTile) badgeTile.append(moveBadge);
+  } else {
+    moveBadge.remove();
+  }
+  renderArrows();
+}
+
+function drawArrow(start, end, color, { prominent = false, dashed = false, number } = {}) {
+  const [sourceX, sourceY] = start;
+  const [targetX, targetY] = end;
+  const length = Math.hypot(targetX - sourceX, targetY - sourceY);
+  const tail = dashed ? 24 : 0;
+  const inset = 19;
+  if (length <= tail + inset) return;
+  const dx = (targetX - sourceX) / length;
+  const dy = (targetY - sourceY) / length;
+  const startX = sourceX + dx * tail;
+  const startY = sourceY + dy * tail;
+  const tipX = targetX - dx * inset;
+  const tipY = targetY - dy * inset;
+  const head = Math.min(21, (length - tail - inset) * .48);
+  const neckX = tipX - dx * head;
+  const neckY = tipY - dy * head;
+  const tipWidth = prominent ? 10 : 9;
+  const width = prominent ? 9 : 6.5;
+  const outline = dashed ? "#e2e2e2" : "#111111";
+  const group = graphic("g", dashed ? { opacity: .7 } : { "data-arrow": number });
+  const line = { x1: startX, y1: startY, x2: neckX, y2: neckY, "stroke-linecap": "round" };
+  if (dashed) line["stroke-dasharray"] = "11 11";
+  group.append(
+    graphic("line", { ...line, stroke: outline, "stroke-width": width + 3 }),
+    graphic("line", { ...line, stroke: color, "stroke-width": width }),
+    graphic("polygon", {
+      points: `${tipX},${tipY} ${neckX + dy * tipWidth},${neckY - dx * tipWidth} ${neckX - dy * tipWidth},${neckY + dx * tipWidth}`,
+      fill: color, stroke: outline, "stroke-width": 2, "stroke-linejoin": "round",
+    }),
+  );
+  arrows.append(group);
+}
+
+function renderArrows() {
+  const last = state?.last_move;
+  const played = last?.status === "graded" && grades[last.grade] && !selectedSquare ? last : null;
+  const choices = state?.candidates ?? [];
+  const focused = selectedCandidate ?? choices.find((candidate) => candidate.preferred)?.uci;
+  const marks = choices.filter((candidate) => candidate.arrow)
+    .map(({ uci, arrow }) => ({ ...arrow, prominent: uci === focused }));
+  const signature = JSON.stringify([flipped, played?.uci, played?.grade, marks]);
+  if (signature === arrowSignature) return;
+  arrowSignature = signature;
+  arrows.replaceChildren();
+  if (played) {
+    drawArrow(center(played.uci.slice(0, 2)), center(played.uci.slice(2, 4)),
+      grades[played.grade].arrow, { dashed: true });
+  }
+  marks.sort((first, second) => Number(first.prominent) - Number(second.prominent));
+  const badges = graphic("g", { class: "arrow-badges" });
+  for (const mark of marks) {
+    const from = arrowPoint(mark.origin);
+    const to = arrowPoint(mark.badge);
+    drawArrow(from, to, mark.color, mark);
+    const [x, y] = to;
+    const badge = graphic("g", { "data-number": mark.number });
+    const text = graphic("text", { x, y: y + .6, "text-anchor": "middle", "dominant-baseline": "central" });
+    text.textContent = mark.number;
+    badge.append(graphic("circle", { cx: x, cy: y, r: 14.8, fill: mark.color, stroke: "#111111", "stroke-width": 2 }), text);
+    badges.append(badge);
+  }
+  arrows.append(badges);
+}
+
+function renderLastMove() {
+  const last = state.last_move;
+  const panel = byId("last-move");
+  const grade = lastMoveGrade(last);
+  panel.className = `last-move ${grade.tone}`;
+  updateText(byId("last-icon"), last ? grade.icon : "—");
+  updateText(byId("last-caption"), last ? `آخرین حرکت ${names[last.color]}` : "آخرین حرکت");
+  updateText(byId("last-grade"), last ? grade.name : "حرکتی انجام نشده");
+  updateText(byId("last-san"), last?.san ?? "");
+  const input = byId("last-input");
+  updateText(input, last?.input_label ?? "");
+  input.hidden = !last?.input_label;
+  const reason = byId("last-reason");
+  updateText(reason, ["graded", "preview", "fair_play"].includes(last?.status) ? last.reason ?? "" : "");
+}
+
+function candidateButton(uci) {
+  const button = textElement("button", "", "candidate");
+  button.type = "button";
+  button.dataset.uci = uci;
+  const main = textElement("span", "", "candidate-main");
+  const number = textElement("span", "", "candidate-number");
+  const icon = textElement("span", "", "grade-icon");
+  icon.setAttribute("aria-hidden", "true");
+  const notation = textElement("span", "", "candidate-notation");
+  const score = textElement("bdi", "", "notation candidate-score");
+  score.title = "ارزیابی از دید سفید";
+  notation.append(score, textElement("bdi", "", "notation san"));
+  main.append(number, icon, textElement("span", "", "candidate-grade"), textElement("span", "", "role"), notation);
+  const continuation = textElement("span", "", "candidate-continuation");
+  continuation.append(textElement("span", "", "candidate-sources"), textElement("bdi", "", "notation variation"));
+  button.append(main, continuation);
+  return button;
+}
+
+function moveSources(candidate) {
+  if (!Array.isArray(candidate?.sources)) return [];
+  return candidate.sources.filter((source) => source && Object.hasOwn(sourceNames, source.kind));
+}
+
+function updateCandidate(button, candidate) {
+  const grade = candidate.grade === "Unconfirmed" ? unconfirmedGrade
+    : grades[candidate.grade] ?? (candidate.assessment === "historical" ? historicalGrade : unknownGrade);
+  button.className = `candidate ${grade.tone}`;
+  const role = candidate.role;
+  const [number, icon, gradeLabel, roleLabel, notation] = button.firstElementChild.children;
+  const [score, san] = notation.children;
+  updateText(number, candidate.arrow?.number ?? "");
+  number.hidden = !candidate.arrow;
+  button.style.setProperty("--arrow-color", candidate.arrow?.color ?? "");
+  updateText(icon, grade.icon);
+  updateText(gradeLabel, grade.name);
+  updateText(roleLabel, role);
+  roleLabel.hidden = !role;
+  updateText(san, candidate.san);
+  updateText(score, candidate.score ?? "");
+  const [sourceLabel, variation] = button.lastElementChild.children;
+  const sources = moveSources(candidate);
+  const labels = new Set(sources.map((source) => source.label || sourceNames[source.kind]));
+  updateText(sourceLabel, [...labels].join(" · "));
+  sourceLabel.dataset.kind = sources.find((source) => source.kind !== "engine")?.kind ?? "engine";
+  sourceLabel.hidden = !labels.size;
+  updateText(variation, candidate.pv ?? "");
+}
+
+function renderCandidates() {
+  const active = document.activeElement;
+  const previous = [...candidates.children];
+  const known = new Map(previous.map((button) => [button.dataset.uci, button]));
+  const keep = new Set(state.candidates.map((candidate) => candidate.uci));
+  for (const button of previous) {
+    if (!keep.has(button.dataset.uci)) button.remove();
+  }
+  state.candidates.forEach((candidate, index) => {
+    const button = known.get(candidate.uci) ?? candidateButton(candidate.uci);
+    updateCandidate(button, candidate);
+    const before = candidates.children[index] ?? null;
+    if (button !== before) candidates.insertBefore(button, before);
+  });
+  if (previous.includes(active) && active.parentElement === candidates && document.activeElement !== active) {
+    active.focus({ preventScroll: true });
+  } else if (previous.includes(active) && !active.isConnected) {
+    const successor = candidates.children[Math.min(previous.indexOf(active), candidates.children.length - 1)];
+    (successor ?? byId("analysis-title")).focus({ preventScroll: true });
+  }
+}
+
+function renderCandidateSelection() {
+  const recommendation = state.candidates.find((candidate) => candidate.uci === selectedCandidate)
+    ?? state.candidates.find((candidate) => candidate.preferred);
+  for (const button of candidates.querySelectorAll("button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.uci === recommendation?.uci));
+  }
+  const explanation = byId("explanation");
+  const reason = recommendation?.lesson || recommendation?.practical_reason || recommendation?.reason || "";
+  const details = moveSources(recommendation)
+    .filter((source) => source.kind !== "engine")
+    .map((source) => source.detail || source.label || sourceNames[source.kind])
+    .filter((detail) => !reason.includes(detail));
+  const provenance = [...new Set(details)].join(" · ");
+  const provenanceLine = byId("candidate-provenance");
+  updateText(provenanceLine, provenance);
+  provenanceLine.hidden = !provenance;
+  updateText(byId("candidate-explanation"), reason);
+  const detailLine = byId("candidate-detail-line");
+  const pv = recommendation?.mate_in || recommendation?.mate_example || recommendation?.sacrifice ||
+    recommendation?.pressure || recommendation?.chain || recommendation?.plan ||
+    recommendation?.sources?.some((source) => source.kind === "chatgpt")
+    ? recommendation.pv : "";
+  updateText(detailLine, pv);
+  detailLine.hidden = !pv;
+  const uci = recommendation?.uci ?? "";
+  if (explanation.dataset.uci !== uci) {
+    explanation.dataset.uci = uci;
+    explanation.scrollTop = 0;
+  }
+}
+
+function renderControls() {
+  newGame.disabled = !connected || submitting || !state;
+  undo.disabled = !connected || submitting || !state?.can_undo;
+  redo.disabled = !connected || submitting || !state?.can_redo;
+  claimButton.hidden = !state?.draw_claims?.length;
+  claimButton.disabled = !connected || submitting || claimButton.hidden;
+  band.disabled = !connected || submitting;
+  style.disabled = !connected || submitting;
+  creativePlan.disabled = !connected || submitting || !state?.creative_plans?.length;
+  opening.disabled = !connected || submitting;
+  whiteOpening.disabled = !connected || submitting;
+  mateButton.hidden = !state || Boolean(state.fair_play_active);
+  mateButton.disabled = !connected || submitting || state?.host_stopping;
+  mateButton.setAttribute("aria-pressed", String(Boolean(state?.quick_mates)));
+  updateText(mateButton, state?.quick_mates ? "مات‌های زودهنگام ✓" : "مات‌های زودهنگام");
+  studyLibrary.hidden = !state?.mate_examples?.length;
+  studyLibrary.disabled = !connected || submitting || state?.host_stopping;
+  byId("creative-plan-label").classList.toggle("has-library", !studyLibrary.hidden);
+  if (studyLibrary.hidden && mateGallery.open) mateGallery.close();
+  const importButton = byId("load-position");
+  importButton.hidden = Boolean(state?.fair_play_active);
+  importButton.disabled = !connected || submitting || !state || state.host_stopping;
+  const stopHost = byId("stop-host");
+  stopHost.hidden = !state?.phone_only;
+  stopHost.disabled = !connected || submitting || state?.host_stopping;
+  const screen = state?.screen_sync;
+  const screenStart = byId("screen-start");
+  byId("screen-controls").hidden = !screen;
+  screenStart.disabled = !screen || !connected || submitting || state?.host_stopping;
+  const variant = byId("screen-960");
+  variant.disabled = screenStart.disabled || Boolean(screen?.active);
+  if (screen?.active) variant.checked = screen.force_960;
+  screenStart.setAttribute("aria-pressed", String(Boolean(screen?.active)));
+  for (const side of ["white", "black"]) {
+    const turn = byId(`screen-turn-${side}`);
+    turn.hidden = !screen?.pending_turn;
+    turn.disabled = screenStart.disabled;
+  }
+  updateText(screenStart, screen?.active ? "توقف اسکن" : "اسکن خودکار صفحه");
+  updateText(byId("screen-status"), screen?.message
+    || "صفحهٔ شطرنج روی کامپیوتر پیدا می‌شود و حرکت‌ها به اینجا می‌آیند.");
+  const cloud = state?.brilliant;
+  const brilliant = byId("search-brilliant");
+  const busy = cloud?.status === "requesting" || cloud?.status === "verifying";
+  byId("brilliant-bar").hidden = !cloud || Boolean(state.fair_play_active);
+  brilliant.disabled = !connected || submitting || (!busy && (!cloud?.configured || !cloud.available));
+  brilliant.setAttribute("aria-busy", String(busy));
+  updateText(brilliant, busy ? "توقف جست‌وجوی Brilliant" : "Brilliant با ChatGPT");
+  updateText(byId("brilliant-status"), cloud?.message || (cloud && !cloud.configured
+    ? "کلید API را روی کامپیوتر در پنل Stockfish Studio تنظیم کن."
+    : ""));
+  const scan = byId("tactical-scan");
+  scan.disabled = !connected || submitting || !state?.legal_moves.length;
+  updateText(scan, state?.tactical_status === "running" ? "توقف کاوش" : "کاوش تاکتیکی");
+  updateText(byId("tactical-status"), state?.tactical_label || "");
+}
+
+function syncSelect(select, values = [], value = "") {
+  const signature = values.join("|");
+  if (select.dataset.options !== signature) {
+    select.replaceChildren(...values.map((option) => textElement("option", option)));
+    select.dataset.options = signature;
+  }
+  if (select.value !== value) select.value = value;
+}
+
+function accept(next) {
+  if (!next || !Number.isInteger(next.version) || (state && next.version <= state.version)) return;
+  const positionChanged = !state || next.revision !== state.revision;
+  if (state && (next.band !== state.band || next.style !== state.style || next.creative_plan !== state.creative_plan ||
+                next.opening !== state.opening || next.white_opening !== state.white_opening)) {
+    selectedCandidate = null;
+  }
+  const before = state?.last_move;
+  const after = next.last_move;
+  const gradeChanged = before?.grade !== after?.grade || before?.status !== after?.status
+    || before?.fair_play_label !== after?.fair_play_label;
+  if (positionChanged) {
+    selectedSquare = null;
+    selectedCandidate = null;
+    pointerOrigin = null;
+    if (promotion.open) promotion.close();
+    if (claimDialog.open) claimDialog.close();
+    if (mateGallery.open) mateGallery.close();
+  }
+  state = next;
+  const screenFlipped = state.screen_sync?.active ? state.screen_sync.flipped : null;
+  let orientationSynced = false;
+  if (typeof screenFlipped === "boolean" && screenFlipped !== lastScreenFlipped) {
+    lastScreenFlipped = screenFlipped;
+    if (flipped !== screenFlipped) {
+      flipped = screenFlipped;
+      flip.setAttribute("aria-pressed", String(flipped));
+      arrowSignature = "";
+      orientationSynced = true;
+    }
+  } else if (!state.screen_sync?.active) {
+    lastScreenFlipped = null;
+  }
+  updateText(byId("host-mode"), state.phone_only ? "نشست فقط گوشی" : "تحلیل روی کامپیوتر");
+  updateText(byId("turn"), state.turn_label);
+  updateText(byId("move-number"), Number.isInteger(state.fullmove_number)
+    ? `${state.chess960 ? "Chess960 · " : ""}حرکت ${moveNumbers.format(state.fullmove_number)}` : "");
+  updateText(byId("search-status"), state.analysis_label);
+  byId("evaluation").hidden = !state.score;
+  updateText(byId("evaluation-value"), state.score ?? "");
+  syncSelect(band, state.bands, state.band);
+  syncSelect(style, state.styles, state.style);
+  syncSelect(creativePlan, state.creative_plans, state.creative_plan);
+  syncSelect(opening, state.openings, state.opening);
+  syncSelect(whiteOpening, state.white_openings, state.white_opening);
+  byId("band-label").hidden = state.bands.length === 0;
+  byId("preferences").hidden = state.fair_play_active;
+  byId("creative-plan-label").hidden = !state.creative_plans?.length;
+  if (!state.candidates.some((candidate) => candidate.uci === selectedCandidate)) selectedCandidate = null;
+  renderCandidates();
+  renderCandidateSelection();
+  if (positionChanged || gradeChanged || before?.reason !== after?.reason) renderLastMove();
+  if (positionChanged || gradeChanged || orientationSynced) renderBoard();
+  else renderArrows();
+  const openingLine = byId("opening-line");
+  updateText(openingLine, state.opening_text);
+  openingLine.hidden = !state.opening_text;
+  const pressureStatus = byId("pressure-status");
+  updateText(pressureStatus, state.pressure_status);
+  pressureStatus.hidden = !state.pressure_status;
+  renderControls();
+}
+
+function connection(status, text = statusLabels[status]) {
+  const badge = byId("connection");
+  if (badge.dataset.status !== status || badge.textContent !== text) {
+    badge.dataset.status = status;
+    badge.textContent = text;
+  }
+  connected = status === "connected";
+  renderControls();
+}
+
+function showActionStatus(text = "") {
+  const output = byId("action-status");
+  output.textContent = text;
+  output.hidden = !text;
+}
+
+async function request(path, options = {}) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 3500);
+  try {
+    const response = await fetch(path, { ...options, cache: "no-store", signal: controller.signal });
+    if (response.status === 403 || response.status === 404) {
+      linkExpired = true;
+      throw new Error("pairing");
+    }
+    if (response.status === 304) return {};
+    return { response, data: await response.json() };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function lostConnection() {
+  if (linkExpired) {
+    connection("lost", "پیوند منقضی شده");
+    showActionStatus("برای اتصال دوباره، پیوند تازه را در برنامهٔ کامپیوتر باز کنید.");
+  } else {
+    connection("lost");
+  }
+}
+
+async function poll() {
+  try {
+    const { response, data } = await request("api/state");
+    if (response && !response.ok) throw new Error("connection");
+    if (data) accept(data);
+    if (state?.host_stopping) {
+      connection("lost", "میزبان متوقف شد");
+      return;
+    }
+    connection("connected");
+  } catch {
+    lostConnection();
+  } finally {
+    const phase = state?.brilliant?.status;
+    const analysing = connected && (state?.analysis_status === "pending" || state?.analysis_status === "refining"
+      || phase === "requesting" || phase === "verifying");
+    const interval = state?.screen_sync?.active ? 65 : analysing ? 180 : 450;
+    if (!linkExpired && !state?.host_stopping) setTimeout(poll, document.hidden ? 1500 : interval);
+  }
+}
+
+async function perform(action, args = {}, report = showActionStatus) {
+  if (!state || !connected || submitting) return false;
+  submitting = true;
+  showActionStatus();
+  renderControls();
+  try {
+    const { response, data } = await request("api/action", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, revision: state.revision, ...args }),
+    });
+    if (data.state) accept(data.state);
+    if (!response.ok) report(data.error || "انجام درخواست ممکن نشد.");
+    if (response.ok && state.host_stopping) connection("lost", "میزبان متوقف شد");
+    return response.ok;
+  } catch {
+    lostConnection();
+    if (!linkExpired && !state?.host_stopping) report("درخواست کامل نشد. اتصال در حال بررسی است.");
+    return false;
+  } finally {
+    submitting = false;
+    band.value = state.band;
+    style.value = state.style;
+    creativePlan.value = state.creative_plan ?? "";
+    opening.value = state.opening;
+    whiteOpening.value = state.white_opening ?? "";
+    renderControls();
+  }
+}
+
+function choosePromotion(moves) {
+  const options = byId("promotion-options");
+  options.replaceChildren(...moves.map((uci) => {
+    const symbol = uci[4];
+    const piece = makePiece();
+    paintPiece(piece, state.turn === "white" ? symbol.toUpperCase() : symbol);
+    const button = textElement("button", "", "quiet-button");
+    button.type = "button";
+    button.append(piece.element, textElement("span", pieces[symbol][1]));
+    button.addEventListener("click", () => {
+      promotion.close();
+      selectedSquare = null;
+      renderBoard();
+      perform("move", { uci });
+    });
+    return button;
+  }));
+  promotion.showModal();
+}
+
+function tryMove(from, to) {
+  if (!from || !to) return false;
+  const moves = matchingMoves(from, to);
+  if (!moves.length) return false;
+  if (moves.length > 1) choosePromotion(moves);
+  else {
+    selectedSquare = null;
+    renderBoard();
+    perform("move", { uci: moves[0] });
+  }
+  return true;
+}
+
+function selectSquare(square) {
+  if (!state || !connected || submitting || promotion.open) return;
+  if (selectedSquare === square) selectedSquare = null;
+  else if (tryMove(selectedSquare, square)) return;
+  else {
+    const symbol = state.board[square];
+    selectedSquare = symbol && pieceColor(symbol) === state.turn ? square : null;
+  }
+  renderBoard();
+}
+
+board.addEventListener("click", (event) => {
+  if (suppressClick && event.detail) return;
+  const tile = event.target.closest(".square");
+  if (tile) selectSquare(tile.dataset.square);
+});
+board.addEventListener("pointerdown", (event) => {
+  if (!event.isPrimary || event.button !== 0) return;
+  suppressClick = false;
+  const tile = event.target.closest(".square");
+  pointerOrigin = tile ? { id: event.pointerId, square: tile.dataset.square } : null;
+});
+board.addEventListener("pointerup", (event) => {
+  if (pointerOrigin?.id !== event.pointerId) return;
+  const from = pointerOrigin.square;
+  pointerOrigin = null;
+  const to = document.elementFromPoint(event.clientX, event.clientY)?.closest(".square")?.dataset.square;
+  if (!to || to === from || !connected || submitting || promotion.open) return;
+  suppressClick = true;
+  if (!tryMove(from, to)) selectSquare(from);
+});
+board.addEventListener("pointercancel", () => { pointerOrigin = null; });
+board.addEventListener("focusin", (event) => {
+  const tile = event.target.closest(".square");
+  if (!tile || tile.dataset.square === focusSquare) return;
+  const previous = board.querySelector('[tabindex="0"]');
+  if (previous) previous.tabIndex = -1;
+  tile.tabIndex = 0;
+  focusSquare = tile.dataset.square;
+});
+board.addEventListener("keydown", (event) => {
+  const shift = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+  if (!shift) return;
+  const index = squares.findIndex(({ tile }) => tile === event.target);
+  if (index < 0) return;
+  event.preventDefault();
+  const col = index % 8 + shift[0];
+  const row = Math.floor(index / 8) + shift[1];
+  if (col >= 0 && col < 8 && row >= 0 && row < 8) squares[row * 8 + col].tile.focus();
+});
+
+candidates.addEventListener("click", (event) => {
+  const choice = event.target.closest(".candidate")?.dataset.uci;
+  if (!choice) return;
+  selectedCandidate = selectedCandidate === choice ? null : choice;
+  selectedSquare = null;
+  renderCandidateSelection();
+  renderBoard();
+});
+
+band.addEventListener("change", () => perform("band", { band: band.value }));
+style.addEventListener("change", () => perform("preferences", { style: style.value }));
+creativePlan.addEventListener("change", () => perform("preferences", { creative_plan: creativePlan.value }));
+opening.addEventListener("change", () => perform("preferences", { opening: opening.value }));
+whiteOpening.addEventListener("change", () => perform("preferences", { white_opening: whiteOpening.value }));
+newGame.addEventListener("click", () => perform("reset"));
+byId("screen-start").addEventListener("click", () => {
+  if (state?.screen_sync?.active) perform("screen_stop");
+  else perform("screen_start", { chess960: byId("screen-960").checked });
+});
+for (const side of ["white", "black"]) {
+  byId(`screen-turn-${side}`).addEventListener("click", () => perform("screen_turn", { side }));
+}
+byId("search-brilliant").addEventListener("click", () => {
+  const phase = state?.brilliant?.status;
+  perform(phase === "requesting" || phase === "verifying" ? "cancel_brilliant" : "brilliant");
+});
+
+const positionImport = byId("position-import");
+const importFormat = byId("import-format");
+const positionText = byId("position-text");
+const positionError = byId("position-error");
+const pgnFile = byId("pgn-file");
+
+function reportPositionError(message = "") {
+  updateText(positionError, message);
+  positionError.hidden = !message;
+}
+function updateImportFormat() {
+  const isPgn = importFormat.value === "PGN";
+  byId("pgn-file-label").hidden = !isPgn;
+  byId("pgn-file").value = "";
+  positionText.maxLength = isPgn ? 45000 : 160;
+  updateText(byId("position-text-label"), isPgn ? "متن PGN" : "متن FEN یا شمارهٔ شروع، مثلاً 960 123");
+  reportPositionError();
+}
+
+byId("load-position").addEventListener("click", () => {
+  positionText.value = "";
+  importFormat.value = "FEN";
+  updateImportFormat();
+  positionImport.showModal();
+});
+importFormat.addEventListener("change", updateImportFormat);
+byId("cancel-position-import").addEventListener("click", () => positionImport.close());
+pgnFile.addEventListener("change", async () => {
+  const file = pgnFile.files?.[0];
+  if (!file) return;
+  if (file.size > 45000) {
+    reportPositionError("فایل PGN باید حداکثر ۴۵ کیلوبایت باشد.");
+    return;
+  }
+  try {
+    const text = await file.text();
+    if (importFormat.value === "PGN" && positionImport.open && pgnFile.files?.[0] === file) {
+      positionText.value = text;
+      reportPositionError();
+    }
+  } catch {
+    reportPositionError("خواندن فایل PGN ممکن نشد.");
+  }
+});
+byId("position-import-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const confirm = byId("confirm-position-import");
+  if (confirm.disabled) return;
+  confirm.disabled = true;
+  reportPositionError();
+  try {
+    const action = importFormat.value === "PGN" ? "load_pgn" : "load_fen";
+    if (await perform(action, { position: positionText.value.trim() }, reportPositionError)) positionImport.close();
+  } finally {
+    confirm.disabled = false;
+  }
+});
+
+const hostStopDialog = byId("host-stop-dialog");
+byId("stop-host").addEventListener("click", () => hostStopDialog.showModal());
+byId("cancel-host-stop").addEventListener("click", () => hostStopDialog.close());
+byId("host-stop-form").addEventListener("submit", () => perform("stop_host"));
+
+byId("tactical-scan").addEventListener("click", () => perform(state?.tactical_status === "running" ? "cancel_scan" : "scan"));
+undo.addEventListener("click", () => perform("undo"));
+redo.addEventListener("click", () => perform("redo"));
+flip.addEventListener("click", () => {
+  flipped = !flipped;
+  flip.setAttribute("aria-pressed", String(flipped));
+  renderBoard();
+});
+claimButton.addEventListener("click", () => {
+  const claims = state?.draw_claims;
+  if (!claims?.length || claimButton.disabled) return;
+  if (claims[0].uci === null) {
+    perform("claim_draw");
+    return;
+  }
+  claimMove.replaceChildren(...claims.map(({uci, san, rule}) => {
+    const option = textElement("option", `${san} · ${rule}`);
+    option.value = uci;
+    return option;
+  }));
+  claimDialog.showModal();
+});
+byId("cancel-claim").addEventListener("click", () => claimDialog.close());
+byId("draw-claim-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const uci = claimMove.value;
+  claimDialog.close();
+  perform("claim_draw", {uci});
+});
+
+function showMateExample() {
+  const example = state?.mate_examples?.find(({id}) => id === mateChoice.value);
+  updateText(byId("mate-example-line"), example?.moves ?? "");
+  updateText(byId("mate-example-reason"), example?.reason ?? "");
+}
+
+mateButton.addEventListener("click", () => perform("quick_mates"));
+studyLibrary.addEventListener("click", () => {
+  if (!state?.mate_examples?.length) return;
+  const groups = [
+    ["reference", "خط‌های ارسالی"], ["study", "بازی‌های طراحی‌شده"], ["classic", "دام‌ها و الگوهای گشایشی"],
+  ];
+  mateChoice.replaceChildren(...groups.map(([group, label]) => {
+    const options = document.createElement("optgroup");
+    options.label = label;
+    for (const {id, title, outcome} of state.mate_examples.filter((example) => example.group === group)) {
+      const option = textElement("option", `${title} · ${outcome}`);
+      option.value = id;
+      options.append(option);
+    }
+    return options;
+  }));
+  if (state.mate_matches?.length) mateChoice.value = state.mate_matches[0];
+  showMateExample();
+  mateGallery.showModal();
+});
+mateChoice.addEventListener("change", showMateExample);
+byId("close-mate-gallery").addEventListener("click", () => mateGallery.close());
+byId("mate-example-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const id = mateChoice.value;
+  mateGallery.close();
+  perform("mate_example", {id, tactical_start: event.submitter?.value === "tactical"});
+});
+
+renderBoard();
+poll();
+
+
+
+============================================================================
+FILE: chess_analyzer/mobile/index.html (176 lines, 9490 B)
+============================================================================
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#080808">
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="no-referrer">
+  <title>Stockfish Studio</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand">
+      <span class="brand-icon" aria-hidden="true"></span>
+      <div><h1 dir="ltr">Stockfish Studio</h1><p id="host-mode">تحلیل روی کامپیوتر</p></div>
+    </div>
+    <span class="connection" id="connection" data-status="loading" role="status">در حال اتصال</span>
+  </header>
+
+  <main class="workspace">
+    <section class="position" aria-labelledby="turn">
+      <div class="position-top">
+        <h2 id="turn">صفحهٔ شطرنج</h2>
+        <span id="move-number"></span>
+      </div>
+      <div class="last-move" id="last-move" aria-live="polite" aria-atomic="true">
+        <span class="grade-icon" id="last-icon" aria-hidden="true">—</span>
+        <div class="last-copy">
+          <span id="last-caption">آخرین حرکت</span>
+          <strong id="last-grade">حرکتی انجام نشده</strong>
+        </div>
+        <bdi id="last-san" class="notation"></bdi>
+        <span id="last-input" hidden></span>
+        <span id="last-reason"></span>
+      </div>
+
+      <div class="board-wrap">
+        <div class="board" id="board" dir="ltr" role="group" aria-label="صفحهٔ شطرنج"></div>
+        <svg class="arrows" id="arrows" viewBox="0 0 800 800" aria-hidden="true"></svg>
+      </div>
+
+      <div class="board-actions">
+        <div class="nav-actions">
+          <button class="quiet-button" id="new-game" type="button" disabled>بازی جدید</button>
+          <button class="quiet-button" id="undo" type="button" disabled>قبلی</button>
+          <button class="quiet-button" id="redo" type="button" disabled>بعدی</button>
+        </div>
+        <button class="quiet-button" id="claim-draw" type="button" hidden disabled>مطالبهٔ مساوی</button>
+        <button class="quiet-button" id="flip" type="button" aria-pressed="false">چرخاندن صفحه</button>
+      </div>
+      <div class="session-actions">
+        <button class="quiet-button" id="load-position" type="button" disabled>ورود FEN / PGN</button>
+        <button class="quiet-button stop-host" id="stop-host" type="button" hidden disabled>توقف میزبان</button>
+      </div>
+      <div class="screen-controls" id="screen-controls" hidden>
+        <button class="quiet-button screen-start" id="screen-start" type="button" aria-pressed="false" disabled>اسکن خودکار صفحه</button>
+        <label class="screen-variant" dir="ltr"><input type="checkbox" id="screen-960" aria-label="انتخاب دستی Chess960">Chess960</label>
+        <button class="quiet-button" id="screen-turn-white" type="button" hidden>نوبت سفید</button>
+        <button class="quiet-button" id="screen-turn-black" type="button" hidden>نوبت سیاه</button>
+        <p id="screen-status" role="status"></p>
+      </div>
+      <p id="action-status" class="action-status" role="status" hidden></p>
+    </section>
+
+    <section class="analysis" aria-labelledby="analysis-title">
+      <div class="analysis-top">
+        <h2 id="analysis-title" tabindex="-1">تحلیل موقعیت</h2>
+        <label class="band" id="band-label" hidden>
+          بازهٔ Elo
+          <select id="band" dir="ltr" aria-label="بازهٔ Elo"></select>
+        </label>
+      </div>
+      <div id="preferences" class="preferences" hidden>
+        <label>سبک تحلیل<select id="style" disabled></select></label>
+        <label>گشایش سیاه<select id="opening" disabled></select></label>
+        <label>گشایش سفید<select id="white-opening" disabled></select></label>
+        <label id="creative-plan-label" hidden>شیوهٔ بازی<select id="creative-plan" disabled></select></label>
+        <button class="quiet-button" id="study-library" type="button" hidden>بازی‌های نمونه</button>
+      </div>
+      <div class="analysis-meta">
+        <p id="search-status" role="status">در حال دریافت موقعیت</p>
+        <span id="evaluation" hidden>ارزیابی سفید <bdi id="evaluation-value" class="notation"></bdi></span>
+      </div>
+      <div class="tactics-bar">
+        <button class="quiet-button" id="tactical-scan" type="button" disabled>کاوش تاکتیکی</button>
+        <button class="quiet-button" id="mate-examples" type="button" aria-pressed="false" hidden>مات‌های زودهنگام</button>
+        <p id="tactical-status" role="status"></p>
+      </div>
+      <div class="brilliant-bar" id="brilliant-bar" hidden>
+        <button class="quiet-button brilliant-action" id="search-brilliant" type="button" disabled aria-describedby="brilliant-status"><bdi>Brilliant</bdi> با ChatGPT</button>
+        <p id="brilliant-status" role="status" aria-live="polite"></p>
+      </div>
+      <p id="opening-line" hidden></p>
+      <p id="pressure-status" role="status" hidden></p>
+      <div class="candidates" id="candidates"></div>
+      <div class="explanation" id="explanation">
+        <p id="candidate-provenance" class="candidate-provenance" hidden></p>
+        <p id="candidate-explanation"></p>
+        <p id="candidate-detail-line" class="notation" dir="ltr" hidden></p>
+      </div>
+      <details class="legend">
+        <summary>راهنمای شماره‌ها و ارزیابی</summary>
+        <ul>
+          <li class="best"><i></i>بهترین</li>
+          <li class="great"><i></i>عالی</li>
+          <li class="brilliant"><i></i>درخشان</li>
+          <li class="mate-example"><i></i>ادامهٔ نمونه</li>
+          <li class="good"><i></i>خوب</li>
+          <li class="inaccuracy"><i></i>اشتباه جزئی</li>
+          <li class="mistake"><i></i>اشتباه جدی</li>
+        </ul>
+        <p>شمارهٔ فلش به کارت حرکت وصل است. فلش بنفش ادامهٔ نمونه و فلش نقطه‌چین آخرین حرکت را نشان می‌دهد.</p>
+      </details>
+    </section>
+
+  </main>
+
+  <dialog id="position-import" aria-labelledby="position-import-title">
+    <h2 id="position-import-title">باز کردن موقعیت یا بازی</h2>
+    <form id="position-import-form">
+      <label for="import-format">نوع ورودی</label>
+      <select id="import-format" dir="ltr"><option>FEN</option><option>PGN</option></select>
+      <label for="position-text" id="position-text-label">متن FEN</label>
+      <textarea id="position-text" rows="4" dir="ltr" spellcheck="false" required></textarea>
+      <label for="pgn-file" id="pgn-file-label" hidden>یا انتخاب فایل PGN
+        <input id="pgn-file" type="file" accept=".pgn,.txt,text/plain">
+      </label>
+      <p id="position-error" role="status" hidden></p>
+      <div class="claim-actions">
+        <button class="quiet-button" type="submit" id="confirm-position-import">باز کردن</button>
+        <button class="quiet-button" type="button" id="cancel-position-import">لغو</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="host-stop-dialog" aria-labelledby="host-stop-title">
+    <h2 id="host-stop-title">توقف میزبان شطرنج</h2>
+    <p>با توقف میزبان، این اتصال و نشست تحلیل پایان می‌یابد.</p>
+    <form method="dialog" id="host-stop-form" class="claim-actions">
+      <button class="quiet-button stop-host" type="submit">توقف</button>
+      <button class="quiet-button" type="button" id="cancel-host-stop">لغو</button>
+    </form>
+  </dialog>
+
+  <dialog id="promotion" aria-labelledby="promotion-title">
+    <h2 id="promotion-title">ترفیع پیاده</h2>
+    <div class="promotion-options" id="promotion-options"></div>
+    <form method="dialog"><button class="quiet-button" type="submit">لغو</button></form>
+  </dialog>
+  <dialog id="draw-claim" aria-labelledby="draw-claim-title">
+    <h2 id="draw-claim-title">مطالبهٔ مساوی</h2>
+    <form method="dialog" id="draw-claim-form">
+      <label for="claim-move">حرکتی را که برای مطالبه اعلام می‌کنی انتخاب کن.</label>
+      <select id="claim-move"></select>
+      <div class="claim-actions">
+        <button class="quiet-button" type="submit">ثبت مساوی</button>
+        <button class="quiet-button" type="button" id="cancel-claim">لغو</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="mate-gallery" aria-labelledby="mate-gallery-title">
+    <h2 id="mate-gallery-title">بازی‌های نمونه</h2>
+    <form method="dialog" id="mate-example-form">
+      <select id="mate-example-choice" aria-label="بازی نمونه"></select>
+      <p class="notation" dir="ltr" id="mate-example-line"></p>
+      <p id="mate-example-reason"></p>
+      <div class="claim-actions">
+        <button class="quiet-button" type="submit" value="tactical">از موقعیت تاکتیکی</button>
+        <button class="quiet-button" type="submit" value="start">از حرکت اول</button>
+        <button class="quiet-button" type="button" id="close-mate-gallery">بستن</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
+
+
+
+============================================================================
+FILE: chess_analyzer/mobile/styles.css (259 lines, 13979 B)
+============================================================================
+:root {
+  color-scheme: dark;
+  --bg: #080808;
+  --panel: #121212;
+  --tile: #1c1c1c;
+  --edge: #353535;
+  --text: #f2f2f2;
+  --muted: #b5b5b5;
+  --accent: #c7eb9e;
+  --light: #d1d1d1;
+  --dark: #686868;
+  font: 16px/1.55 Tahoma, "Segoe UI", system-ui, sans-serif;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--text); }
+button, select { font: inherit; }
+button { color: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+button:disabled, select:disabled { opacity: .5; cursor: default; }
+button:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+h1, h2, p { margin: 0; }
+
+.masthead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: min(100%, 1136px);
+  margin: auto;
+  padding: max(12px, env(safe-area-inset-top)) 14px 10px;
+}
+.brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.brand h1 { font: 750 clamp(1.02rem, 5vw, 1.4rem)/1.15 system-ui, sans-serif; white-space: nowrap; }
+.brand p { color: var(--muted); font-size: .72rem; margin-top: 3px; }
+.brand-icon { position: relative; flex: 0 0 33px; aspect-ratio: 1; background: var(--accent); border-radius: 9px; }
+.brand-icon::before, .brand-icon::after { content: ""; position: absolute; width: 8px; height: 8px; background: var(--bg); border-radius: 1px; }
+.brand-icon::before { top: 8px; left: 8px; }
+.brand-icon::after { bottom: 8px; right: 8px; }
+.connection { display: flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--muted); font-size: .69rem; }
+.connection::before { content: ""; background: #efbb52; width: 7px; height: 7px; border-radius: 50%; }
+.connection[data-status="connected"]::before { background: #9de28e; }
+.connection[data-status="lost"]::before { background: #fb8b98; }
+
+.workspace { display: grid; gap: 12px; width: min(100%, 1136px); margin: auto; padding: 0 12px max(18px, env(safe-area-inset-bottom)); }
+.position, .analysis { padding: 10px; border: 1px solid var(--edge); border-radius: 15px; background: var(--panel); min-width: 0; }
+.position-top, .analysis-top, .analysis-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.position-top { margin: 0 2px 8px; }
+h2 { font-size: 1rem; line-height: 1.45; }
+#move-number, .band, .analysis-meta { font-size: .73rem; color: var(--muted); }
+.notation { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }
+
+.best { --grade-color: #8de29d; --grade-bg: #244d38; }
+.great { --grade-color: #7c9eff; --grade-bg: #243e72; }
+.brilliant { --grade-color: #91e8fc; --grade-bg: #245369; }
+.good { --grade-color: #bee19b; --grade-bg: #3b4d2a; }
+.inaccuracy { --grade-color: #ffe095; --grade-bg: #594522; }
+.mistake { --grade-color: #ffadb6; --grade-bg: #5e333c; }
+.forced, .pending { --grade-color: #dadada; --grade-bg: #353535; }
+
+.last-move { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 1px 9px; margin-bottom: 9px; padding: 5px 8px; border: 1px solid var(--edge); border-radius: 10px; background: var(--tile); }
+.grade-icon { display: grid; place-items: center; flex: 0 0 31px; width: 31px; height: 31px; border-radius: 9px; background: var(--grade-bg, #353535); color: var(--grade-color, var(--muted)); direction: ltr; font: 800 1rem/1 system-ui, sans-serif; }
+.last-copy { display: grid; gap: 1px; }
+#last-caption { color: var(--muted); font-size: .68rem; }
+#last-grade { color: var(--grade-color, var(--text)); font-size: .82rem; }
+#last-input { grid-column: 1 / -1; color: var(--text); font-size: .72rem; }
+#last-reason { grid-column: 1 / -1; color: var(--muted); font-size: .72rem; line-height: 1.45; block-size: 2.9em; overflow-y: auto; }
+#last-san { padding-inline-start: 6px; font-size: 1.16rem; font-weight: 800; letter-spacing: .005em; }
+
+.board-wrap { position: relative; width: 100%; aspect-ratio: 1; isolation: isolate; border-radius: 8px; background: var(--dark); overflow: hidden; }
+.board { position: absolute; inset: 0; display: grid; grid-template: repeat(8, minmax(0, 1fr)) / repeat(8, minmax(0, 1fr)); touch-action: none; user-select: none; }
+.square { position: relative; display: grid; padding: 0; place-items: center; min-width: 0; min-height: 0; border: 0; border-radius: 0; appearance: none; background: var(--light); color: #353535; }
+.square.dark { background: var(--dark); color: #f1f1f1; }
+.square.last { background: #c7c1a9; }
+.square.dark.last { background: #7e775e; }
+.square.selected { background: #e6d398; }
+.square.dark.selected { background: #b29a65; }
+.square.checked { background: #d39184; }
+.square:focus-visible { z-index: 3; outline: 3px solid #3157b6; outline-offset: -3px; }
+.piece { width: 94%; height: 94%; z-index: 1; pointer-events: none; }
+.move-badge { position: absolute; inset-block-start: 3%; inset-inline-end: 3%; z-index: 3; display: grid; place-items: center; width: 48%; max-width: 28px; aspect-ratio: 1; border: 1px solid var(--grade-color); border-radius: 41% 41% 41% 15%; background: var(--grade-bg); color: var(--grade-color); box-shadow: 0 1px 3px #08080888; pointer-events: none; font: 850 clamp(.61rem, 3vw, .9rem)/1 system-ui, sans-serif; }
+.coordinate { position: absolute; z-index: 2; font: 750 clamp(.53rem, 2vw, .75rem)/1 system-ui, sans-serif; }
+.coordinate.rank { top: 4%; left: 6%; }
+.coordinate.file { right: 6%; bottom: 4%; }
+.square.target::after { position: absolute; content: ""; z-index: 2; width: 22%; height: 22%; border-radius: 50%; background: #242424aa; }
+.square.target.occupied::after { width: 88%; height: 88%; border: 3px solid #242424aa; background: none; }
+.arrows { position: absolute; inset: 0; z-index: 4; width: 100%; height: 100%; display: block; pointer-events: none; }
+.arrow-badges text { direction: ltr; font: 800 23px system-ui, sans-serif; fill: #111; }
+
+.board-actions { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 5px; margin-top: 8px; }
+.nav-actions { display: flex; gap: 5px; }
+.quiet-button { min-height: 42px; border: 1px solid var(--edge); border-radius: 8px; padding: 4px 10px; background: var(--tile); color: var(--text); font-size: .78rem; white-space: nowrap; }
+.quiet-button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+#new-game { border-color: var(--accent); color: var(--accent); font-weight: bold; }
+.action-status { margin-top: 7px; font-size: .77rem; color: #ffbdc7; }
+
+.analysis-top { margin: 1px 1px 4px; min-height: 38px; }
+.band { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.band select { min-height: 38px; min-width: 80px; border: 1px solid var(--edge); border-radius: 7px; background: var(--tile); color: var(--text); padding: 3px; font-size: .79rem; }
+.preferences { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 0 1px 8px; }
+.preferences label { display: grid; gap: 3px; min-width: 0; color: var(--muted); font-size: .72rem; }
+.preferences select { min-height: 38px; width: 100%; min-width: 0; border: 1px solid var(--edge); border-radius: 7px; background: var(--tile); color: var(--text); padding: 4px 6px; font: inherit; }
+#creative-plan-label { grid-column: 1 / -1; }
+#creative-plan-label.has-library { grid-column: span 2; }
+#study-library { min-width: 0; align-self: end; padding-inline: 5px; }
+.analysis-meta { min-height: 25px; margin: 0 2px 5px; }
+.analysis-meta > * { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tactics-bar { display: flex; align-items: center; gap: 9px; margin-bottom: 7px; min-block-size: 42px; }
+.tactics-bar .quiet-button { color: var(--accent); flex: none; }
+#mate-examples[aria-pressed="true"] { border-color: #D6A9FF; color: #D6A9FF; }
+#tactical-status { min-width: 0; color: var(--muted); font-size: .74rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#evaluation bdi { color: var(--accent); font-size: .83rem; margin-inline-start: 4px; }
+#opening-line { margin: 0 2px 7px; color: var(--accent); font-size: .74rem; }
+#pressure-status { margin: 0 2px 7px; color: var(--accent); font-size: .74rem; white-space: pre-line; }
+.candidates { --candidate-size: 4.45rem; display: grid; gap: 6px; align-content: start; }
+.candidate { display: grid; width: 100%; height: var(--candidate-size); grid-template-rows: auto minmax(0, 1fr); gap: 3px; text-align: start; border: 1px solid var(--edge); border-radius: 9px; padding: 6px 9px; background: var(--tile); }
+.candidate[aria-pressed="true"] { border-color: var(--arrow-color, var(--accent)); }
+.candidate-main { display: flex; align-items: center; gap: 6px; }
+.candidate-number { display: grid; place-items: center; flex: 0 0 18px; height: 18px; border-radius: 50%; background: var(--arrow-color); color: #111; font: 800 .72rem/1 system-ui, sans-serif; }
+.candidate .grade-icon { flex-basis: 22px; width: 22px; height: 22px; font-size: .76rem; border-radius: 6px; }
+.candidate-grade { font-size: .8rem; font-weight: bold; white-space: nowrap; color: var(--grade-color, var(--text)); }
+.candidate .role, .variation { color: var(--muted); font-size: .73rem; }
+.candidate .role { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.candidate-notation { display: grid; flex: none; min-width: 42px; justify-items: start; direction: ltr; margin-right: auto; line-height: 1.2; }
+.candidate .san { font-size: 1rem; font-weight: 750; }
+.candidate-score { font-size: .77rem; font-weight: bold; color: var(--text); }
+.candidate-continuation { display: flex; align-items: start; gap: 6px; min-width: 0; }
+.candidate-sources { max-width: 52%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: .68rem; }
+.candidate-sources[data-kind="archive"] { color: #e0ccf2; }
+.candidate-sources[data-kind="lesson"] { color: #e4d397; }
+.variation { display: block; flex: 1; min-width: 0; text-align: left; direction: ltr; overflow: hidden; overflow-wrap: anywhere; line-height: 1.2; }
+.explanation { margin-top: 7px; color: var(--muted); font-size: .75rem; block-size: 3.1em; overflow-y: auto; }
+.candidate-provenance { color: var(--text); }
+
+.legend { margin-top: 8px; color: var(--muted); font-size: .73rem; }
+.legend summary { cursor: pointer; min-height: 28px; }
+.legend ul { display: flex; flex-wrap: wrap; gap: 4px 9px; list-style: none; padding: 0; margin: 4px 0 1px; }
+.legend li { display: flex; gap: 5px; align-items: center; }
+.legend .mate-example { --grade-color: #D6A9FF; }
+.legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--grade-color); }
+.legend p { margin-top: 4px; }
+
+dialog { max-width: min(92%, 380px); border: 1px solid var(--edge); border-radius: 14px; padding: 14px; background: var(--panel); color: var(--text); }
+dialog::backdrop { background: #080808c5; }
+.promotion-options { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.promotion-options button { display: grid; place-items: center; min-width: 53px; padding: 3px 6px; }
+.promotion-options .piece { width: 34px; height: 34px; }
+#draw-claim-form, #mate-example-form { display: grid; gap: 9px; margin-top: 7px; }
+#draw-claim-form label { color: var(--muted); font-size: .81rem; }
+#claim-move, #mate-example-choice { min-height: 40px; min-width: 0; border: 1px solid var(--edge); border-radius: 7px; background: var(--tile); color: var(--text); padding: 4px 6px; }
+#mate-example-line { color: var(--accent); font-size: .86rem; }
+#mate-example-reason { color: var(--muted); font-size: .81rem; }
+.claim-actions { display: flex; gap: 6px; }
+#mate-example-form .claim-actions { flex-wrap: wrap; }
+
+@media (max-width: 430px) {
+  .preferences { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .preferences label:first-child { grid-column: 1 / -1; }
+  #creative-plan-label.has-library { grid-column: span 1; }
+}
+@media (max-width: 355px) {
+  .workspace { padding-inline: 8px; }
+  .position, .analysis { padding: 8px; }
+  .brand-icon { flex-basis: 29px; }
+  .candidate .role { font-size: .64rem; }
+}
+@media (min-width: 760px) {
+  .masthead { padding: 16px 15px 13px; }
+  .workspace { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); align-items: start; }
+  .position, .analysis { padding: 12px; }
+}
+
+
+.session-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-block-start: 7px;
+}
+
+.brilliant-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  margin-block: 0 8px;
+}
+
+.brilliant-bar p {
+  margin: 0;
+  flex: 1 1 120px;
+  color: var(--muted);
+  font-size: .79rem;
+  line-height: 1.5;
+}
+
+.brilliant-action:not(:disabled),
+.candidate-sources[data-kind="chatgpt"] {
+  color: #91e8fc;
+}
+
+.stop-host:not(:disabled), #position-error {
+  color: #ffb2a1;
+}
+
+.screen-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  align-items: center;
+  margin-block-start: 9px;
+  padding-block-start: 8px;
+  border-block-start: 1px solid var(--edge);
+}
+.screen-variant {
+  display: inline-flex;
+  align-items: center;
+  min-height: 42px;
+  padding-inline: 5px;
+  gap: 5px;
+  color: var(--muted);
+  font-size: .85rem;
+}
+.screen-variant input { accent-color: var(--accent); width: 18px; height: 18px; }
+.screen-start:not(:disabled) { color: var(--accent); }
+#screen-status {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--muted);
+  font-size: .75rem;
+  line-height: 1.5;
+}
+
+#position-import-form {
+  display: grid;
+  gap: 8px;
+}
+
+#position-import textarea {
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+  padding: 8px;
+  color: var(--text);
+  background: #101010;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  font: .9rem/1.5 monospace;
+}
+
+#pgn-file-label input {
+  display: block;
+  width: 100%;
+  margin-block-start: 4px;
+}
+
+#position-error { margin: 0; }
+
+
+
+============================================================================
+FILE: chess_analyzer/__init__.py (1 lines, 44 B)
+============================================================================
+"""A local desktop chess analysis board."""
+
+
+
+============================================================================
+FILE: chess_analyzer/brilliant.py (296 lines, 13137 B)
+============================================================================
+"""Ask OpenAI for sacrifice candidates and verify them with local chess analysis."""
+
+from dataclasses import dataclass, field, replace
+from http.client import HTTPException
+import json
+import socket
+import ssl
+from queue import SimpleQueue
+from threading import Condition, Event, Thread
+from urllib.error import HTTPError, URLError
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+import chess
+import chess.engine
+
+from .coach import MoveReview
+from .engine import AnalysisInterrupted, Candidate, EngineSession
+from .practice import sacrifice_acceptances
+from .creative_search import plan_quality
+from .sacrifice_verification import proven_sacrifice_mate, verify_sacrifice
+
+
+ENDPOINT = "https://api.openai.com/v1/responses"
+MAX_NOMINATIONS = 3
+MAX_RESPONSE_BYTES = 65536
+API_SOCKET_TIMEOUT = 65
+INSTRUCTIONS = (
+    "You are a chess analyst finding genuinely brilliant moves in an analysis board. "
+    "Suggest up to three distinct legal UCI root moves that concretely offer a piece or an exchange "
+    "and have sound compensation or a forced mate against the strongest defense. "
+    "Look beyond the engine's first choice. Legal material offers are hints, not evidence of soundness. "
+    "An ordinary best move, immediate recapture, simple giveaway, or pawn gambit alone is not sufficient. "
+    "Return an empty moves array if you cannot see a credible candidate. "
+    "The local verifier will construct the defense analysis and explanation."
+)
+FORMAT = {
+    "type": "json_schema", "name": "brilliant_candidates", "strict": True,
+    "schema": {
+        "type": "object", "properties": {"moves": {"type": "array", "items": {"type": "string"}}},
+        "required": ["moves"], "additionalProperties": False,
+    },
+}
+
+
+class BrilliantError(RuntimeError):
+    """A message safe to display without exposing the request or the API key."""
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+@dataclass(frozen=True, slots=True)
+class BrilliantResult:
+    status: str
+    message: str
+    review: MoveReview | None = None
+
+
+@dataclass(slots=True)
+class BrilliantJob:
+    request_id: int
+    board: chess.Board
+    key: str = field(repr=False)
+    model: str
+    baseline: tuple[Candidate, ...]
+    scout: tuple[Candidate, ...] = ()
+    allowed: frozenset[chess.Move] | None = None
+    cancelled: Event = field(default_factory=Event, repr=False)
+
+
+def _check_cancelled(cancelled):
+    if cancelled.is_set():
+        raise AnalysisInterrupted
+
+
+def _offer_map(board, moves, cancelled):
+    after = board.copy(stack=False)
+    offers = {}
+    for move in moves:
+        _check_cancelled(cancelled)
+        after.push(move)
+        acceptances = sacrifice_acceptances(board, move, after, include_exchange=True, include_partial=True)
+        after.pop()
+        if acceptances:
+            offers[move] = acceptances
+    return offers
+
+
+def _line_data(board, lines):
+    return [{"uci": line.move.uci(), "score_for_side_to_move": str(line.score.pov(board.turn)),
+             "pv_uci": [move.uci() for move in line.pv[:12]]} for line in lines[:5]]
+
+
+def _input(job, offers):
+    return {
+        "fen": job.board.fen(),
+        "allowed_uci": [m.uci() for m in job.board.legal_moves if job.allowed is None or m in job.allowed],
+        "stockfish": _line_data(job.board, job.baseline),
+        "berserk": _line_data(job.board, job.scout),
+        "possible_piece_offers": [
+            {"uci": move.uci(), "captures": [reply.uci() for reply in replies]}
+            for move, replies in offers.items()
+        ],
+    }
+
+
+def _api_error(status):
+    if status == 401:
+        return "کلید OpenAI پذیرفته نشد. کلید API را روی کامپیوتر بررسی کن."
+    if status in (403, 404):
+        return "مدل یا پروژهٔ OpenAI با این کلید در دسترس نیست."
+    if status == 429:
+        return "سقف درخواست یا اعتبار حساب OpenAI را بررسی کن."
+    return "OpenAI این درخواست را کامل نکرد. کمی بعد دوباره تلاش کن."
+
+
+def _parse_moves(response, legal):
+    if not isinstance(response, dict) or response.get("status") != "completed":
+        raise BrilliantError("پاسخ OpenAI کامل نشد. دوباره تلاش کن.")
+    outputs = response.get("output")
+    if not isinstance(outputs, list):
+        raise BrilliantError("پاسخ OpenAI قابل خواندن نبود.")
+    for item in outputs:
+        if not isinstance(item, dict) or item.get("type") != "message" or item.get("role") != "assistant":
+            continue
+        content = item.get("content")
+        if not isinstance(content, list):
+            continue
+        for part in content:
+            if not isinstance(part, dict):
+                continue
+            if part.get("type") == "refusal":
+                raise BrilliantError("OpenAI برای این موقعیت نامزدی برنگرداند.")
+            if part.get("type") == "output_text" and isinstance(part.get("text"), str):
+                try:
+                    decoded = json.loads(part["text"])
+                    moves = decoded["moves"]
+                    if not isinstance(moves, list) or not all(isinstance(m, str) for m in moves):
+                        raise ValueError
+                except (KeyError, TypeError, ValueError, RecursionError):
+                    raise BrilliantError("قالب پاسخ OpenAI برای بررسی حرکت معتبر نبود.") from None
+                unique = dict.fromkeys(legal[m] for m in moves if m in legal)
+                return tuple(unique)[:MAX_NOMINATIONS]
+    raise BrilliantError("OpenAI نتیجهٔ قابل بررسی برنگرداند.")
+
+
+def request_moves(job, offers):
+    _check_cancelled(job.cancelled)
+    data = _input(job, offers)
+    payload = {
+        "model": job.model, "instructions": INSTRUCTIONS, "input": json.dumps(data),
+        "store": False, "text": {"format": FORMAT}, "max_output_tokens": 2600,
+    }
+    request = Request(ENDPOINT, json.dumps(payload).encode("utf-8"), headers={
+        "Authorization": f"Bearer {job.key}", "Content-Type": "application/json",
+    }, method="POST")
+    try:
+        with build_opener(_NoRedirect()).open(request, timeout=API_SOCKET_TIMEOUT) as response:
+            raw = response.read(MAX_RESPONSE_BYTES + 1)
+    except HTTPError as error:
+        error.close()
+        raise BrilliantError(_api_error(error.code)) from None
+    except (OSError, HTTPException) as error:
+        cause = error.reason if isinstance(error, URLError) else error
+        if isinstance(cause, TimeoutError):
+            message = "زمان انتظار اتصال یا پاسخ OpenAI تمام شد. مهلت هر عملیات شبکه ۶۵ ثانیه است."
+        elif isinstance(cause, ssl.SSLError):
+            message = "برقراری ارتباط امن TLS با OpenAI ممکن نشد. گواهی شبکه یا تنظیمات پروکسی ویندوز را بررسی کن."
+        elif isinstance(cause, socket.gaierror):
+            message = "ویندوز نتوانست نشانی api.openai.com را پیدا کند."
+        elif isinstance(cause, (ConnectionError, HTTPException)):
+            message = "اتصال به OpenAI هنگام برقراری ارتباط یا دریافت پاسخ قطع شد."
+        else:
+            message = "ارتباط شبکه با OpenAI کامل نشد. تنظیمات اتصال و پروکسی کامپیوتر را بررسی کن."
+        raise BrilliantError(message) from None
+    _check_cancelled(job.cancelled)
+    if len(raw) > MAX_RESPONSE_BYTES:
+        raise BrilliantError("حجم پاسخ OpenAI بیشتر از حد انتظار بود.")
+    try:
+        response = json.loads(raw)
+    except (ValueError, RecursionError):
+        raise BrilliantError("پاسخ OpenAI قابل خواندن نبود.") from None
+    return _parse_moves(response, {uci: chess.Move.from_uci(uci) for uci in data["allowed_uci"]})
+
+
+def verify_candidates(engine, job, proposed, offers):
+    """Independently compare each root with the best reply available to the opponent."""
+    board = job.board
+    cancelled = job.cancelled
+    allowed = tuple(move for move in dict.fromkeys(proposed) if move in offers and board.is_legal(move)
+                    and (job.allowed is None or move in job.allowed))[:MAX_NOMINATIONS]
+    if not allowed:
+        return None
+    broad = engine.analyse(board, depth=19, multipv=min(3, board.legal_moves.count()),
+                           time_limit=1.6, cancel_event=cancelled)
+    known = sorted(broad, key=lambda x: x.score.pov(board.turn), reverse=True)
+    if len(known) < 2 or min(line.depth for line in known) < 13:
+        return None
+    baseline = max(job.baseline, key=lambda x: x.score.pov(board.turn), default=known[0])
+    verified = []
+    for move in allowed:
+        _check_cancelled(cancelled)
+        rival = next(line.move for line in known if line.move != move)
+        pair = engine.analyse(board, depth=21, multipv=2, root_moves=(rival, move),
+                              time_limit=2.2, cancel_event=cancelled)
+        if {c.move for c in pair} != {rival, move} or len({c.depth for c in pair}) != 1 or pair[0].depth < 13:
+            continue
+        control = max(pair, key=lambda x: x.score.pov(board.turn))
+        candidate = next(c for c in pair if c.move == move)
+        score = candidate.score.pov(board.turn)
+        if any(not plan_quality(board, ref.score.pov(board.turn), score, offer=True)
+               for ref in (baseline, known[0], control)):
+            continue
+        review = proven_sacrifice_mate(board, control, candidate, cancelled)
+        if review is None:
+            option, _ = verify_sacrifice(engine, board, control, candidate, offers[move], cancelled, seconds=1.55,
+                                        measure_reversal=False)
+            if option:
+                review = option.review
+        if review and review.label == "Brilliant" and review.sacrifice and all(
+            plan_quality(board, ref.score.pov(board.turn), review.score.pov(board.turn), offer=True)
+            for ref in (baseline, known[0], control)
+        ):
+            verified.append(review)
+    return max(verified, key=lambda r: (r.score.pov(board.turn), r.sacrifice.material_cost), default=None)
+
+
+class BrilliantWorker:
+    """Keep cloud requests and their local verification off the normal analysis pipeline."""
+
+    def __init__(self, app_dir):
+        self.engine = EngineSession(app_dir, background=True)
+        self.results = SimpleQueue()
+        self._condition = Condition()
+        self._pending = None
+        self._active = None
+        self._closed = False
+        self._thread = Thread(target=self._run, name="brilliant-analysis", daemon=True)
+        self._thread.start()
+
+    def submit(self, job):
+        self.cancel()
+        with self._condition:
+            if not self._closed:
+                self._pending = job
+                self._condition.notify()
+
+    def cancel(self):
+        with self._condition:
+            self._pending = None
+            if self._active:
+                self._active.cancelled.set()
+                self.engine.interrupt()
+
+    def close(self):
+        self.cancel()
+        with self._condition:
+            self._closed = True
+            self._condition.notify()
+        self.engine.close()
+
+    def _emit(self, job, status, message, review=None):
+        if not job.cancelled.is_set():
+            self.results.put((job.request_id, BrilliantResult(status, message, review)))
+
+    def _run(self):
+        while True:
+            with self._condition:
+                self._condition.wait_for(lambda: self._closed or self._pending is not None)
+                if self._closed:
+                    return
+                job, self._pending = self._pending, None
+                self._active = job
+            try:
+                allowed = (m for m in job.board.legal_moves if job.allowed is None or m in job.allowed)
+                offers = _offer_map(job.board, allowed, job.cancelled)
+                proposed = request_moves(job, offers)
+                review = None
+                if proposed:
+                    self._emit(job, "verifying", "در حال بررسی دفاع حریف با Stockfish…")
+                    review = verify_candidates(self.engine, job, proposed, offers)
+                if review:
+                    self._emit(job, "found", f"{review.san} · Brilliant تأیید شد", review)
+                else:
+                    self._emit(job, "empty", "برای این موقعیت Brilliant تأیید نشد.")
+            except AnalysisInterrupted:
+                pass
+            except BrilliantError as error:
+                self._emit(job, "error", str(error))
+            except (OSError, RuntimeError, chess.engine.EngineError, ValueError):
+                self._emit(job, "error", "بررسی حرکت با Stockfish کامل نشد.")
+            finally:
+                with self._condition:
+                    self._active = None
+

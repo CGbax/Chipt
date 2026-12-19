@@ -48,6 +48,42 @@ def features(crop, *, blur=False):
     return np.concatenate([edges, (core.reshape(64, -1) - 128) / 800], axis=1), strength
 
 
+def _cell_body(crop):
+    """Measure contrast, filled+enclosed area, and 3x3 eroded core per square."""
+    gray = (crop if crop.mode == "L" and crop.size == (256, 256)
+            else crop.convert("L").resize((256, 256), Image.Resampling.BILINEAR))
+    cells = np.asarray(gray, dtype=np.float32).reshape(8, 32, 8, 32).transpose(0, 2, 1, 3)[::-1].reshape(64, 32, 32)
+    rim = np.concatenate((
+        cells[:, 2, 2:30], cells[:, 29, 2:30],
+        cells[:, 3:29, 2], cells[:, 3:29, 29],
+    ), axis=1)
+    bg = np.median(rim, axis=1)[:, None, None]
+    interior = cells[:, 3:29, 3:29]
+    diff = np.abs(interior - bg)
+    peak = diff.max(axis=(1, 2))
+    fg = diff >= 16.0
+    fg[:, :6, :4] = False
+    fg[:, -6:, -4:] = False
+    left_h = np.maximum.accumulate(fg, axis=2)
+    right_h = np.maximum.accumulate(fg[:, :, ::-1], axis=2)[:, :, ::-1]
+    top_h = np.maximum.accumulate(fg, axis=1)
+    bot_h = np.maximum.accumulate(fg[:, ::-1, :], axis=1)[:, ::-1, :]
+    enclosed = left_h & right_h & top_h & bot_h
+    border_ring = (fg[:, 0, :].mean(axis=1) > 0.45) & (fg[:, -1, :].mean(axis=1) > 0.45)
+    solid = fg | (enclosed & (~border_ring)[:, None, None])
+    eroded = (
+        solid[:, 0:-2, 0:-2] & solid[:, 0:-2, 1:-1] & solid[:, 0:-2, 2:]
+        & solid[:, 1:-1, 0:-2] & solid[:, 1:-1, 1:-1] & solid[:, 1:-1, 2:]
+        & solid[:, 2:, 0:-2] & solid[:, 2:, 1:-1] & solid[:, 2:, 2:]
+    )
+    eroded5 = (
+        eroded[:, 0:-2, 0:-2] & eroded[:, 0:-2, 1:-1] & eroded[:, 0:-2, 2:]
+        & eroded[:, 1:-1, 0:-2] & eroded[:, 1:-1, 1:-1] & eroded[:, 1:-1, 2:]
+        & eroded[:, 2:, 0:-2] & eroded[:, 2:, 1:-1] & eroded[:, 2:, 2:]
+    )
+    return peak, solid.mean(axis=(1, 2)), eroded.mean(axis=(1, 2)), eroded5.mean(axis=(1, 2))
+
+
 @lru_cache(maxsize=2)
 def references(blur=False):
     with np.load(Path(__file__).with_name("screen_shapes.npz"), allow_pickle=False) as archive:
@@ -144,28 +180,37 @@ def _close_choices(occupied, group, first, ambiguous):
 
 def _recognize(crop, *, blur, prior=None, hint=None):
     vectors, strength = features(crop, blur=blur)
+    peak_diff, solid_ratio, core_ratio, core5_ratio = _cell_body(crop)
+    # Move arrows / straight lines across empty squares have high edge contrast
+    # but no 5x5 enclosed 2D piece body; ignore them before occupancy checks.
+    thin_line = (peak_diff >= 32.0) & (core5_ratio < .012) & (solid_ratio < .26) & (
+        (core_ratio < .018) | (solid_ratio < .22)
+    )
     # The outer ring of the core avoids coordinate labels and central move dots.
     core = vectors[:, -25:].reshape(64, 5, 5)
     ring = core[:, np.maximum.outer(np.abs(np.arange(5) - 2), np.abs(np.arange(5) - 2)) == 2]
     spread = ring.std(axis=1) * 800
     # Small glyphs (e.g. letter pawns) can lie entirely inside the ring.
     # Treat textured squares as candidates until the piece set is known.
-    occupied = np.flatnonzero((strength > 6) & ((spread > 1.2) | (strength > 35)))
+    occupied = np.flatnonzero((strength > 6) & ((spread > 1.2) | (strength > 35)) & ~thin_line)
     if len(occupied) < 2:
         return None
     profiles = references(blur)
     # A locked board usually keeps the same theme. Allow the shortcut only
     # when every piece is a close, well-separated match. A theme change or
     # noisy frame goes through the independent full search below.
-    if hint is not None and hint.style is not None and hint.blur == blur and len(occupied) <= 32:
+    if hint is not None and hint.style is not None and hint.blur == blur and len(occupied) <= 38:
         style = hint.style
         scores = costs(vectors[occupied], profiles[style:style + 1])[:, 0]
-        order = np.argsort(scores, axis=1)
-        first, second = np.take_along_axis(scores, order[:, :2], axis=1).T
-        if first.max() < .32 and first.mean() < .18 and (second - first).min() > .09:
-            pieces = {int(sq): LABELS[idx] for sq, idx in zip(occupied, order[:, 0])}
-            if plausible_material(pieces):
-                return pieces
+        arrow_fast = (scores.min(axis=1) > .56) & (core5_ratio[occupied] < .030) & (solid_ratio[occupied] < .30)
+        occ_fast, scores_fast = (occupied[~arrow_fast], scores[~arrow_fast]) if arrow_fast.any() else (occupied, scores)
+        if 2 <= len(occ_fast) <= 32:
+            order = np.argsort(scores_fast, axis=1)
+            first, second = np.take_along_axis(scores_fast, order[:, :2], axis=1).T
+            if first.max() < .32 and first.mean() < .18 and (second - first).min() > .09:
+                pieces = {int(sq): LABELS[idx] for sq, idx in zip(occ_fast, order[:, 0])}
+                if plausible_material(pieces):
+                    return pieces
     # Search a small selection of backgrounds on the clearest squares first.
     # Then compare all squares and backgrounds within the shortlisted sets.
     clear = occupied[np.argsort(-strength[occupied])[:24]]
@@ -183,14 +228,15 @@ def _recognize(crop, *, blur, prior=None, hint=None):
     # Grain on wood, marble or paper has weak edges and is a poor match
     # to every piece. Require both tests before discarding such a square.
     confidence = nearest[:, best]
-    possible = occupied[(confidence < .77) & (strength[occupied] > 22)]
+    arrow_like = (confidence > .56) & (core5_ratio[occupied] < .030) & (solid_ratio[occupied] < .30)
+    possible = occupied[(confidence < .77) & (strength[occupied] > 22) & ~arrow_like]
     good = confidence < .45
     if good.any():
         typical = np.median(strength[occupied[good]])
-        texture = (confidence > .77) & (strength[occupied] < min(86, .62 * typical))
+        texture = ((confidence > .77) & (strength[occupied] < min(86, .62 * typical))) | arrow_like
         if prior is not None:
             # Smoothing must not erase a faint piece seen in the raw image.
-            texture &= ~np.isin(occupied, prior)
+            texture &= (~np.isin(occupied, prior)) | arrow_like
         occupied, group = occupied[~texture], group[~texture]
         # Close designs may agree on pawns but disagree on a single major piece.
         for other in np.flatnonzero(fit <= fit[best] + .018):
@@ -207,8 +253,18 @@ def _recognize(crop, *, blur, prior=None, hint=None):
     first, second = np.take_along_axis(group, order[:, :2], axis=1).T
     # Demand a larger lead for an unfamiliar glyph. At low absolute
     # distances similar-looking pieces can still be separated reliably.
-    ambiguous = (second - first) < np.maximum(.065, .18 * first)
-    if first.max() > .60 or ambiguous.any() or len(occupied) > 32:
+    margin = second - first
+    ambiguous = margin < np.maximum(.065, .18 * first)
+    # For a close cousin piece set on a populated board, allow a single piece
+    # slightly above 0.60 only if it wins decisively (margin >= 0.090) and all
+    # other pieces are crisp and unambiguous.
+    single_cousin_ok = (
+        not blur and 12 <= len(occupied) <= 32
+        and first.max() <= .69
+        and int(np.sum((first > .60) | ambiguous)) == 1
+        and float(margin[np.argmax((first > .60) | ambiguous)]) >= .090
+    )
+    if (first.max() > .60 or ambiguous.any() or len(occupied) > 32) and not single_cousin_ok:
         if blur:
             # Unfamiliar piece design (high median error): return None so starting-board learning can calibrate.
             return None if fit[best] > .45 else {}

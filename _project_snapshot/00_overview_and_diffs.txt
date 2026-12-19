@@ -1,0 +1,464 @@
+=== GIT STATUS ===
+## main...origin/main
+
+=== RECENT COMMITS (last 8) ===
+commit 9ac4e4237bce46a89c67bf5dd0d046736b8d92a2
+Author: Capigg <366358788+CGbax@users.noreply.github.com>
+Date:   Fri Dec 18 23:05:18 2026 +0330
+
+    Restore castling rights on scanned standard positions, support dual king/rook castling input, and fix hatched hint propagation
+
+ chess_analyzer/board.py         | 19 +++++++++++++++-
+ chess_analyzer/mobile/app.js    | 24 ++++++++++++++++++++-
+ chess_analyzer/screen_pieces.py |  3 +++
+ chess_analyzer/screen_shapes.py |  8 +++----
+ chess_analyzer/screen_sync.py   |  6 +++---
+ tests/test_screen_sync.py       | 48 +++++++++++++++++++++++++++++++++++++++++
+ 6 files changed, 99 insertions(+), 9 deletions(-)
+
+commit 43217a9f029d8449f78cccfa68e828439373e781
+Author: Capigg <366358788+CGbax@users.noreply.github.com>
+Date:   Fri Dec 18 22:37:00 2026 +0330
+
+    TTT
+
+ README.md                          |  16 +-
+ chess_analyzer/app.py              |  28 ++-
+ chess_analyzer/dark_forest.py      |   8 +
+ chess_analyzer/mobile/app.js       |  12 +-
+ chess_analyzer/mobile/index.html   |   1 +
+ chess_analyzer/mobile/styles.css   |  10 +
+ chess_analyzer/opening_forecast.py |   2 +-
+ chess_analyzer/pgn_input.py        |  20 +-
+ chess_analyzer/phone_host.py       |   2 +-
+ chess_analyzer/screen_history.py   | 269 ++++++++++++++++++++++++++
+ chess_analyzer/screen_pieces.py    |  19 +-
+ chess_analyzer/screen_shapes.npz   | Bin 470296 -> 3804560 bytes
+ chess_analyzer/screen_shapes.py    | 169 +++++++++++++++--
+ chess_analyzer/screen_sync.py      | 378 ++++++++++++++++++++++++++++++++-----
+ chess_analyzer/screen_vision.py    | 104 ++++++----
+ chess_analyzer/session.py          |  16 +-
+ chess_analyzer/worker.py           |   2 +-
+ tests/test_screen_960.py           | 161 ++++++++++++++++
+ tests/test_screen_history.py       | 238 +++++++++++++++++++++++
+ tests/test_screen_sync.py          |  11 ++
+ 20 files changed, 1325 insertions(+), 141 deletions(-)
+
+commit 0b642241d2123acc5331c98565e5a895112a7ffc
+Author: Capigg <366358788+CGbax@users.noreply.github.com>
+Date:   Thu Dec 17 12:07:56 2026 +0330
+
+    Bug fix
+
+ README.md                        |   8 +-
+ chess_analyzer/screen_pieces.py  |  19 +--
+ chess_analyzer/screen_shapes.npz | Bin 0 -> 470296 bytes
+ chess_analyzer/screen_shapes.py  | 116 +++++++++++++++++++
+ chess_analyzer/screen_sync.py    | 241 +++++++++++++++++++++++++--------------
+ chess_analyzer/screen_vision.py  |  54 +++++++++
+ chess_analyzer/session.py        |  60 ++++++----
+ tests/test_screen_reliability.py | 193 +++++++++++++++++++++++++++++++
+ tools/build_screen_shapes.py     |  61 ++++++++++
+ 9 files changed, 630 insertions(+), 122 deletions(-)
+
+commit 56e13295aa2f3b854e5f94408aef3d5678427a45
+Author: Capigg <366358788+CGbax@users.noreply.github.com>
+Date:   Tue Dec 15 13:37:46 2026 +0330
+
+    test 2
+
+ chess_analyzer/engine.py        | 140 +++++++-------
+ chess_analyzer/screen_pieces.py |  27 ++-
+ chess_analyzer/screen_sync.py   | 398 ++++++++++++++++++++++++++++++++++------
+ chess_analyzer/session.py       |  37 +++-
+ chess_analyzer/worker.py        |  83 +++++++--
+ tests/test_engine_progress.py   |  41 +++++
+ tests/test_screen_sync.py       |  75 ++++++++
+ 7 files changed, 647 insertions(+), 154 deletions(-)
+
+commit 8adddcead6112fd43156b2d32c9e66b70857458e
+Author: Capigg <366358788+CGbax@users.noreply.github.com>
+Date:   Tue Dec 15 10:03:03 2026 +0330
+
+    Fix ScreenSync poll crash and complete hatched/dark theme & on-demand desktop/mobile scan
+
+ chess_analyzer/screen_sync.py | 29 ++++++++++++++++++++++-------
+ tests/test_screen_sync.py     | 35 +++++++++++++++++++++++++++++++++++
+ 2 files changed, 57 insertions(+), 7 deletions(-)
+
+commit c70925b8e7d9f3d8e20d0b44108c095370711a4b
+Author: Capigg <366358788+CGbax@users.noreply.github.com>
+Date:   Tue Dec 15 09:50:38 2026 +0330
+
+    Make on-demand ScreenSync instant and resilient to hatched/B&W/dark themes across desktop & mobile
+
+ chess_analyzer/mobile/app.js    |   2 +-
+ chess_analyzer/screen_pieces.py |   2 +-
+ chess_analyzer/screen_sync.py   | 291 +++++++++++++++++++++++++++-------------
+ chess_analyzer/screen_vision.py | 146 ++++++++++++++------
+ tests/test_screen_sync.py       |  73 ++++++++++
+ 5 files changed, 378 insertions(+), 136 deletions(-)
+
+commit 4a7ea5cfc359454cf1e9e1861a234eecc1839efd
+Author: Capigg <366358788+CGbax@users.noreply.github.com>
+Date:   Tue Dec 15 09:15:56 2026 +0330
+
+    Upgrade theme/orientation-agnostic on-demand ScreenSync for desktop & mobile, add self-window exclusion, and clean up duplicate root files
+
+ README.md                       |   4 +-
+ Start-Phone.cmd                 |   2 +
+ Start.cmd                       |  21 +-
+ chess_analyzer/app.py           |  79 +++-
+ chess_analyzer/board.py         |   5 +
+ chess_analyzer/mobile/app.js    |  18 +-
+ chess_analyzer/screen_pieces.py |  66 +++-
+ chess_analyzer/screen_sync.py   |  75 +++-
+ chess_analyzer/screen_vision.py |  21 +-
+ chess_analyzer/session.py       |  14 +-
+ mobile/app.js                   | 817 ----------------------------------------
+ screen_sync.py                  | 364 ------------------
+ tests/test_opening_mates.py     |  22 ++
+ tests/test_screen_sync.py       |  94 +++++
+ 14 files changed, 368 insertions(+), 1234 deletions(-)
+
+commit b02eca6256d0ee8e83d3bf034f1914d52777100d
+Author: Capigg <366358788+CGbax@users.noreply.github.com>
+Date:   Tue Dec 15 08:54:19 2026 +0330
+
+    Test
+
+ .gitignore                                   |   3 +-
+ README.md                                    |  12 +-
+ Start-Phone.cmd                              |  19 +-
+ chess_analyzer/mobile/app.js                 |  22 +-
+ chess_analyzer/mobile/index.html             |   6 +
+ chess_analyzer/mobile/styles.css             |  18 +
+ chess_analyzer/phone_host.py                 |  56 +-
+ chess_analyzer/screen_pieces.py              |  86 +++
+ chess_analyzer/screen_profiles.json          |  30 +
+ chess_analyzer/screen_sync.py                | 535 ++++++++++++++++++
+ chess_analyzer/screen_vision.py              | 108 ++++
+ chess_analyzer/session.py                    | 105 +++-
+ mobile/app.js                                | 817 +++++++++++++++++++++++++++
+ requirements.txt                             |   2 +
+ screen_sync.py                               | 364 ++++++++++++
+ tests/test_screen_sync.py                    | 284 ++++++++++
+ wheels/numpy-2.3.5-cp314-cp314-win_amd64.whl | Bin 0 -> 12919388 bytes
+ 17 files changed, 2418 insertions(+), 49 deletions(-)
+
+=== UNCOMMITTED DIFF STAT ===
+
+
+=== COMPLETE FILE INVENTORY ===
+  [CODE]    .gitattributes                                                   66 B |     3 lines
+  [CODE]    .gitignore                                                      264 B |    18 lines
+  [SUMMARY] Attacking-Studies.pgn                                         11017 B | data/binary (.pgn)
+  [CODE]    chess_analyzer/__init__.py                                       44 B |     2 lines
+  [CODE]    chess_analyzer/app.py                                         45553 B |   876 lines
+  [CODE]    chess_analyzer/board.py                                       22488 B |   545 lines
+  [CODE]    chess_analyzer/brilliant.py                                   13137 B |   297 lines
+  [CODE]    chess_analyzer/check_pressure.py                              27729 B |   549 lines
+  [CODE]    chess_analyzer/coach.py                                       28891 B |   630 lines
+  [CODE]    chess_analyzer/creative_search.py                              6693 B |   161 lines
+  [CODE]    chess_analyzer/dark_forest.py                                 29691 B |   772 lines
+  [CODE]    chess_analyzer/defense.py                                     29711 B |   674 lines
+  [CODE]    chess_analyzer/engine.py                                      22896 B |   531 lines
+  [CODE]    chess_analyzer/fair_play.py                                   14387 B |   312 lines
+  [CODE]    chess_analyzer/initiative_book.py                              2834 B |    84 lines
+  [CODE]    chess_analyzer/initiative_features.py                         16260 B |   305 lines
+  [CODE]    chess_analyzer/initiative_model.py                             4831 B |    96 lines
+  [CODE]    chess_analyzer/lan.py                                         11063 B |   289 lines
+  [CODE]    chess_analyzer/lesson_moves.py                                 7125 B |   128 lines
+  [CODE]    chess_analyzer/mixed.py                                        5228 B |   115 lines
+  [CODE]    chess_analyzer/mobile/app.js                                  37093 B |   864 lines
+  [SUMMARY] chess_analyzer/mobile/assets/pieces.svg                        5816 B | data/binary (.svg)
+  [CODE]    chess_analyzer/mobile/index.html                               9490 B |   177 lines
+  [CODE]    chess_analyzer/mobile/styles.css                              13979 B |   260 lines
+  [CODE]    chess_analyzer/move_database.py                                3015 B |    78 lines
+  [CODE]    chess_analyzer/openai_settings.py                              2929 B |    89 lines
+  [CODE]    chess_analyzer/opening_forecast.py                             4188 B |   106 lines
+  [CODE]    chess_analyzer/opening_mates.py                               35447 B |   327 lines
+  [CODE]    chess_analyzer/pairing.py                                      5987 B |   150 lines
+  [CODE]    chess_analyzer/pgn_input.py                                    5885 B |   176 lines
+  [CODE]    chess_analyzer/phone.py                                        2280 B |    67 lines
+  [CODE]    chess_analyzer/phone_host.py                                   1750 B |    55 lines
+  [CODE]    chess_analyzer/practice.py                                    16009 B |   312 lines
+  [CODE]    chess_analyzer/sacrifice_chains.py                             8948 B |   214 lines
+  [CODE]    chess_analyzer/sacrifice_plans.py                             15413 B |   285 lines
+  [CODE]    chess_analyzer/sacrifice_verification.py                      19217 B |   348 lines
+  [CODE]    chess_analyzer/screen_history.py                              10613 B |   270 lines
+  [CODE]    chess_analyzer/screen_pieces.py                                5998 B |   147 lines
+  [SUMMARY] chess_analyzer/screen_profiles.json                           39085 B | JSON list items=2
+  [NPZ]     chess_analyzer/screen_shapes.npz                            3804560 B | profiles: shape=(64, 12, 20, 221) dtype=int8 min=-41 max=127 | smooth: shape=(64, 12, 20, 221) dtype=int8 min=-41 max=127
+  [CODE]    chess_analyzer/screen_shapes.py                               11920 B |   248 lines
+  [CODE]    chess_analyzer/screen_sync.py                                 60807 B |  1342 lines
+  [CODE]    chess_analyzer/screen_vision.py                               11787 B |   248 lines
+  [CODE]    chess_analyzer/session.py                                    111275 B |  2040 lines
+  [CODE]    chess_analyzer/study.py                                         368 B |    14 lines
+  [SUMMARY] chess_analyzer/study_data/fair_play_reference.json            79699 B | JSON dict keys=6 sample=['schema', 'engine', 'source', 'archive', 'sample_bytes', 'groups']
+  [SUMMARY] chess_analyzer/study_data/historical_games.pgn                51860 B | data/binary (.pgn)
+  [CODE]    chess_analyzer/study_data/initiative_model.json                2197 B |     2 lines
+  [SUMMARY] chess_analyzer/study_data/initiative_openings.json           430894 B | JSON dict keys=1494 sample=['rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -', 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq -', 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq -', 'rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq -', 'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq -', 'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/2N2N2/PPPP1PPP/R1BQKB1R b KQkq -', 'r1bqkb1r/pppp1ppp/2n2n2/4p3/4P3/2N2N2/PPPP1PPP/R1BQKB1R w KQkq -', 'r1bqkb1r/pppp1ppp/2n2n2/4p3/3PP3/2N2N2/PPP2PPP/R1BQKB1R b KQkq -']
+  [CODE]    chess_analyzer/study_data/study.json                           6812 B |    91 lines
+  [CODE]    chess_analyzer/style_search.py                                50071 B |   976 lines
+  [CODE]    chess_analyzer/tactics.py                                     31066 B |   600 lines
+  [CODE]    chess_analyzer/training.py                                    20669 B |   346 lines
+  [CODE]    chess_analyzer/white_repertoire.py                             8013 B |    78 lines
+  [CODE]    chess_analyzer/worker.py                                      35224 B |   721 lines
+  [SUMMARY] Chipt.z01                                                 314572800 B | data/binary (.z01)
+  [SUMMARY] Chipt.zip                                                 239230729 B | data/binary (.zip)
+  [ASSET]   engine/bundled-berserk/berserk-14-avx2.exe                 26567470 B
+  [ASSET]   engine/bundled-berserk/berserk-14-source.tar.gz              218960 B
+  [ASSET]   engine/bundled-berserk/berserk-14-x86-64.exe               26537708 B
+  [ASSET]   engine/bundled-berserk/berserk-9b84c340af7e.nn             25201924 B
+  [ASSET]   engine/bundled-berserk/LICENSE                                35090 B
+  [ASSET]   engine/bundled-berserk/NOTICE.txt                               660 B
+  [ASSET]   engine/bundled-stockfish/AUTHORS                               6922 B
+  [ASSET]   engine/bundled-stockfish/Copying.txt                          35149 B
+  [ASSET]   engine/bundled-stockfish/README.md                             7772 B
+  [ASSET]   engine/bundled-stockfish/stockfish-windows-x86-64-universal.exe  103046300 B
+  [ASSET]   engine/README.md                                                735 B
+  [CODE]    main.py                                                          74 B |     6 lines
+  [CODE]    README.md                                                     43293 B |   202 lines
+  [CODE]    requirements.txt                                                 58 B |     5 lines
+  [CODE]    Start-Phone.cmd                                                1643 B |    51 lines
+  [CODE]    Start.cmd                                                      1624 B |    51 lines
+  [SUMMARY] Stockfish Studio.exe                                        3176966 B | data/binary (.exe)
+  [CODE]    tests/test_arrows.py                                           1990 B |    46 lines
+  [CODE]    tests/test_brilliant.py                                        7404 B |   157 lines
+  [CODE]    tests/test_check_pressure.py                                   5310 B |   112 lines
+  [CODE]    tests/test_creative_plans_benchmarks.py                       55940 B |  1096 lines
+  [CODE]    tests/test_draw_defense.py                                    12142 B |   233 lines
+  [CODE]    tests/test_elo_practice.py                                     6090 B |   124 lines
+  [CODE]    tests/test_engine_progress.py                                  3386 B |    85 lines
+  [CODE]    tests/test_fair_play.py                                        6331 B |   128 lines
+  [CODE]    tests/test_initiative_panel.py                                10025 B |   198 lines
+  [CODE]    tests/test_live_pgn.py                                         5548 B |   128 lines
+  [CODE]    tests/test_opening_mates.py                                   19071 B |   354 lines
+  [CODE]    tests/test_phone_host.py                                       4428 B |    94 lines
+  [CODE]    tests/test_play_style.py                                      12122 B |   229 lines
+  [CODE]    tests/test_sacrifice_chains.py                                 4837 B |   101 lines
+  [CODE]    tests/test_sacrifice_plans.py                                  3847 B |    79 lines
+  [CODE]    tests/test_screen_960.py                                       8159 B |   162 lines
+  [CODE]    tests/test_screen_history.py                                  11776 B |   239 lines
+  [CODE]    tests/test_screen_reliability.py                               8860 B |   194 lines
+  [CODE]    tests/test_screen_sync.py                                     30674 B |   621 lines
+  [CODE]    tests/test_style_search.py                                    25087 B |   456 lines
+  [CODE]    tests/test_suggestions.py                                      4199 B |    95 lines
+  [CODE]    tests/test_tactics.py                                         14622 B |   264 lines
+  [SUMMARY] tools/brilliant_corpus.pgn                                    37131 B | data/binary (.pgn)
+  [CODE]    tools/build_initiative_book.py                                 9857 B |   184 lines
+  [CODE]    tools/build_screen_shapes.py                                   2487 B |    62 lines
+  [CODE]    tools/train_initiative_model.py                               10352 B |   235 lines
+  [ASSET]   wheels/numpy-2.3.5-cp314-cp314-win_amd64.whl               12919388 B
+
+=== LATEST COMMIT DIFF (HEAD~1..HEAD) ===
+diff --git a/chess_analyzer/board.py b/chess_analyzer/board.py
+index 990a847..b4090b8 100644
+--- a/chess_analyzer/board.py
++++ b/chess_analyzer/board.py
+@@ -468,10 +468,27 @@ class ChessBoard(tk.Canvas):
+         self._drag_point = None
+         self._redraw()
+ 
++    def _castling_alias(self, square: chess.Square | None) -> chess.Move | None:
++        if square is None or self._selected is None or self._board.piece_type_at(self._selected) != chess.KING:
++            return None
++        home = 0 if self._board.turn == chess.WHITE else 56
++        for move in self._selected_moves:
++            if not self._board.is_castling(move):
++                continue
++            short = self._board.is_kingside_castling(move)
++            king_dest = home + (6 if short else 2)
++            rook_sq = move.to_square if self._board.chess960 else home + (7 if short else 0)
++            if square in (king_dest, rook_sq):
++                return move
++        return None
++
+     def _try_move(self, square: chess.Square | None) -> bool:
+         moves = [move for move in self._selected_moves if move.to_square == square]
+         if not moves:
+-            return False
++            castle = self._castling_alias(square)
++            if castle is None:
++                return False
++            moves = [castle]
+         if len(moves) == 1:
+             self._clear_selection()
+             self._on_move(moves[0])
+diff --git a/chess_analyzer/mobile/app.js b/chess_analyzer/mobile/app.js
+index 98ceeea..35377b7 100644
+--- a/chess_analyzer/mobile/app.js
++++ b/chess_analyzer/mobile/app.js
+@@ -136,7 +136,29 @@ function arrowPoint([x, y]) {
+ }
+ 
+ function matchingMoves(from, to) {
+-  return (state?.legal_moves ?? []).filter((move) => move.startsWith(from + to));
++  const legal = state?.legal_moves ?? [];
++  const direct = legal.filter((move) => move.startsWith(from + to));
++  if (direct.length) return direct;
++  const piece = state?.board?.[from];
++  if (!piece || piece.toLowerCase() !== "k") return [];
++  const rank = piece === "K" ? "1" : "8";
++  if (from[1] !== rank || to[1] !== rank) return [];
++  const fromFile = files.indexOf(from[0]);
++  const castleMoves = legal.filter((move) => {
++    if (move.slice(0, 2) !== from || move[3] !== rank) return false;
++    const dest = move.slice(2, 4);
++    const destPiece = state?.board?.[dest];
++    const isOwnRook = destPiece && destPiece.toLowerCase() === "r" && pieceColor(destPiece) === pieceColor(piece);
++    return isOwnRook || Math.abs(files.indexOf(dest[0]) - fromFile) === 2;
++  });
++  for (const move of castleMoves) {
++    const destFile = files.indexOf(move[2]);
++    const short = destFile > fromFile;
++    const kingDest = (short ? "g" : "c") + rank;
++    const rookSq = state?.chess960 ? move.slice(2, 4) : (short ? "h" : "a") + rank;
++    if (to === kingDest || to === rookSq) return [move];
++  }
++  return [];
+ }
+ 
+ function lastMoveGrade(last) {
+diff --git a/chess_analyzer/screen_pieces.py b/chess_analyzer/screen_pieces.py
+index 486ce97..2d5b5b5 100644
+--- a/chess_analyzer/screen_pieces.py
++++ b/chess_analyzer/screen_pieces.py
+@@ -125,6 +125,9 @@ def board_options(pieces, *, force_960=False):
+         if root is not None:
+             yield flipped, root, False
+             return
++        if not force_960:
++            board.castling_rights = chess.BB_CORNERS
++            board.castling_rights = board.clean_castling_rights()
+         order = []
+         for side in (chess.WHITE, chess.BLACK):
+             board.turn = side
+diff --git a/chess_analyzer/screen_shapes.py b/chess_analyzer/screen_shapes.py
+index aa37abe..fd8b83f 100644
+--- a/chess_analyzer/screen_shapes.py
++++ b/chess_analyzer/screen_shapes.py
+@@ -92,7 +92,7 @@ def read_shapes(crop, *, hint=None):
+     rows = np.asarray(mono, dtype=np.int16).reshape(8, 32, 8, 32)
+     variation = np.abs(np.diff(rows[:, 3:-3, :, 3:-3], axis=1)).mean(axis=(1, 3))
+     if np.count_nonzero(variation > 25) >= 20:
+-        smooth = _recognize(mono, blur=True)
++        smooth = _recognize(mono, blur=True, hint=hint)
+         if smooth:
+             return smooth
+     primary = _recognize(mono, blur=False, hint=hint)
+@@ -175,7 +175,7 @@ def _recognize(crop, *, blur, prior=None, hint=None):
+     fit = .65 * np.median(strong, axis=0) + .35 * np.percentile(strong, 80, axis=0)
+     best = int(fit.argmin())
+     if fit[best] > .53:
+-        return None if blur else _recognize(crop, blur=True)
++        return None if blur else _recognize(crop, blur=True, hint=hint)
+     group = d[:, best]
+     # Grain on wood, marble or paper has weak edges and is a poor match
+     # to every piece. Require both tests before discarding such a square.
+@@ -197,7 +197,7 @@ def _recognize(crop, *, blur, prior=None, hint=None):
+             runner_up = np.partition(alt, 1, axis=1)[:, 1]
+             conflict = alt.argmin(axis=1) != group.argmin(axis=1)
+             if np.any(conflict & (runner_up - alt.min(axis=1) > .065)):
+-                return {} if blur else _recognize(crop, blur=True, prior=possible)
++                return {} if blur else _recognize(crop, blur=True, prior=possible, hint=hint)
+     if prior is not None and not np.isin(prior, occupied).all():
+         return {}
+     order = np.argsort(group, axis=1)
+@@ -208,7 +208,7 @@ def _recognize(crop, *, blur, prior=None, hint=None):
+     if first.max() > .60 or ambiguous.any() or len(occupied) > 32:
+         if blur:
+             return {}
+-        smooth = _recognize(crop, blur=True, prior=possible)
++        smooth = _recognize(crop, blur=True, prior=possible, hint=hint)
+         if not smooth and hint is not None and fit[best] < .35:
+             hint.alternatives = _close_choices(occupied, group, first, ambiguous)
+             if hint.alternatives:
+diff --git a/chess_analyzer/screen_sync.py b/chess_analyzer/screen_sync.py
+index 8d79280..3c29367 100644
+--- a/chess_analyzer/screen_sync.py
++++ b/chess_analyzer/screen_sync.py
+@@ -895,7 +895,7 @@ class ScreenSync:
+             flipped, diagram, pending = result
+             if self.tracker is None and pending and not board.move_stack:
+                 early = _early_position(diagram, force_960=self.force_960)
+-                if early is not None and (early.chess960 or board.chess960):
++                if early is not None:
+                     return flipped, early, False
+             if board.chess960 and diagram.chess960_pos() is None:
+                 diagram.chess960 = True
+@@ -1033,7 +1033,7 @@ class ScreenSync:
+             return None
+         if (self.tracker is None and tracker.visual and tracker._hint.runner_up
+                 and position is not board and continuation is None and not position.move_stack
+-                and not position.castling_rights and position.chess960_pos() is None):
++                and position.chess960_pos() is None):
+             square, alternative = tracker._hint.runner_up
+             tracker.review = Review(position.board_fen(), 63 - square if flipped else square, alternative)
+         self.tracker = tracker
+@@ -1323,7 +1323,7 @@ class ScreenSync:
+                 interval = (CONFIRM_INTERVAL if confirming
+                             else SCAN_INTERVAL if self.mode == "watching"
+                             else SEARCH_INTERVAL)
+-                self.next_frame = self._submitted + interval
++                self.next_frame = self.clock() + interval
+                 return update
+             if self.clock() >= self.next_frame:
+                 self._submitted = self.clock()
+diff --git a/tests/test_screen_sync.py b/tests/test_screen_sync.py
+index 1f8a084..12728bb 100644
+--- a/tests/test_screen_sync.py
++++ b/tests/test_screen_sync.py
+@@ -570,3 +570,51 @@ class ThemeAndOnDemandScreenTests(TestCase):
+                 self.assertFalse(session.screen_turn_pending)
+             finally:
+                 session.close()
++
++    def test_midgame_standard_scan_preserves_castling_and_tracks_castle_move(self):
++        from chess_analyzer.screen_pieces import board_options
++
++        mid = chess.Board()
++        for san in ("e4", "e5", "Nf3", "Nc6", "Bc4", "Bc5"):
++            mid.push_san(san)
++        flipped, imported, pending = next(board_options(mid.piece_map(), force_960=False))
++        self.assertFalse(flipped)
++        self.assertTrue(pending)
++        self.assertTrue(imported.has_kingside_castling_rights(chess.WHITE))
++        self.assertTrue(imported.has_queenside_castling_rights(chess.WHITE))
++        self.assertTrue(imported.has_kingside_castling_rights(chess.BLACK))
++        self.assertTrue(imported.has_queenside_castling_rights(chess.BLACK))
++        self.assertTrue(imported.is_legal(imported.parse_san("O-O")))
++
++        # Early 1-ply scan (1. e4) recovers turn, history, and full castling rights automatically
++        one_ply = chess.Board()
++        one_ply.push_san("e4")
++        sync = ScreenSync()
++        self.addCleanup(sync.close)
++        sync.begin()
++        with patch("chess_analyzer.screen_sync.read_shapes", return_value=one_ply.piece_map()):
++            _, recovered, is_pending = sync._read_position(None, chess.Board(), ())
++        self.assertFalse(is_pending)
++        self.assertEqual(recovered.castling_rights, chess.BB_CORNERS)
++        self.assertEqual(recovered.move_stack, one_ply.move_stack)
++
++    def test_desktop_board_supports_both_two_square_and_king_onto_rook_castling(self):
++        from chess_analyzer.board import ChessBoard
++
++        for board, king_sq, targets in (
++            (chess.Board("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1"), chess.E1, (chess.G1, chess.H1, chess.C1, chess.A1)),
++            (chess.Board("4k3/8/8/8/8/8/8/1K5R w H - 0 1", chess960=True), chess.B1, (chess.G1, chess.H1)),
++        ):
++            for dest in targets:
++                with self.subTest(chess960=board.chess960, dest=chess.square_name(dest)):
++                    played = []
++                    view = ChessBoard.__new__(ChessBoard)
++                    view._board = board.copy(stack=False)
++                    view._on_move = played.append
++                    view._clear_selection = lambda _e=None: None
++                    view._redraw = lambda: None
++                    view._choose_promotion = lambda _m: None
++                    view._select(king_sq)
++                    self.assertTrue(view._try_move(dest))
++                    self.assertEqual(len(played), 1)
++                    self.assertTrue(board.is_castling(played[0]))

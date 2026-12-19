@@ -1,0 +1,2559 @@
+
+============================================================================
+FILE: chess_analyzer/fair_play.py (311 lines, 14387 B)
+============================================================================
+"""Review recorded moves against an independent, local reference of rated games."""
+
+from __future__ import annotations
+
+from collections import OrderedDict
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from hashlib import sha256
+import json
+from pathlib import Path
+import re
+from threading import Event
+from urllib.parse import urlsplit
+
+import chess
+
+from .engine import AnalysisInterrupted, Candidate, EngineSession
+
+
+REFERENCE_SCHEMA = "stockfish-studio-fair-play/1"
+REFERENCE_ENGINE = "Stockfish 19"
+DEPTH = 9
+CHECKPOINTS = (8,)
+# The reference also carries a legacy window that is too sparse to score.
+_REFERENCE_WINDOWS = frozenset((*CHECKPOINTS, 14))
+RATING_STEP = 400
+_MAX_TAIL = 0.05 / 4  # Retain the previous per-comparison bound.
+REFERENCE_FILE = Path(__file__).with_name("study_data") / "fair_play_reference.json"
+REFERRED_SIDE = "این طرف برای بازبینی علامت دارد"
+ReplaySearchCache = OrderedDict[tuple[int, str, tuple[chess.Move, ...]], tuple[Candidate, ...]]
+
+
+@dataclass(frozen=True, slots=True)
+class Player:
+    key: str
+    band: int
+
+
+@dataclass(frozen=True, slots=True)
+class GameContext:
+    key: str
+    speed: str
+    players: tuple[Player | None, Player | None]
+
+    def player(self, color: chess.Color) -> Player | None:
+        return self.players[0 if color == chess.WHITE else 1]
+
+    @classmethod
+    def from_headers(cls, headers: Mapping[str, str]) -> GameContext | None:
+        site = urlsplit(headers.get("Site", "?"))
+        game_id = site.path.lstrip("/").split("/")[0]
+        if site.netloc.casefold() not in ("lichess.org", "www.lichess.org") or not re.fullmatch("[a-zA-Z0-9]{8}", game_id):
+            return None
+        if "BOT" in (headers.get("WhiteTitle"), headers.get("BlackTitle")):
+            return None
+        clock = re.fullmatch(r"(\d{1,5})\+(\d{1,4})", headers.get("TimeControl", ""))
+        if not clock:
+            return None
+        base, increment = (int(value) for value in clock.groups())
+        expected = base + 40 * increment
+        if not 180 <= expected < 1500:
+            return None
+        speed = "blitz" if expected < 480 else "rapid"
+
+        def player(color: str) -> Player | None:
+            name = headers.get(color, "").strip().casefold()
+            rating = headers.get(f"{color}Elo", "")
+            if not name or name == "?" or not re.fullmatch(r"\d{3,4}", rating):
+                return None
+            return Player(_key(name), int(rating) // RATING_STEP * RATING_STEP)
+
+        return cls(_key(game_id), speed, (player("White"), player("Black")))
+
+
+def _key(identifier: str) -> str:
+    return sha256(identifier.encode("utf-8")).hexdigest()[:24]
+
+
+@dataclass(frozen=True, slots=True)
+class Observation:
+    ply: int
+    color: chess.Color
+    kind: str
+    separation: int = 0
+    detail: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class Mark:
+    label: str
+    detail: str
+    flagged: bool = False
+
+
+def _recorded_lines(engine, board, depth, seconds, cancel, cache):
+    if cancel.is_set():
+        raise AnalysisInterrupted
+    if cache is not None:
+        key = depth, board.root().fen(), tuple(board.move_stack)
+        if key in cache:
+            cache.move_to_end(key)
+            return cache[key]
+
+    lines = engine.analyse(board, depth=depth, multipv=2, time_limit=seconds, cancel_event=cancel)
+    if cache is not None and len(lines) == 2 and min(line.depth for line in lines) >= depth:
+        cache[key] = tuple(lines)
+        if len(cache) > 256:
+            cache.popitem(last=False)
+    return lines
+
+
+def _observation(engine, board, move, ply, cancel, *, cache=None):
+    if ply <= 12:
+        return Observation(ply, board.turn, "context", detail="این نوبت در ابتدای گشایش بود.")
+    if board.legal_moves.count() < 4 or board.is_check():
+        return Observation(ply, board.turn, "context", detail="پاسخ‌های قانونی محدود بودند یا شاه در کیش بود.")
+    lines = _recorded_lines(engine, board, DEPTH, 1.0, cancel, cache)
+    if len(lines) != 2 or min(line.depth for line in lines) < DEPTH:
+        return Observation(ply, board.turn, "missing")
+    lead, other = (line.score.pov(board.turn).score() for line in lines)
+    best = lines[0].move
+    if lead is None or other is None or abs(lead) >= 350:
+        return Observation(ply, board.turn, "context", detail="موتور مات یا برتری قاطع یک طرف را ارزیابی کرد.")
+    if lead - other < 25:
+        return Observation(ply, board.turn, "context", detail="ارزیابی دو خط برتر موتور به هم نزدیک بود.")
+    if board.is_capture(best):
+        recapture = board.move_stack and best.to_square == board.peek().to_square
+        if recapture:
+            return Observation(ply, board.turn, "context", detail="انتخاب اول موتور بازپس‌گیری فوری بود.")
+    return Observation(ply, board.turn, "match" if move == best else "other", lead - other)
+
+
+def observations(
+    engine: EngineSession, root: chess.Board, moves: Iterable[chess.Move], cancel: Event,
+    colors: frozenset[chess.Color] = frozenset((chess.WHITE, chess.BLACK)),
+    *, cache: ReplaySearchCache | None = None,
+) -> tuple[Observation, ...]:
+    board = root.copy()
+    seen = set()
+    counts = {color: 0 for color in colors}
+    records = []
+    for ply, move in enumerate(moves, start=1):
+        if cancel.is_set():
+            raise AnalysisInterrupted
+        if not board.is_legal(move) or board.is_game_over():
+            raise ValueError("حرکت نامعتبر در بازی ثبت‌شده")
+        key = board.epd(en_passant="legal")
+        if key in seen:
+            item = Observation(ply, board.turn, "context", detail="این موقعیت قبلاً در بازی تکرار شده بود.")
+        elif board.turn not in colors or counts[board.turn] >= CHECKPOINTS[-1]:
+            item = Observation(ply, board.turn, "context", detail="این نوبت خارج از نمونهٔ آماری این بازبینی بود.")
+        else:
+            item = _observation(engine, board, move, ply, cancel, cache=cache)
+            if item.kind in ("match", "other"):
+                counts[board.turn] += 1
+        records.append(item)
+        seen.add(key)
+        board.push(move)
+    return tuple(records)
+
+
+def checkpoints(records: Iterable[Observation], color: chess.Color) -> dict[int, tuple[Observation, ...]]:
+    samples = []
+    windows = {}
+    for row in records:
+        if row.color != color:
+            continue
+        if row.kind == "missing":
+            break
+        if row.kind in ("match", "other"):
+            samples.append(row)
+            if len(samples) in CHECKPOINTS:
+                windows[len(samples)] = tuple(samples)
+    return windows
+
+
+@dataclass(frozen=True, slots=True)
+class ReferenceGame:
+    key: str
+    player: str
+    windows: dict[int, int]
+
+
+class Reference:
+    def __init__(self, rows: dict[tuple[str, int, chess.Color], tuple[ReferenceGame, ...]]) -> None:
+        self.rows = rows
+
+    @classmethod
+    def load(cls, path: Path = REFERENCE_FILE) -> Reference:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if (not isinstance(data, dict) or data.get("schema") != REFERENCE_SCHEMA
+                or data.get("engine") != REFERENCE_ENGINE or not isinstance(data.get("groups"), list)):
+            raise ValueError("مرجع آماری با نسخهٔ تحلیل سازگار نیست")
+        rows = {}
+        for group in data["groups"]:
+            speed, band, color = group["speed"], group["band"], group["white"]
+            if speed not in ("blitz", "rapid") or type(band) is not int or band % RATING_STEP or type(color) is not bool:
+                raise ValueError("گروه مرجع نامعتبر")
+            entries = []
+            for key, player, items in group["games"]:
+                windows = {int(n): count for n, count in items.items()}
+                if not windows or any(n not in _REFERENCE_WINDOWS or type(k) is not int or not 0 <= k <= n for n, k in windows.items()):
+                    raise ValueError("نمونهٔ مرجع نامعتبر")
+                if not re.fullmatch(r"[0-9a-f]{24}", key) or not re.fullmatch(r"[0-9a-f]{24}", player):
+                    raise ValueError("شناسهٔ نمونهٔ مرجع نامعتبر")
+                entries.append(ReferenceGame(key, player, windows))
+            rows[speed, band, color] = tuple(entries)
+        return cls(rows)
+
+    def counts(self, game: GameContext, color: chess.Color, player: Player, n: int) -> list[int]:
+        results = {}
+        for sample in self.rows.get((game.speed, player.band, color), ()):
+            if sample.key != game.key and sample.player != player.key and n in sample.windows:
+                results.setdefault(sample.player, sample.windows[n])
+        return list(results.values())
+
+
+def _unusual(peers, hits):
+    return (1 + sum(count >= hits for count in peers)) / (1 + len(peers)) <= _MAX_TAIL
+
+
+def assess(records: tuple[Observation, ...], game: GameContext, reference: Reference, *, confirm_matches) -> dict[int, Mark]:
+    marks = {}
+    for color in (chess.WHITE, chess.BLACK):
+        player = game.player(color)
+        relevant = [row for row in records if row.color == color]
+        if player is None:
+            marks.update({row.ply: Mark("شواهد ناکافی", "ریتینگ ثبت‌شدهٔ این طرف در PGN در دسترس نیست.")
+                          for row in relevant})
+            continue
+
+        strongest = {}
+        default = Mark("شواهد ناکافی", "تعداد موقعیت‌های قابل‌مقایسه یا نمونه‌های مرجع کافی نیست.")
+        for n, window in checkpoints(relevant, color).items():
+            peers = reference.counts(game, color, player, n)
+            if 1 / (len(peers) + 1) > _MAX_TAIL:
+                continue
+            default = Mark("نشانه‌ای برای ارجاع پیدا نشد",
+                           f"الگوی این طرف با {len(peers)} بازیکن مرجع هم‌رده مقایسه شد.")
+            matches = tuple(row for row in window if row.kind == "match")
+            if not _unusual(peers, len(matches)):
+                continue
+
+            # A deeper search can only remove hits. Reapply the same reference
+            # test to the confirmed count before any individual move is marked.
+            confirmed = confirm_matches(frozenset(row.ply for row in matches))
+            verified = [row for row in matches if row.ply in confirmed]
+            if not _unusual(peers, len(verified)):
+                default = Mark("شواهد ناکافی", "الگوی اولیه در بازسنجی عمیق شواهد کافی نداشت.")
+                continue
+
+            contributing = sorted(verified, key=lambda row: (-row.separation, row.ply))[:4]
+            detail = (f"در {len(verified)} از {n} موقعیت، تطابق حرکت با انتخاب روشن موتور در بازسنجی عمیق تأیید شد. "
+                      f"الگو در مقایسه با {len(peers)} بازیکن مرجع هم‌رده غیرمعمول بود.")
+            strongest.update({row.ply: Mark("مشکوک به کمک موتور", detail, True) for row in contributing})
+            default = Mark(REFERRED_SIDE, "نوبت‌هایی که در الگو سهم داشتند با نشان جدا مشخص‌اند.")
+        for row in relevant:
+            if row.ply in strongest:
+                marks[row.ply] = strongest[row.ply]
+            elif row.kind == "context":
+                marks[row.ply] = Mark("این حرکت وارد مقایسه نشد", row.detail)
+            elif row.kind == "missing":
+                marks[row.ply] = Mark("شواهد ناکافی", "موتور دو خط قابل‌مقایسه برنگرداند.")
+            else:
+                marks[row.ply] = default
+    return marks
+
+
+def _confirm_matches(engine, board, plies, cancel, *, cache=None):
+    position = board.root()
+    confirmed = set()
+    for ply, move in enumerate(board.move_stack, start=1):
+        if cancel.is_set():
+            raise AnalysisInterrupted
+        if ply in plies:
+            lines = _recorded_lines(engine, position, 13, 2.0, cancel, cache)
+            scores = [line.score.pov(position.turn).score() for line in lines]
+            if (len(lines) == 2 and min(line.depth for line in lines) >= 13 and lines[0].move == move
+                    and all(score is not None for score in scores)
+                    and abs(scores[0]) < 350 and scores[0] - scores[1] >= 25):
+                confirmed.add(ply)
+        position.push(move)
+    return confirmed
+
+
+def review_game(
+    engine: EngineSession, board: chess.Board, context: GameContext | None, cancel: Event,
+    *, cache: ReplaySearchCache | None = None,
+) -> dict[int, Mark]:
+    if not board.move_stack:
+        return {}
+    if context is None or board.root().fen() != chess.STARTING_FEN:
+        return {ply: Mark("شواهد ناکافی", "برای این منبع، نوع بازی یا کنترل زمان مرجع منطبق در دسترس نیست.")
+                for ply in range(1, len(board.move_stack) + 1)}
+    reference = Reference.load()
+    colors = frozenset(
+        color for color in (chess.WHITE, chess.BLACK)
+        if (player := context.player(color)) and (context.speed, player.band, color) in reference.rows
+    )
+    if colors and engine.start().name != REFERENCE_ENGINE:
+        return {ply: Mark("موتور ناسازگار با مرجع", "این دادهٔ مرجع با Stockfish 19 تحلیل شده است.")
+                for ply in range(1, len(board.move_stack) + 1)}
+    records = observations(engine, board.root(), board.move_stack, cancel, colors, cache=cache)
+    def confirm(plies):
+        return _confirm_matches(engine, board, plies, cancel, cache=cache)
+
+    results = assess(records, context, reference, confirm_matches=confirm)
+    for row in records:
+        if row.color not in colors and context.player(row.color):
+            results[row.ply] = Mark("شواهد ناکافی", "برای بازهٔ ریتینگ و کنترل زمان این طرف مرجع منطبق در دسترس نیست.")
+    return results
+
+
+
+============================================================================
+FILE: chess_analyzer/initiative_book.py (83 lines, 2834 B)
+============================================================================
+"""Position-indexed, engine-screened opening lines for the initiative style."""
+
+import json
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+
+import chess
+
+from .check_pressure import keeps_quality
+from .training import FREE_OPENING, opening_lessons
+
+
+BOOK_MOVES = 14
+BOOK_PATH = Path(__file__).with_name("study_data") / "initiative_openings.json"
+
+
+@dataclass(frozen=True, slots=True)
+class BookLine:
+    moves: tuple[chess.Move, ...]
+    source: str
+    idea: str
+    target_motif: str = ""
+    target_window: tuple[int, int] = (6, 14)
+    screened: bool = True
+    priority: int = 1
+
+    @property
+    def move(self):
+        return self.moves[0]
+
+
+def opening_priority(board, entry):
+    return entry.priority if board.fullmove_number <= 10 and entry and entry.target_motif else 0
+
+
+@lru_cache(maxsize=1)
+def _positions():
+    try:
+        with BOOK_PATH.open(encoding="utf-8") as file:
+            return json.load(file)
+    except (OSError, ValueError):
+        return {}
+
+
+def playable_score(anchor, score):
+    if anchor == score or keeps_quality(anchor, score):
+        return True
+    return not anchor.is_mate() and not score.is_mate() and anchor.score() - score.score() <= 25
+
+
+def opening_lines(board: chess.Board) -> tuple[BookLine, ...]:
+    if board.chess960 or board.fullmove_number > BOOK_MOVES or board.is_game_over():
+        return ()
+    positions = _positions()
+    records = positions.get(board.epd(en_passant="legal")) or positions.get(board.epd(), ())
+    lines = []
+    for priority, (pv, source, idea, *theme) in enumerate(records):
+        moves = tuple(chess.Move.from_uci(uci) for uci in pv.split())
+        if moves and board.is_legal(moves[0]):
+            motif = theme[0] if theme else ""
+            window = tuple(theme[1]) if len(theme) > 1 else (6, 14)
+            screened = theme[2] if len(theme) > 2 else True
+            lines.append(BookLine(moves, source, idea, motif, window, screened, len(records) - priority))
+    return tuple(lines)
+
+
+def book_exit(board: chess.Board, white_opening, black_opening):
+    """Follow playable book choices on both sides; keep the real root and move history."""
+    position = board.copy()
+    while choices := opening_lines(position):
+        choices = tuple(item for item in choices if item.screened)
+        repertoire = white_opening if position.turn else black_opening
+        if repertoire != FREE_OPENING:
+            allowed = {item.move for item in opening_lessons(position, repertoire)}
+            if allowed:
+                choices = tuple(item for item in choices if item.move in allowed)
+        if not choices:
+            break
+        position.push(choices[0].move)
+    if len(position.move_stack) > len(board.move_stack) and not position.is_game_over():
+        return position
+    return None
+
+
+
+============================================================================
+FILE: chess_analyzer/initiative_features.py (304 lines, 16260 B)
+============================================================================
+"""Position features for the initiative model, measured from the mover's side."""
+
+from dataclasses import dataclass
+
+import chess
+
+from .practice import king_flights
+from .sacrifice_plans import UNDERPROMOTION_COSTS, tactical_acceptances
+
+
+FEATURE_NAMES = (
+    "king_ring1_delta", "king_ring2_delta", "manhattan_king_approach",
+    "enemy_king_flights_delta", "open_king_file_alignment", "battery_formation",
+    "pawn_storm_king_wing", "pawn_lever_tension", "outpost_domination",
+    "worst_piece_activation", "piece_tension_delta", "direct_offer_magnitude",
+    "exchange_sac_compensation", "defender_harassment", "pin_xray_king_queen",
+    "forcing_check_narrow", "forced_concession_by_reply", "anti_queen_trade",
+    "anti_sterile_trade", "counterplay_when_behind",
+)
+
+_CENTER = chess.BB_D4 | chess.BB_E4 | chess.BB_D5 | chess.BB_E5
+_CENTRAL_FILES = chess.BB_FILE_C | chess.BB_FILE_D | chess.BB_FILE_E | chess.BB_FILE_F
+_OPPOSING_HALF = chess.BB_RANK_5 | chess.BB_RANK_6 | chess.BB_RANK_7 | chess.BB_RANK_8
+_RING_TWO = tuple(sum(chess.BB_SQUARES[target] for target in chess.SQUARES
+                      if chess.square_distance(square, target) == 2) for square in chess.SQUARES)
+_MINORS = (chess.KNIGHT, chess.BISHOP)
+
+
+def mirror_move(move):
+    return chess.Move(chess.square_mirror(move.from_square), chess.square_mirror(move.to_square),
+                      promotion=move.promotion, drop=move.drop)
+
+
+def _wing(king):
+    return (0, 1, 2) if chess.square_file(king) <= 2 else (5, 6, 7)
+
+
+def _attacks(board, square, color=chess.WHITE):
+    return board.attacks_mask(square) & board.pin_mask(color, square)
+
+
+def _piece_squares(board, color):
+    return board.occupied_co[color] & ~(board.kings | board.pawns)
+
+
+def _aligned_files(board, king):
+    files = 0
+    own_pawns = board.pieces_mask(chess.PAWN, chess.WHITE)
+    heavy = board.occupied_co[chess.WHITE] & (board.rooks | board.queens)
+    for square in chess.scan_forward(heavy):
+        file = chess.square_file(square)
+        if abs(file - chess.square_file(king)) <= 1 and not own_pawns & chess.BB_FILES[file]:
+            files |= chess.BB_FILES[file]
+    return files
+
+
+def _batteries(board, king):
+    white = board.occupied_co[chess.WHITE]
+    heavy = white & (board.queens | board.rooks)
+    wing = sum(chess.BB_FILES[file] for file in _wing(king))
+    targets = chess.BB_KING_ATTACKS[king] | _RING_TWO[king] | wing & board.occupied_co[chess.BLACK]
+    for rear in chess.scan_forward(white & (board.bishops | board.rooks | board.queens)):
+        piece = board.piece_type_at(rear)
+        diagonal = chess.BB_DIAG_ATTACKS[rear][0]
+        partners = (heavy if piece == chess.ROOK else
+                    (white & board.queens) if piece == chess.BISHOP else (white & (board.bishops | board.rooks)))
+        for front in chess.scan_forward(partners & _attacks(board, rear)):
+            if bool(diagonal & chess.BB_SQUARES[front]) != (chess.BISHOP in (piece, board.piece_type_at(front))):
+                continue
+            aim = _attacks(board, front) & chess.ray(rear, front) & _OPPOSING_HALF & ~white
+            if any(chess.between(rear, end) & chess.BB_SQUARES[front]
+                   for end in chess.scan_forward(aim & targets)):
+                yield rear, front
+
+
+def _pins(board):
+    enemy = board.occupied_co[chess.BLACK]
+    targets = enemy & (board.kings | board.queens)
+    sliders = board.occupied_co[chess.WHITE] & (board.rooks | board.queens | board.bishops)
+    for origin in chess.scan_forward(sliders):
+        piece = board.piece_type_at(origin)
+        diagonal = chess.BB_DIAG_ATTACKS[origin][0]
+        for target in chess.scan_forward(targets):
+            if not chess.ray(origin, target):
+                continue
+            is_diagonal = bool(diagonal & chess.BB_SQUARES[target])
+            if piece == chess.BISHOP and not is_diagonal or piece == chess.ROOK and is_diagonal:
+                continue
+            between = chess.between(origin, target) & board.occupied
+            if between.bit_count() == 1 and between & enemy:
+                yield target, between
+
+
+@dataclass(frozen=True, slots=True)
+class _Shape:
+    king: int
+    near: int
+    outer: int
+    contacts: int
+    approach: int
+    tension: int
+    mobility: int
+    files: int
+    flights: int
+    batteries: frozenset
+    pins: frozenset
+
+
+def _shape(board):
+    king = board.king(chess.BLACK)
+    near, outer = chess.BB_KING_ATTACKS[king], _RING_TWO[king]
+    enemy = _piece_squares(board, chess.BLACK)
+    friendly = board.occupied_co[chess.WHITE]
+    contacts = approach = tension = mobility = 0
+    for square in chess.scan_forward(_piece_squares(board, chess.WHITE)):
+        attacks = _attacks(board, square) & ~friendly
+        contacts += (attacks & near).bit_count()
+        approach += (attacks & outer).bit_count()
+        tension += (attacks & enemy).bit_count()
+        if board.piece_type_at(square) in (chess.BISHOP, chess.ROOK, chess.QUEEN):
+            mobility += (attacks & _OPPOSING_HALF).bit_count()
+    return _Shape(king, near, outer, contacts, approach, tension, mobility, _aligned_files(board, king),
+                  king_flights(board, chess.BLACK).bit_count(), frozenset(_batteries(board, king)),
+                  frozenset(_pins(board)))
+
+
+def _outposts(board, squares):
+    enemy_pawns = board.pieces_mask(chess.PAWN, chess.BLACK)
+    own = board.occupied_co[chess.WHITE]
+    for square in chess.scan_forward(squares & _CENTRAL_FILES & ~enemy_pawns):
+        rank, file = chess.square_rank(square), chess.square_file(square)
+        if not 3 <= rank <= 5:
+            continue
+        adjacent = chess.BB_FILES[file - 1] | chess.BB_FILES[file + 1]
+        if not any(chess.square_rank(pawn) > rank for pawn in chess.scan_forward(adjacent & enemy_pawns)):
+            if chess.BB_SQUARES[square] & own or board.attackers_mask(chess.WHITE, square) & board.pawns:
+                yield square
+
+
+def _connected_rooks(board):
+    ranks = board.pieces(chess.ROOK, chess.WHITE) & chess.SquareSet(chess.BB_RANK_1)
+    if len(ranks) < 2:
+        return False
+    left, right = min(ranks), max(ranks)
+    return not chess.between(left, right) & board.occupied
+
+
+def _pawn_features(board, after, move, before, placed, attacks):
+    file, rank = chess.square_file(move.to_square), chess.square_rank(move.to_square)
+    wing = _wing(placed.king)
+    storm = 0.0
+    if file in wing and 1 <= rank <= 6 and not board.is_capture(move):
+        our_file = chess.square_file(board.king(chess.WHITE))
+        their_file = chess.square_file(placed.king)
+        opposite = our_file <= 2 and their_file >= 5 or our_file >= 5 and their_file <= 2
+        pawns = after.pieces(chess.PAWN, chess.BLACK)
+        hook = any(chess.square_file(square) in wing and chess.square_rank(square) <= 5
+                   and abs(chess.square_file(square) - file) <= 1 and 0 <= chess.square_rank(square) - rank <= 2
+                   for square in pawns)
+        storm = (rank - chess.square_rank(move.from_square)) * (2 if opposite or hook else 1)
+    contact = attacks & after.pieces_mask(chess.PAWN, chess.BLACK)
+    if file not in wing and not chess.BB_SQUARES[move.to_square] & _CENTRAL_FILES:
+        return storm, 0.0
+    opens_line = placed.mobility > before.mobility or bool(placed.files & ~before.files)
+    lever = float(bool(contact and (opens_line or attacks & _CENTER)) or
+                  (board.is_capture(move) and opens_line))
+    return storm, lever
+
+
+def _exchange_pressure(after, offers, before, placed):
+    for take in offers:
+        receiver = after.piece_type_at(take.from_square)
+        if after.piece_type_at(take.to_square) != chess.ROOK or receiver not in _MINORS + (chess.PAWN,):
+            continue
+        accepted = after.copy(stack=False)
+        accepted.push(take)
+        outpost = any(chess.BB_SQUARES[reply.to_square] & _CENTRAL_FILES
+                      and 3 <= chess.square_rank(reply.to_square) <= 5
+                      and accepted.piece_type_at(reply.from_square) in _MINORS
+                      for reply in accepted.generate_legal_captures(to_mask=chess.BB_SQUARES[take.to_square]))
+        shield_broken = (receiver == chess.PAWN and chess.square_file(take.from_square) in _wing(placed.king)
+                         and chess.square_rank(take.from_square) >= 5)
+        if outpost or shield_broken or placed.contacts > before.contacts or placed.files & ~before.files:
+            return 1.0
+    return 0.0
+
+
+class FeatureExtractor:
+    """Reuse the original position's geometry while comparing its legal roots."""
+
+    def __init__(self, board):
+        self.mirrored = not board.turn
+        self.board = board.mirror() if self.mirrored else board
+        self.before = _shape(self.board)
+
+    def features(self, move, reply=None, *, anchor_cp=0):
+        if self.mirrored:
+            move = mirror_move(move)
+            reply = mirror_move(reply) if reply is not None else None
+        board, before = self.board, self.before
+        after = board.copy(stack=False)
+        after.push(move)
+        placed = _shape(after)
+        piece, taken = board.piece_type_at(move.from_square), board.piece_type_at(move.to_square)
+        attacks = _attacks(after, move.to_square)
+        old_attacks = _attacks(board, move.from_square)
+        square_mask = chess.BB_SQUARES[move.to_square]
+        king_wing = sum(chess.BB_FILES[file] for file in _wing(placed.king))
+        attacking_pawn = bool(square_mask & (king_wing | _CENTRAL_FILES))
+        distant_pawn = piece == chess.PAWN and not attacking_pawn
+        offers = tactical_acceptances(board, move, after)
+        concession = 0.0
+        answered = after
+        actual_reply = reply is not None and after.is_legal(reply)
+        if actual_reply:
+            answer_piece = after.piece_type_at(reply.from_square)
+            answered = after.copy(stack=False)
+            answered.push(reply)
+            threatened_piece = not distant_pawn and chess.BB_SQUARES[reply.from_square] & (attacks & ~old_attacks)
+            shield = (answer_piece == chess.PAWN and chess.square_file(reply.from_square) in _wing(placed.king)
+                      and chess.square_rank(reply.from_square) >= 5)
+            retreats = answer_piece in _MINORS + (chess.ROOK, chess.QUEEN) and (
+                chess.square_rank(reply.to_square) > chess.square_rank(reply.from_square)) and threatened_piece
+            if after.is_check() or placed.contacts > before.contacts or threatened_piece:
+                concession = float(answer_piece == chess.KING or shield or bool(retreats))
+
+        def distance(square):
+            return (abs(chess.square_file(square) - chess.square_file(before.king))
+                    + abs(chess.square_rank(square) - chess.square_rank(before.king)))
+
+        storm, lever = _pawn_features(board, after, move, before, placed, attacks) if piece == chess.PAWN else (0.0, 0.0)
+        new_outposts = (attacks & ~old_attacks) | (square_mask if piece in _MINORS + (chess.ROOK,) else 0)
+        outposts = min(3, len(tuple(_outposts(after, new_outposts))))
+        mobility_gain = (attacks & ~after.occupied_co[chess.WHITE]).bit_count() - (
+            old_attacks & ~board.occupied_co[chess.WHITE]).bit_count()
+        from_home = chess.square_rank(move.from_square) == 0
+        under_pawn_attack = bool(board.attackers_mask(chess.BLACK, move.from_square) & board.pawns)
+        attack_targets = placed.near | placed.outer | king_wing & after.pieces_mask(chess.PAWN, chess.BLACK)
+        opens_attack = bool(attacks & ~old_attacks & attack_targets)
+        activation = float(piece in _MINORS and (
+            from_home and (mobility_gain >= 2 or outposts > 0 or bool(attacks & placed.near))
+            or under_pawn_attack and opens_attack and mobility_gain >= 2
+        ))
+        activation += float(piece == chess.ROOK and (bool(square_mask & placed.files)
+                            or chess.square_file(move.to_square) in (3, 4) and mobility_gain > 0))
+        activation += float(_connected_rooks(after) and not _connected_rooks(board))
+
+        defender_targets = 0 if distant_pawn else attacks & ~old_attacks & _piece_squares(after, chess.BLACK)
+        hunted = sum(bool(_attacks(after, square, chess.BLACK) & (placed.near | _CENTER)
+                          or chess.BB_SQUARES[square] & (placed.near | placed.outer | _CENTER))
+                     for square in chess.scan_forward(defender_targets))
+        replies = tuple(after.legal_moves) if after.is_check() else ()
+        pawn_parry = any(after.piece_type_at(r.from_square) == chess.PAWN and not after.is_capture(r)
+                         and chess.BB_PAWN_ATTACKS[chess.BLACK][r.to_square] & square_mask
+                         for r in ((reply,) if actual_reply else replies))
+        narrow = float(bool(replies) and len(replies) <= 3 and (not pawn_parry or bool(offers)))
+        recapture = reply if actual_reply and reply.to_square == move.to_square and after.is_capture(reply) else None
+        if not actual_reply and taken and piece in _MINORS + (chess.ROOK, chess.QUEEN):
+            recapture = next(after.generate_legal_captures(to_mask=square_mask), None)
+        queen_reply = (actual_reply and after.piece_type_at(reply.from_square) == chess.QUEEN
+                       and after.piece_type_at(reply.to_square) == chess.QUEEN
+                       and any(answered.generate_legal_captures(to_mask=chess.BB_SQUARES[reply.to_square])))
+        queen_trade = (bool(board.pieces(chess.QUEEN, chess.WHITE) and board.pieces(chess.QUEEN, chess.BLACK))
+                       and (piece == taken == chess.QUEEN and recapture is not None or
+                            queen_reply or
+                            not answered.pieces(chess.QUEEN, chess.WHITE) and not answered.pieces(chess.QUEEN, chess.BLACK)))
+        sterile = False
+        if recapture is not None and (piece in _MINORS and taken in _MINORS or piece == taken == chess.ROOK):
+            if not after.is_check():
+                exchanged = answered
+                if not actual_reply:
+                    exchanged = after.copy(stack=False)
+                    exchanged.push(recapture)
+                settled = _shape(exchanged)
+                sterile = (settled.mobility <= before.mobility and settled.contacts <= before.contacts
+                           and not settled.files & ~before.files)
+        counterplay = 0.0
+        if anchor_cp < -50:
+            counterplay = float(after.is_check()) + float(bool(attacks & after.pieces_mask(chess.QUEEN, chess.BLACK)))
+            counterplay += float(placed.contacts > before.contacts or bool(attacks & ~old_attacks & chess.BB_RANK_8))
+            counterplay += .5 * bool(not queen_trade and answered.queens and
+                                     answered.pieces(chess.QUEEN, chess.WHITE) and answered.pieces(chess.QUEEN, chess.BLACK))
+
+        castle_lost = (board.clean_castling_rights() & board.occupied_co[chess.BLACK]
+                       & ~answered.clean_castling_rights()).bit_count()
+        if actual_reply and after.is_castling(reply):
+            castle_lost = 0
+        values = (
+            placed.contacts - before.contacts, placed.approach - before.approach,
+            distance(move.from_square) - distance(move.to_square) if piece != chess.KING and not distant_pawn else 0,
+            before.flights - placed.flights + castle_lost,
+            ((placed.files & ~before.files).bit_count() // 8
+             + int(piece in (chess.ROOK, chess.QUEEN) and bool(square_mask & placed.files & before.files))),
+            len(placed.batteries - before.batteries), storm, lever, outposts, activation,
+            placed.tension - before.tension, max(max(offers.values(), default=0), UNDERPROMOTION_COSTS.get(move.promotion, 0)) / 500,
+            _exchange_pressure(after, offers, before, placed), hunted, len(placed.pins - before.pins),
+            narrow, concession, -float(queen_trade and anchor_cp < 300 and not after.is_checkmate()),
+            -float(sterile), counterplay,
+        )
+        return dict(zip(FEATURE_NAMES, map(float, values), strict=True))
+
+
+def extract_features(board, move, reply=None, *, anchor_cp=0) -> dict[str, float]:
+    return FeatureExtractor(board).features(move, reply, anchor_cp=anchor_cp)
+
+
+
+============================================================================
+FILE: chess_analyzer/initiative_model.py (95 lines, 4831 B)
+============================================================================
+"""Pure-Python inference from the offline initiative weights."""
+
+from dataclasses import dataclass
+from functools import lru_cache
+import json
+import math
+from pathlib import Path
+
+from .initiative_features import FEATURE_NAMES, extract_features
+
+
+MODEL_PATH = Path(__file__).with_name("study_data") / "initiative_model.json"
+_SETUP = (1.1, .7, .14, .9, 1.6, 1.3, .9, 1.5, 1.2, 1.0, .34, .2, .8, .65, .9, .65, 1.0, 3.2, 2.8, 1.2)
+_STRIKE = (1.2, .25, .10, .8, .55, .4, .45, .6, .6, .25, .30, 2.6, 2.5, .8, 1.0, 1.55, .8, 2.8, 2.6, .9)
+_REASONS = (
+    "فشار سوارها روی خانه‌های اطراف شاه بیشتر می‌شود",
+    "سوارها برای حمله به شاه نزدیک‌تر می‌شوند",
+    "مهره به شاه حریف نزدیک‌تر می‌شود",
+    "فضای فرار یا امکان قلعهٔ شاه حریف محدود می‌شود",
+    "رخ یا وزیر در ستون باز یا نیمه‌باز نزدیک شاه فعال می‌شود",
+    "سوارهای سنگین و فیل از یک خط به سمت حریف فشار می‌آورند",
+    "پیشروی پیاده به سپر شاه حریف فشار می‌آورد",
+    "اهرم پیاده‌ای زمینهٔ گشودن خط حمله را فراهم می‌کند",
+    "سوار خانه‌ای را اشغال یا کنترل می‌کند که پیادهٔ حریف به‌راحتی آن را نمی‌راند",
+    "مهرهٔ کم‌تحرک فعال می‌شود یا رخ‌ها به هم وصل می‌شوند",
+    "درگیری میان مهره‌ها بیشتر می‌شود",
+    "حریف امکان گرفتن ماده را دارد و کسب جبران نیاز به محاسبه دارد",
+    "پیشنهاد کیفیت با فشار روی شاه یا پایگاه سوار همراه است",
+    "یکی از مدافعان اصلی شاه یا مرکز زیر فشار می‌رود",
+    "خط میخکوبی یا اشعهٔ ایکس روی شاه یا وزیر ایجاد می‌شود",
+    "کیش تعداد پاسخ‌های حریف را محدود می‌کند",
+    "پاسخ موتور شاه یا یکی از مدافعانش را جابه‌جا می‌کند",
+    "", "",
+    "تهدیدهای فعال شانس ضدحمله را حفظ می‌کنند",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _Weights:
+    mean: tuple
+    std: tuple
+    setup: tuple
+    strike: tuple
+
+
+def _vector(data, key):
+    values = tuple(float(value) for value in data[key])
+    if len(values) != len(FEATURE_NAMES) or not all(math.isfinite(value) for value in values):
+        raise ValueError(f"Invalid initiative model vector: {key}")
+    return values
+
+
+@lru_cache(maxsize=1)
+def _weights():
+    try:
+        with MODEL_PATH.open(encoding="utf-8") as file:
+            data = json.load(file)
+        if tuple(data["feature_names"]) != FEATURE_NAMES:
+            raise ValueError("Invalid initiative model features")
+        std = _vector(data, "std")
+        if min(std) <= 0:
+            raise ValueError("Invalid initiative model scales")
+        return _Weights(_vector(data, "mean"), std, _vector(data, "setup_weights"), _vector(data, "strike_weights"))
+    except (OSError, KeyError, TypeError, ValueError):
+        return _Weights((0.,) * len(FEATURE_NAMES), (1.,) * len(FEATURE_NAMES), _SETUP, _STRIKE)
+
+
+def initiative_scores(features, *, explain=False):
+    weights = _weights()
+    raw = tuple(features[name] for name in FEATURE_NAMES)
+    scaled = tuple((value - mean) / std for value, mean, std in zip(raw, weights.mean, weights.std, strict=True))
+    setup = sum(weight * value for weight, value in zip(weights.setup, scaled, strict=True))
+    strike = sum(weight * value for weight, value in zip(weights.strike, scaled, strict=True))
+    reason = ""
+    if explain:
+        contributions = []
+        for name, weight, value, std, text in zip(FEATURE_NAMES, weights.setup, raw, weights.std, _REASONS, strict=True):
+            if weight > 0 and value > 0 and text:
+                if name == "counterplay_when_behind" and value == .5:
+                    text = "با حفظ وزیرها امکان ضدحمله باقی می‌ماند"
+                contributions.append((weight * value / std, text))
+        reason = " و ".join(text for _, text in sorted(contributions, reverse=True)[:2])
+        if reason:
+            reason += "."
+    return setup, strike, reason
+
+
+def score_setup(board, move, reply=None, *, anchor_cp=0) -> tuple[float, str]:
+    setup, _, reason = initiative_scores(extract_features(board, move, reply, anchor_cp=anchor_cp), explain=True)
+    return setup, reason
+
+
+def score_strike(board, move, *, anchor_cp=0) -> float:
+    _, strike, _ = initiative_scores(extract_features(board, move, anchor_cp=anchor_cp))
+    return strike
+
+
+
+============================================================================
+FILE: chess_analyzer/lesson_moves.py (127 lines, 7125 B)
+============================================================================
+"""Nominate offline practice moves from observable features of the board."""
+
+from dataclasses import dataclass
+
+import chess
+
+from .practice import PIECE_VALUES, mate_in_two, passed_pawn
+
+
+_CENTER = chess.BB_D4 | chess.BB_E4 | chess.BB_D5 | chess.BB_E5
+_PIECE_NAMES = {
+    chess.PAWN: "پیاده", chess.KNIGHT: "اسب", chess.BISHOP: "فیل",
+    chess.ROOK: "رخ", chess.QUEEN: "وزیر", chess.KING: "شاه",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class LessonMove:
+    move: chess.Move
+    name: str
+    reason: str
+    complexity: int
+
+
+def _inspect(board: chess.Board, move: chess.Move) -> tuple[int, LessonMove] | None:
+    mover = board.turn
+    piece = board.piece_type_at(move.from_square)
+    captured = None
+    if board.is_capture(move):
+        captured = chess.PAWN if board.is_en_passant(move) else board.piece_type_at(move.to_square)
+    destination = chess.square_name(move.to_square)
+    after = board.copy(stack=False)
+    after.push(move)
+    current_piece = move.promotion or piece
+    gives_check = after.is_check()
+    defenses = after.legal_moves.count() if gives_check else 0
+
+    def lesson(priority: int, name: str, reason: str, complexity: int = 1) -> tuple[int, LessonMove]:
+        return priority, LessonMove(move, name, reason, complexity)
+
+    if gives_check:
+        if defenses == 0:
+            return lesson(100, "مات", f"با حرکت به {destination}، شاه حریف در کیش است و پاسخ قانونی ندارد.")
+        if defenses <= 2 and mate_in_two(board, move):
+            return lesson(94, "مات در دو", "بعد از این کیش، برای هر پاسخ قانونی یک ماتِ یک‌حرکتی وجود دارد.", 3)
+
+    can_be_taken = any(after.generate_legal_captures(to_mask=chess.BB_SQUARES[move.to_square]))
+    if can_be_taken and PIECE_VALUES.get(captured, 0) < PIECE_VALUES.get(current_piece, 0):
+        return None
+    if move.promotion:
+        return lesson(78, "ترفیع پیاده", f"پیاده روی {destination} به {_PIECE_NAMES[move.promotion]} تبدیل می‌شود.", 2)
+
+    attacks = after.attacks(move.to_square) & after.pin(mover, move.to_square)
+    if not can_be_taken and current_piece in (chess.PAWN, chess.KNIGHT, chess.BISHOP):
+        heavy = after.pieces(chess.ROOK, not mover) | after.pieces(chess.QUEEN, not mover)
+        targets = attacks & heavy
+        if targets and (len(targets) >= 2 or after.king(not mover) in attacks):
+            locations = " و ".join(chess.square_name(square) for square in targets)
+            if after.king(not mover) in attacks:
+                return lesson(88, "چنگال با کیش", f"با کیش، مهره هم‌زمان به مهرهٔ سنگین در {locations} حمله می‌کند.", 2)
+            return lesson(81, "حملهٔ دوگانه", f"از {destination} هم‌زمان به مهره‌های سنگین در {locations} حمله می‌کند.", 2)
+
+    if captured is not None and not can_be_taken and captured != chess.PAWN:
+        return lesson(70, "گرفتن مهره", f"{_PIECE_NAMES[captured]} روی {destination} گرفته می‌شود و بازپس‌گیری فوری وجود ندارد.")
+    if board.is_castling(move):
+        return lesson(68, "قلعه‌رفتن", f"شاه به {destination} می‌رود و رخ به سمت مرکز می‌آید.")
+    if gives_check and defenses <= 2 and not can_be_taken:
+        return lesson(62, "کیشِ محدودکننده", f"بعد از این کیش، حریف فقط {defenses} پاسخ قانونی دارد.", 2)
+
+    file = chess.square_file(move.to_square)
+    if (piece == chess.PAWN and board.fullmove_number > 8 and not can_be_taken
+            and passed_pawn(after, move.to_square, mover)):
+        return lesson(56, "پیادهٔ رونده", f"پیادهٔ آزاد تا {destination} پیش می‌رود و به ترفیع نزدیک‌تر می‌شود.", 2)
+
+    if board.fullmove_number <= 14:
+        back_rank = 0 if mover else 7
+        central_attacks = attacks & _CENTER
+        if piece in (chess.KNIGHT, chess.BISHOP) and chess.square_rank(move.from_square) == back_rank and central_attacks:
+            targets = " و ".join(chess.square_name(square) for square in central_attacks)
+            return lesson(54, "گسترش مهره", f"{_PIECE_NAMES[piece]} به {destination} می‌رود و {targets} را در مرکز کنترل می‌کند.")
+        if piece == chess.PAWN and chess.BB_SQUARES[move.to_square] & _CENTER:
+            return lesson(52, "گرفتنِ مرکز", f"پیاده روی {destination} یکی از خانه‌های مرکز را اشغال می‌کند.")
+        if piece == chess.PAWN and file in (2, 3, 4) and central_attacks:
+            targets = " و ".join(chess.square_name(square) for square in central_attacks)
+            return lesson(40, "فشار به مرکز", f"پیاده از {destination} خانهٔ {targets} در مرکز را کنترل می‌کند.")
+
+    if piece == chess.ROOK and file != chess.square_file(move.from_square):
+        pawns = after.pieces(chess.PAWN, chess.WHITE) | after.pieces(chess.PAWN, chess.BLACK)
+        if not pawns & chess.BB_FILES[file]:
+            return lesson(48, "رخ در ستون باز", f"رخ به {destination}، روی ستون باز {chess.FILE_NAMES[file]}، می‌رود.")
+    if captured == chess.PAWN and not can_be_taken:
+        return lesson(34, "گرفتن پیاده", f"یک پیاده گرفته می‌شود و مهره روی {destination} فوراً قابل گرفتن نیست.")
+    return None
+
+
+def inspect_lessons(board: chess.Board) -> tuple[LessonMove, ...]:
+    """Evaluate each legal move for board-level teaching patterns once."""
+    if board.outcome():
+        return ()
+    findings = (_inspect(board, move) for move in board.legal_moves)
+    ordered = sorted((item for item in findings if item is not None),
+                     key=lambda item: (-item[0], item[1].move.uci()))
+    return tuple(candidate for _, candidate in ordered)
+
+
+def lesson_moves(
+    board: chess.Board, excluded: set[chess.Move], limit: int = 3, *, include_basic: bool = False,
+    catalogue: tuple[LessonMove, ...] | None = None,
+) -> tuple[LessonMove, ...]:
+    """Return a small, diverse list for later engine verification."""
+    limit = min(4, limit)
+    if limit <= 0:
+        return ()
+    if catalogue is None:
+        catalogue = inspect_lessons(board)
+    candidates = [candidate for candidate in catalogue if candidate.move not in excluded]
+    preferred = {}
+    for candidate in candidates:
+        preferred.setdefault(candidate.name, candidate)
+    ordered = list(preferred.values())
+    if len(ordered) < limit:
+        ordered.extend(candidate for candidate in candidates if candidate != preferred[candidate.name])
+    if include_basic and not any(candidate.complexity == 1 for candidate in ordered[:limit]):
+        basic = next((candidate for candidate in ordered[limit:] if candidate.complexity == 1), None)
+        if basic:
+            ordered[limit - 1] = basic
+    return tuple(ordered[:limit])
+
+
+
+============================================================================
+FILE: chess_analyzer/mixed.py (114 lines, 5228 B)
+============================================================================
+"""Nominate moves independently and compare them in one Stockfish search."""
+
+from dataclasses import dataclass, replace
+
+import chess
+
+from .coach import Candidate, MIN_REVIEW_DEPTH, MoveReview, review_played_move
+from .lesson_moves import inspect_lessons, lesson_moves
+from .training import opening_lessons
+
+
+@dataclass(frozen=True, slots=True)
+class MoveSource:
+    kind: str
+    label: str
+    detail: str
+
+
+ENGINE_SOURCE = MoveSource("engine", "استاک‌فیش", "این گزینه از تحلیل Stockfish به دست آمد.")
+
+
+@dataclass(frozen=True, slots=True)
+class LocalCandidate:
+    move: chess.Move
+    sources: tuple[MoveSource, ...]
+    review: MoveReview | None = None
+    control: Candidate | None = None
+
+    @property
+    def historical(self) -> bool:
+        return any(source.kind == "archive" for source in self.sources)
+
+
+def from_archive(records) -> tuple[LocalCandidate, ...]:
+    candidates = []
+    for record in records:
+        titles = [f"{source.player} · {source.title}" for source in record.sources[:2]]
+        if record.count > len(titles):
+            titles.append(f"{record.count - len(titles)} بازی دیگر")
+        source = MoveSource("archive", "آرشیو بازی‌ها", "؛ ".join(titles))
+        candidates.append(LocalCandidate(record.move, (source,)))
+    return tuple(candidates)
+
+
+def _compared_moves(board, lines, controls, challengers):
+    by_move = {line.move: line for line in lines}
+    reference = by_move.get(controls[0])
+    if not reference or reference.depth < MIN_REVIEW_DEPTH:
+        return {}
+    peers = {line.move: line for line in lines
+             if line.depth >= MIN_REVIEW_DEPTH and abs(line.depth - reference.depth) <= 1}
+    anchor = max((peers[move] for move in controls if move in peers), key=lambda line: line.score.pov(board.turn))
+    return {move: (review_played_move(board, anchor, line), anchor) for move, line in peers.items()
+            if move in challengers and abs(line.depth - anchor.depth) <= 1}
+
+
+def compared_tactics(board, baseline, confirmed) -> tuple[LocalCandidate, ...]:
+    """Reuse the tactical search for new alternatives rated alongside a broad-search leader."""
+    if not baseline or not confirmed:
+        return ()
+    outside = {line.move for line in confirmed} - {line.move for line in baseline}
+    controls = tuple(line.move for line in baseline[:2])
+    results = _compared_moves(board, confirmed, controls, outside)
+    return tuple(LocalCandidate(move, (ENGINE_SOURCE,), review, anchor) for move, (review, anchor) in results.items())
+
+
+def compare_local(engine, board, baseline, archive, cancelled, *, on_progress=None) -> tuple[LocalCandidate, ...]:
+    """Search local nominations alongside the top regular lines as controls."""
+    if not baseline:
+        return archive
+    engine_moves = {line.move for line in baseline}
+    nominated = {candidate.move: candidate for candidate in archive if board.is_legal(candidate.move)}
+    book_moves = []
+
+    for opening in opening_lessons(board):
+        source = MoveSource("lesson", opening.name, opening.reason)
+        if opening.move in nominated:
+            entry = nominated[opening.move]
+            nominated[opening.move] = replace(entry, sources=(*entry.sources, source))
+        else:
+            nominated[opening.move] = LocalCandidate(opening.move, (source,))
+        book_moves.append(opening.move)
+    challenges = [move for move in dict.fromkeys((*book_moves, *nominated)) if move not in engine_moves]
+
+    lessons = inspect_lessons(board)
+    for lesson in lesson_moves(board, set(), limit=4, catalogue=lessons):
+        if lesson.move in engine_moves:
+            source = MoveSource("lesson", lesson.name, lesson.reason)
+            entry = nominated.get(lesson.move)
+            if entry:
+                nominated[lesson.move] = replace(entry, sources=(*entry.sources, source))
+            else:
+                nominated[lesson.move] = LocalCandidate(lesson.move, (source,))
+
+    # Keep room to verify an instructional option when the archive fills the first batch.
+    slots = max(1, 3 - len(challenges))
+    for lesson in lesson_moves(board, engine_moves | nominated.keys(), limit=slots, include_basic=True, catalogue=lessons):
+        source = MoveSource("lesson", lesson.name, lesson.reason)
+        nominated[lesson.move] = LocalCandidate(lesson.move, (source,))
+        challenges.append(lesson.move)
+
+    controls = tuple(line.move for line in baseline[:2])
+    # Include every off-list archive move while keeping each MultiPV search small.
+    for start in range(0, len(challenges), 3):
+        batch = challenges[start:start + 3]
+        roots = (*controls, *batch)
+        comparison = engine.analyse(board, depth=16, multipv=len(roots), root_moves=roots,
+                                    time_limit=1.7, cancel_event=cancelled)
+        compared = _compared_moves(board, comparison, controls, set(batch))
+        for move, (review, anchor) in compared.items():
+            nominated[move] = replace(nominated[move], review=review, control=anchor)
+        if on_progress and compared and start + len(batch) < len(challenges):
+            on_progress(tuple(nominated.values()))
+    return tuple(nominated.values())
+
+
+
+============================================================================
+FILE: chess_analyzer/move_database.py (77 lines, 3015 B)
+============================================================================
+"""Exact-position lookup for a small offline catalogue of played games."""
+
+from dataclasses import dataclass
+from pathlib import Path
+
+import chess
+import chess.pgn
+
+
+@dataclass(frozen=True, slots=True)
+class GameSource:
+    title: str
+    url: str
+    group: str
+    player: str
+
+
+@dataclass(frozen=True, slots=True)
+class HistoricalMove:
+    move: chess.Move
+    sources: tuple[GameSource, ...]
+
+    @property
+    def count(self) -> int:
+        """The number of catalogued games in which this move occurred."""
+        return len(self.sources)
+
+
+class MoveDatabase:
+    """Index played moves by piece placement, turn, castling, and en passant."""
+
+    def __init__(self, path: Path | None = None) -> None:
+        catalogue = path if path is not None else Path(__file__).with_name("study_data") / "historical_games.pgn"
+        self._positions: dict[str, tuple[HistoricalMove, ...]] = {}
+        self.game_count = 0
+        if catalogue.is_file():
+            self._positions = self._index(catalogue)
+
+    @property
+    def position_count(self) -> int:
+        return len(self._positions)
+
+    def lookup(self, board: chess.Board) -> tuple[HistoricalMove, ...]:
+        if board.chess960:
+            return ()
+        return self._positions.get(board.epd(en_passant="legal"), ())
+
+    def _index(self, catalogue: Path) -> dict[str, tuple[HistoricalMove, ...]]:
+        entries: dict[str, dict[chess.Move, list[GameSource]]] = {}
+        with catalogue.open(encoding="utf-8-sig") as games:
+            while (game := chess.pgn.read_game(games)) is not None:
+                board = game.board()
+                if game.errors or type(board) is not chess.Board or board.chess960 or not board.is_valid():
+                    raise ValueError(f"Invalid historical game in {catalogue.name}: {game.headers['Event']}")
+                self.game_count += 1
+                title = game.headers.get("Title", f"{game.headers['White']} – {game.headers['Black']}")
+                url = game.headers.get("Link", "")
+                group = game.headers.get("Group", "historical")
+                sources = {
+                    chess.WHITE: GameSource(title, url, group, game.headers["White"]),
+                    chess.BLACK: GameSource(title, url, group, game.headers["Black"]),
+                }
+                seen: set[tuple[str, chess.Move]] = set()
+                for move in game.mainline_moves():
+                    position = board.epd(en_passant="legal")
+                    key = position, move
+                    if key not in seen:
+                        entries.setdefault(position, {}).setdefault(move, []).append(sources[board.turn])
+                        seen.add(key)
+                    board.push(move)
+        return {
+            position: tuple(sorted(
+                (HistoricalMove(move, tuple(sources)) for move, sources in moves.items()),
+                key=lambda entry: (-entry.count, entry.move.uci()),
+            ))
+            for position, moves in entries.items()
+        }
+
+
+
+============================================================================
+FILE: chess_analyzer/openai_settings.py (88 lines, 2929 B)
+============================================================================
+"""Read an environment key or store it with Windows user protection."""
+
+from contextlib import suppress
+import ctypes
+import os
+from pathlib import Path
+import tempfile
+
+
+DEFAULT_MODEL = "gpt-6.1-terra"
+
+
+class _Blob(ctypes.Structure):
+    _fields_ = (("cbData", ctypes.c_uint32), ("pbData", ctypes.POINTER(ctypes.c_ubyte)))
+
+
+def _windows_key_path():
+    root = os.environ.get("LOCALAPPDATA")
+    if os.name == "nt" and root:
+        return Path(root) / "Stockfish Studio" / "openai-key.bin"
+    return None
+
+
+def _user_protection(data, *, encrypt):
+    source = (ctypes.c_ubyte * len(data)).from_buffer_copy(data)
+    plain = _Blob(len(data), source)
+    result = _Blob()
+    crypt = ctypes.WinDLL("crypt32", use_last_error=True)
+    release = ctypes.WinDLL("kernel32").LocalFree
+    release.argtypes = (ctypes.c_void_p,)
+    release.restype = ctypes.c_void_p
+    transform = crypt.CryptProtectData if encrypt else crypt.CryptUnprotectData
+    transform.argtypes = (ctypes.POINTER(_Blob), ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                          ctypes.c_void_p, ctypes.c_uint32, ctypes.POINTER(_Blob))
+    transform.restype = ctypes.c_int
+    # Current-user protection and no credential dialog during phone-only startup.
+    if not transform(ctypes.byref(plain), None, None, None, None, 1, ctypes.byref(result)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        return ctypes.string_at(result.pbData, result.cbData)
+    finally:
+        release(result.pbData)
+
+
+def normalize_api_key(value):
+    key = value.strip()
+    if key and (len(key) > 512 or not key.isascii() or any(not 33 <= ord(c) <= 126 for c in key)):
+        raise ValueError("کلید API معتبر نیست.")
+    return key
+
+
+def load_api_key():
+    with suppress(ValueError):
+        key = normalize_api_key(os.environ.get("OPENAI_API_KEY", ""))
+        if key:
+            return key
+    path = _windows_key_path()
+    if path:
+        with suppress(OSError, ValueError):
+            data = path.read_bytes()
+            if 0 < len(data) <= 8192:
+                return normalize_api_key(_user_protection(data, encrypt=False).decode("ascii"))
+    return ""
+
+
+def save_api_key(key):
+    """Return whether the key was stored for subsequent sessions."""
+    key = normalize_api_key(key)
+    path = _windows_key_path()
+    if path is None:
+        return False
+    if not key:
+        path.unlink(missing_ok=True)
+        return True
+    protected = _user_protection(key.encode("ascii"), encrypt=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as copy:
+        temporary = Path(copy.name)
+    try:
+        temporary.write_bytes(protected)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return True
+
+
+def model_name():
+    return os.environ.get("CHESS_OPENAI_MODEL", "").strip() or DEFAULT_MODEL
+
+
+
+============================================================================
+FILE: chess_analyzer/opening_mates.py (326 lines, 35447 B)
+============================================================================
+"""Replay quick mating patterns and prove short mates from the current board."""
+
+from dataclasses import dataclass
+from time import monotonic
+
+import chess
+
+from .engine import AnalysisInterrupted
+
+
+@dataclass(frozen=True, slots=True)
+class MateExample:
+    key: str
+    title: str
+    moves: tuple[chess.Move, ...]
+    notation: str
+    finish: int
+    explanation: str
+    source: str
+    setup: int
+    attacker: chess.Color
+    ends_in_mate: bool
+    group: str
+
+    @property
+    def outcome_label(self) -> str:
+        if self.ends_in_mate:
+            return f"مات در حرکت {self.finish}"
+        if self.group == "classic":
+            return f"دام گشایشی · حرکت {self.finish}"
+        return f"پایان ثبت در حرکت {self.finish}"
+
+
+@dataclass(frozen=True, slots=True)
+class MateExampleLine:
+    example: MateExample
+    moves: tuple[chess.Move, ...]
+    reply: str
+    finish: int
+
+
+_EXAMPLES = (
+    ("keres", "خفه‌مات کاروکان · کرس",
+     "e4 c6 Nc3 d5 Nf3 dxe4 Nxe4 Nd7 Qe2 Ngf6 Nd6#", 8,
+     "با …Ngf6، اسب سفید روی d6 مات می‌کند. وزیر e2 پیادهٔ e7 را میخکوب کرده. سیاه با …Ndf6 می‌تواند d7 را برای شاه باز کند.",
+     "https://chesszz.com/games/smothered.html"),
+    ("legal", "مات لگال · واگذاری وزیر",
+     "e4 e5 Nf3 d6 Bc4 Bg4 Nc3 g6 Nxe5 Bxd1 Bxf7+ Ke7 Nd5#", 8,
+     "پس از …g6، اسب می‌تواند از میخکوبی خارج شود. اگر سیاه با …Bxd1 وزیر را بگیرد، دو اسب و یک فیل مات می‌کنند. با …dxe5 خط فوریِ مات پیش نمی‌آید.",
+     "https://www.chessranger.com/learn/games/legals-mate"),
+    ("rossolimo", "خفه‌مات روسولیمو",
+     "e4 c5 Nf3 Nc6 Bb5 e6 O-O Nge7 Na3 a6 Nc4 axb5 Nd6#", 10,
+     "در این بازی، …axb5 فیل را می‌گیرد و به Nd6# می‌بازد. اسب با جهش به d6 مات می‌کند چون مهره‌های سیاه راه شاه را بسته‌اند.",
+     "https://lichess.org/okbWfkn7"),
+    ("philidor", "فیلیدور · کشاندن شاه به مرکز",
+     "e4 e5 Nf3 d6 Bc4 Bg4 d4 exd4 Bxf7+ Kxf7 Ng5+ Kg6 Qxg4 Kf6 Qe6#", 8,
+     "فیل برای کشاندن شاه به f7 واگذار می‌شود. در بازی ثبت‌شده، شاه پس از …Kg6 و …Kf6 در معرض Qe6# قرار گرفت.",
+     "https://lichess.org/IRisGD3T"),
+    ("haxo", "گامبی هاکسو · حمله به h7",
+     "e4 e5 d4 exd4 Nf3 Nc6 Bc4 Bc5 e5 Nge7 Qd3 O-O Ng5 d5 Qxh7#", 10,
+     "وزیر d3 و اسب g5 روی h7 فشار می‌آورند. در بازی ثبت‌شده، …d5 تهدید را متوقف نکرد و Qxh7# بازی را به پایان رساند.",
+     "https://lichess.org/MvmKtHhj"),
+    ("stafford", "گامبی استافورد · مات سیاه",
+     "e4 e5 Nf3 Nf6 Nxe5 Nc6 Nxc6 dxc6 d3 Bc5 Bg5 Nxe4 Bxd8 Bxf2+ Ke2 Bg4#", 11,
+     "سیاه با …Nxe4 وزیر را در معرض گرفتن می‌گذارد. سفید در نمونه Bxd8 زد و سیاه با دو فیل مات کرد. شاخه به گرفتن وزیر وابسته است.",
+     "https://lichess.org/DpTC7ldM"),
+    ("mason", "حملهٔ میسون · قربانی فیل در g6",
+     "f4 d5 d4 Nc6 e3 Bd7 Bd3 f6 Qh5+ g6 Bxg6+ hxg6 Qxg6#", 6,
+     "پیشروی …f6 قطر h5–e8 را باز می‌کند. پس از Qh5+ g6، سفید فیل را در g6 واگذار می‌کند و با Qxg6# مات می‌دهد.",
+     "https://lichess.org/FiHoR9GZ"),
+    ("vienna", "گشایش وین · مات روی d8",
+     "e4 e5 Nc3 c6 Nf3 d5 d3 dxe4 dxe4 Qf6 Bg5 Qg6 Qd8#", 10,
+     "فیل با Bg5 به وزیر حمله می‌کند و از خانهٔ d8 پشتیبانی می‌کند. عقب‌نشینی …Qg6 اجازه می‌دهد وزیر سفید از ستون باز d به d8 برسد و مات کند.",
+     "https://lichess.org/TBIIvmEH"),
+    ("owen", "دفاع اوون · مات فیل روی f7",
+     "e4 b6 Nc3 Bb7 Nf3 Nf6 Bc4 d6 e5 dxe5 Nxe5 Bxg2 Bxf7#", 10,
+     "اسب سفید پس از Nxe5 از خانهٔ f7 پشتیبانی می‌کند. سیاه در بازی …Bxg2 زد و سفید با Bxf7# مات کرد.",
+     "https://lichess.org/MhP3eM5p"),
+    ("cfile", "مات با رخ · نفوذ از ستون c",
+     "d4 Nf6 Bf4 c5 c3 Qb6 dxc5 Qxb2 Nd2 Qxc3 Nf3 Qxc5 Rc1 Qf5 Rxc8#", 12,
+     "سفید با Rc1 به وزیر روی c5 حمله می‌کند. پس از …Qf5 راه رخ در ستون c باز می‌شود و گرفتن فیل در c8 به مات در عرض هشتم می‌رسد.",
+     "https://lichess.org/PNnXpcID"),
+    ("blackburne", "دام بلکبرن–کوستیچ",
+     "e4 e5 Nf3 Nc6 Bc4 Nd4 Nxe5 Qg5 Nxf7 Qxg2 Rf1 Qxe4+ Be2 Nf3#", 7,
+     "وزیر با …Qg5 به اسب e5 و پیادهٔ g2 فشار می‌آورد. پس از Nxf7، وزیر وارد جناح شاه می‌شود و میخکوبی فیل e2 امکان …Nf3# را فراهم می‌کند.",
+     "https://lichess.org/Vq5HZVOY"),
+    ("englund", "گامبی انگلوند · مات روی c1",
+     "d4 e5 dxe5 Nc6 Nf3 Qe7 Bf4 Qb4+ Bd2 Qxb2 Bc3 Bb4 Qd3 Bxc3+ Qxc3 Qc1#", 11,
+     "سیاه با …Bb4 فیل c3 را به شاه میخکوب می‌کند. در ادامهٔ بازی، پس از تعویض در c3، وزیر از b2 به c1 می‌رسد و در عرض اول مات می‌کند.",
+     "https://lichess.org/SmxToguG"),
+    ('budapest-smothered', 'گامبی بوداپست · خفه\u200cمات کینینگر', 'd4 Nf6 c4 e5 dxe5 Ng4 Bf4 Nc6 Nf3 Bb4+ Nbd2 Qe7 a3 Ngxe5 axb4 Nd3#', 13, 'سیاه با …Ngxe5 فیل b4 را طعمه می\u200cگذارد. چون وزیر e7 پیادهٔ e2 را میخکوب کرده، گرفتن فیل با axb4 بلافاصله به خفه\u200cمات …Nd3# می\u200cرسد.', 'دام گشایشی'),
+    ('from-bg3', 'گامبی فروم · مات فیل در g3', 'f4 e5 fxe5 d6 exd6 Bxd6 Nf3 g5 h3 Bg3#', 7, 'ضعف قطر h4–e1 در گشایش برد به سیاه اجازه می\u200cدهد پس از …Bxd6 و …g5، با حرکت اشتباه h3 حریف را فوری با …Bg3# مات کند.', 'دام گشایشی'),
+    ('from-qxg3', 'گامبی فروم · قربانی وزیر روی g3', 'f4 e5 fxe5 d6 exd6 Bxd6 Nc3 Qh4+ g3 Qxg3+ hxg3 Bxg3#', 7, 'پس از 4.Nc3، کیش …Qh4+ و قربانی وزیر در g3 سپر پیاده\u200cای شاه سفید را از میان می\u200cبرد تا فیل در g3 مات بدهد.', 'دام گشایشی'),
+    ('halosar', 'دام هالوسار · قربانی وزیر در بلکمار–دیمر', 'd4 d5 e4 dxe4 Nc3 Nf6 f3 exf3 Qxf3 Qxd4 Be3 Qb4 O-O-O Bg4 Nb5 Bxf3 Nxc7#', 14, 'سفید با 8.Nb5 وزیر میخکوب\u200cشدهٔ خود را رها می\u200cکند. اگر سیاه با …Bxf3 وزیر را بگیرد، رخ d1 راه فرار را می\u200cبندد و Nxc7# مات می\u200cکند.', 'دام گشایشی'),
+    ('opera-mate', 'بازی اپرا (مورفی) · قربانی وزیر و مات d8', 'e4 e5 Nf3 d6 d4 Bg4 dxe5 Bxf3 Qxf3 dxe5 Bc4 Nf6 Qb3 Qe7 Nc3 c6 Bg5 b5 Nxb5 cxb5 Bxb5+ Nbd7 O-O-O Rd8 Rxd7 Rxd7 Rd1 Qe6 Bxd7+ Nxd7 Qb8+ Nxb8 Rd8#', 24, 'قربانی رخ در d7 و سپس قربانی وزیر در b8 ستون d را برای مات رخ در عرض هشتم کاملاً خالی می\u200cکند.', 'دام گشایشی'),
+    ('reti-caro', 'دام رتی در کاروکان · قربانی وزیر در d8', 'e4 c6 d4 d5 Nc3 dxe4 Nxe4 Nf6 Qd3 e5 dxe5 Qa5+ Bd2 Qxe5 O-O-O Nxe4 Qd8+ Kxd8 Bg5+ Kc7 Bd8#', 16, 'پس از گرفتن طمع\u200cکارانهٔ …Nxe4، سفید با Qd8+ وزیر را قربانی می\u200cدهد و با کیش دوگانهٔ Bg5+ و Bd8# مات می\u200cکند.', 'دام گشایشی'),
+    ('scholars', 'مات چوپانی · حملهٔ مستقیم به f7', 'e4 e5 Qh5 Nc6 Bc4 Nf6 Qxf7#', 4, 'وزیر h5 و فیل c4 هم\u200cزمان روی خانهٔ ضعیف f7 فشار می\u200cآورند؛ بی\u200cتوجهی سیاه با …Nf6 به مات فوری Qxf7# می\u200cانجامد.', 'دام گشایشی'),
+    ('fools', 'مات احمق · ضعف قطر e1–h4', 'f3 e5 g4 Qh4#', 3, 'پیشروی هم\u200cزمان پیاده\u200cهای f و g قطر شاه سفید را کاملاً بی\u200cدفاع می\u200cگذارد و وزیر سیاه در حرکت دوم مات می\u200cدهد.', 'دام گشایشی'),
+    ('dutch-qxh5', 'دام دفاع هلندی · قربانی وزیر در h5', 'd4 f5 Bg5 h6 Bh4 g5 Bg3 f4 e3 h5 Bd3 Rh6 Qxh5+ Rxh5 Bg6#', 10, 'وقتی سیاه برای شکار فیل g3 جناح شاه را باز می\u200cکند، 6.Bd3 و قربانی وزیر Qxh5+ رخ مدافع h6 را منحرف می\u200cکند تا Bg6# مات بدهد.', 'دام گشایشی'),
+    ('dutch-fools-mate', 'دام دفاع هلندی · مات سریع وزیر روی h5', 'd4 f5 Bg5 h6 Bh4 g5 e4 gxh4 Qh5#', 6, 'پس از تعقیب فیل با …h6 و …g5، سفید با 4.e4 قطر وزیر را باز می\u200cکند و پذیرش فیل با …gxh4 به مات فوری Qh5# می\u200cرسد.', 'دام گشایشی'),
+    ('caro-d4-smothered', 'کاروکان شاخهٔ اصلی · خفه\u200cمات d6', 'e4 c6 d4 d5 Nc3 dxe4 Nxe4 Nd7 Qe2 Ngf6 Nd6#', 8, 'وزیر روی e2 پیادهٔ e7 را میخکوب می\u200cکند؛ اگر سیاه با …Ngf6 اسب دیگر را گسترش دهد، Nd6# فوراً خفه\u200cمات می\u200cکند.', 'دام گشایشی'),
+    ('sicilian-nb5-smothered', 'سیسیلی · خفه\u200cمات اسب در d6', 'e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 e5 Nb5 Nge7 Nd6#', 8, 'حفرهٔ d6 پس از …e5 آسیب\u200cپذیر می\u200cشود؛ گسترش اشتباه …Nge7 راه فرار شاه را می\u200cبندد و Nd6# در حرکت ششم مات می\u200cدهد.', 'دام گشایشی'),
+    ('smith-morra-smothered', 'گامبی اسمیت–مورا · خفه\u200cمات d6', 'e4 c5 d4 cxd4 c3 dxc3 Nxc3 Nc6 Nf3 e6 Bc4 Nge7 Bg5 h6 Nb5 hxg5 Nd6#', 14, 'سفید فیل g5 را با 8.Nb5 رها می\u200cکند؛ پذیرش فیل با …hxg5 به خفه\u200cمات فوری Nd6# ختم می\u200cشود.', 'دام گشایشی'),
+    ('fishing-pole', 'دام چوب ماهی\u200cگیری · اسپانیایی', 'e4 e5 Nf3 Nc6 Bb5 Nf6 O-O Ng4 h3 h5 hxg4 hxg4 Ne1 Qh4 f3 g3 Rf2 Qh1#', 9, 'سیاه با …Ng4 و …h5 اسب را طعمه می\u200cگذارد تا پس از hxg4 ستون h را برای رخ و وزیر بگشاید و شبکهٔ مات بسازد.', 'دام گشایشی'),
+    ('siberian', 'دام سیبری · گامبی اسمیت–مورا', 'e4 c5 d4 cxd4 c3 dxc3 Nxc3 Nc6 Nf3 e6 Bc4 Qc7 O-O Nf6 Qe2 Ng4 h3 Nd4 Nxd4 Qh2#', 15, 'اسب سیاه روی g4 و وزیر c7 به h2 چشم دارند؛ حرکت …Nd4 مدافع اصلی (Nf3) را منحرف می\u200cکند تا …Qh2# مات دهد.', 'دام گشایشی'),
+    ('bodens-mate', 'مات بودن · قربانی وزیر و جفت فیل ضربدری', 'e4 e5 Nf3 d6 c3 f5 Bc4 Nf6 d4 fxe4 dxe5 exf3 exf6 Qxf6 gxf3 Nc6 f4 Bd7 Be3 O-O-O Nd2 Re8 Qf3 Bf5 O-O-O d5 Bxd5 Qxc3+ bxc3 Ba3#', 27, 'سیاه با …Qxc3+ وزیر را قربانی می\u200cدهد تا قطر a3–c1 باز شود و دو فیل در a3 و f5 شاه سفید را به شیوهٔ بودن مات کنند.', 'دام گشایشی'),
+)
+
+_MATERIAL_TRAPS = (
+    ('fried-liver', 'حملهٔ جگر سرخ · شکار وزیر سیاه', 'e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5 exd5 Nxd5 Nxf7 Kxf7 Qf3+ Kg8 Bxd5+ Qxd5 Qxd5+', 10, 'قربانی اسب در f7 شاه سیاه را بیرون می\u200cکشد. عقب\u200cنشینی اشتباه …Kg8 به سفید اجازه می\u200cدهد با Bxd5+ وزیر سیاه را شکار کند.', 'دام گشایشی'),
+    ('stafford-queen-trap', 'گامبی استافورد · شکار وزیر با Bxf2+', 'e4 e5 Nf3 Nf6 Nxe5 Nc6 Nxc6 dxc6 e5 Ne4 d3 Bc5 dxe4 Bxf2+ Ke2 Bg4+ Kxf2 Qxd1', 11, 'سیاه اسب e4 را رها می\u200cکند تا پس از dxe4 با …Bxf2+ و …Bg4+ وزیر سفید را روی d1 شکار کند.', 'دام گشایشی'),
+    ('french-advance-trap', 'دفاع فرانسوی پیشروی · دام Bb5+', 'e4 e6 d4 d5 e5 c5 c3 Nc6 Nf3 Qb6 Bd3 cxd4 cxd4 Nxd4 Nxd4 Qxd4 Bb5+', 12, 'پیادهٔ d4 مسموم است؛ اگر سیاه آن را با …Nxd4 و …Qxd4 بزند، کیش کشفی Bb5+ وزیر سیاه را می\u200cگیرد.', 'دام گشایشی'),
+    ('noahs-ark', 'دام کشتی نوح · به دام انداختن فیل در اسپانیایی', 'e4 e5 Nf3 Nc6 Bb5 a6 Ba4 d6 d4 b5 Bb3 Nxd4 Nxd4 exd4 Qxd4 c5 Qd5 Be6 Qc6+ Bd7 Qd5 c4', 15, 'پس از گرفتن پیاده با 8.Qxd4، پیشروی\u200cهای …c5 و …c4 فیل سفید را روی b3 کاملاً در محاصره می\u200cاندازند.', 'دام گشایشی'),
+    ('tarrasch-ruy', 'دام تاراش در اسپانیایی · میخکوبی ستون d', 'e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Nxe4 d4 b5 Bb3 d5 dxe5 Be6 c3 Be7 Re1 O-O Nd4 Qd7 Nxe6 fxe6 Rxe4', 22, 'پس از 11…Qd7، سفید با تعویض در e6 و سپس Rxe4 یک سوار کامل می\u200cبرد چون پیادهٔ d5 به وزیر میخکوب است.', 'دام گشایشی'),
+    ('mortimer', 'دام مورتیمر · چنگال وزیر در اسپانیایی', 'e4 e5 Nf3 Nc6 Bb5 Nf6 d3 Ne7 Nxe5 c6 Ba4 Qa5+ Nc3 Qxe5', 9, 'پیادهٔ e5 در حرکت پنجم مسموم است؛ …c6 و سپس …Qa5+ هم\u200cزمان به شاه و اسب e5 حمله کرده و سوار می\u200cبرد.', 'دام گشایشی'),
+    ('petrov-nc6', 'دفاع پتروف · کیش کشفی Nc6+', 'e4 e5 Nf3 Nf6 Nxe5 Nxe4 Qe2 Nf6 Nc6+', 6, 'کپی\u200cکاری سیاه با 3…Nxe4 پس از 4.Qe2 به دام می\u200cافتد؛ عقب\u200cنشینی …Nf6 با کیش کشفی Nc6+ وزیر سیاه را از دست می\u200cدهد.', 'دام گشایشی'),
+    ('elephant-qgd', 'دام فیل · گامبی وزیر ردشده', 'd4 d5 c4 e6 Nc3 Nf6 Bg5 Nbd7 cxd5 exd5 Nxd5 Nxd5 Bxd8 Bb4+ Qd2 Bxd2+ Kxd2 Kxd8', 11, 'سیاه با …Nxd5 میخکوبی را نادیده می\u200cگیرد؛ پس از Bxd8، کیش …Bb4+ وزیر را پس می\u200cگیرد و سیاه یک سوار جلو می\u200cافتد.', 'دام گشایشی'),
+    ('cambridge-springs', 'دام کمبریج اسپرینگز · شکار فیل g5', 'd4 d5 c4 e6 Nc3 Nf6 Bg5 Nbd7 e3 c6 Nf3 Qa5 Nd2 Bb4 Qc2 O-O Bd3 dxc4 Nxc4 Qxg5', 17, 'وزیر سیاه روی a5 با پیادهٔ d5 خطی پنهان به سوی فیل g5 دارد؛ …dxc4 هم به فیل d3 حمله می\u200cکند و هم فیل g5 را می\u200cگیرد.', 'دام گشایشی'),
+    ('tennison-icbm', 'دام تنیسون (ICBM) · شکار وزیر سیاه', 'Nf3 d5 e4 dxe4 Ng5 Nf6 d3 exd3 Bxd3 h6 Nxf7 Kxf7 Bg6+ Kxg6 Qxd8', 10, 'قربانی اسب در f7 و سپس کیش فیل در g6 شاه سیاه را از دفاع وزیر d8 جدا می\u200cکند و وزیر را می\u200cبرد.', 'دام گشایشی'),
+    ('vienna-rook-trap', 'گشایش وین · شکار رخ در a8', 'e4 e5 Nc3 Nf6 Bc4 Nxe4 Qh5 Nd6 Bb3 Nc6 Nb5 g6 Qf3 f5 Qd5 Qe7 Nxc7+ Kd8 Nxa8', 10, 'فشار هماهنگ وزیر و اسب روی c7 و f7 دفاع سیاه را می\u200cشکند و سفید با Nxc7+ رخ گوشه را تصاحب می\u200cکند.', 'دام گشایشی'),
+    ('scandinavian-bishop-trap', 'دفاع اسکاندیناوی · محاصرهٔ فیل g6', 'e4 d5 exd5 Qxd5 Nc3 Qa5 d4 c6 Nf3 Bg4 h3 Bh5 g4 Bg6 Ne5 e6 h4 Bb4 Bd2 Nd7 Nc4 Qc7 h5', 16, 'پس از عقب\u200cراندن فیل سیاه به g6، پیشروی h4 و h5 همراه با کنترل خانه\u200cهای فرار، فیل سیاه را به دام می\u200cاندازد.', 'دام گشایشی'),
+    ('qga-rook-trap', 'گامبی وزیر پذیرفته\u200cشده · شکار رخ روی قطر بلند', 'd4 d5 c4 dxc4 e3 b5 a4 c6 axb5 cxb5 Qf3', 8, 'اصرار سیاه بر نگه داشتن پیادهٔ c4 با …b5 و …c6 قطر h1–a8 را باز می\u200cکند تا 6.Qf3 رخ یا سوار ببرد.', 'دام گشایشی'),
+    ('sicilian-dragon-bb5', 'سیسیلی اژدها · دام کیش Bb5+', 'e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 g6 Be3 Ng4 Bb5+ Bd7 Qxg4', 12, 'حملهٔ زودهنگام …Ng4 به فیل e3 با کیش میانجی Bb5+ پاسخ داده می\u200cشود و سفید اسب بی\u200cدفاع g4 را می\u200cبرد.', 'دام گشایشی'),
+    ('sicilian-kan-bh6', 'سیسیلی · دام Bh6 پس از قلعه', 'e4 c5 Nf3 e6 d4 cxd4 Nxd4 Nf6 Nc3 Bb4 e5 Nd5 Qg4 O-O Bh6 g6 Bxf8', 12, 'وقتی سیاه زیر فشار Qg4 قلعه می\u200cرود، 8.Bh6 با تهدید مات در g7 سیاه را مجبور به …g6 کرده و رخ f8 را می\u200cبرد.', 'دام گشایشی'),
+    ('pirc-queen-trap', 'دفاع پیرک · شکار وزیر سیاه با Ne6', 'e4 d6 d4 Nf6 Nc3 Nbd7 Bc4 g6 Nf3 Bg7 Bxf7+ Kxf7 Ng5+ Ke8 Ne6', 10, 'ترکیب کلاسیک Bxf7+ و Ng5+ شاه سیاه را به e8 برمی\u200cگرداند تا اسب در e6 وزیر سیاه را کاملاً به دام بیندازد.', 'دام گشایشی'),
+    ('stafford-rook-trap', 'گامبی استافورد · شکار رخ h1', 'e4 e5 Nf3 Nf6 Nxe5 Nc6 Nxc6 dxc6 f3 Bc5 c3 Nxe4 fxe4 Qh4+ g3 Qxe4+ Be2 Qxh1', 11, 'سیاه با …Nxe4 پیادهٔ f3 را می\u200cشکند؛ پس از fxe4 کیش\u200cهای …Qh4+ و …Qxe4+ رخ سفید در h1 را می\u200cبرند.', 'دام گشایشی'),
+    ('two-knights-qf3', 'دفاع دو اسب · دام Qf3 روی قطر بلند', 'e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5 exd5 Na5 Bb5+ c6 dxc6 bxc6 Qf3 cxb5 Qxa8', 14, 'سفید با 8.Qf3 فیل b5 را طعمه می\u200cگذارد؛ اگر سیاه با …cxb5 فیل را بزند، رخ a8 را از دست می\u200cدهد.', 'دام گشایشی'),
+    ('fajarowicz-queen', 'گامبی فاجاروویچ · شکار وزیر سفید', 'd4 Nf6 c4 e5 dxe5 Ne4 a3 d6 exd6 Bxd6 g3 Nxf2 Kxf2 Bxg3+ hxg3 Qxd1', 11, 'قربانی دوتایی …Nxf2 و …Bxg3+ شاه سفید را از دفاع وزیر d1 منحرف می\u200cکند و وزیر سفید را شکار می\u200cکند.', 'دام گشایشی'),
+)
+
+
+_STUDIES = (
+    ('attack01', 'دامیانو · تعقیب شاه · شاخهٔ 01', 'e4 e5 Nf3 f6 Nxe5 fxe5 Qh5+ Ke7 Qxe5+ Kf7 Bc4+ d5 Bxd5+ Kg6 h4 h5 Bxb7 Bxb7 Qf5+ Kh6 d4+ g5 Qf7 Bb4+ c3 Bxc3+ bxc3 Bxe4 hxg5+ Qxg5 Rxh5#', 4, 'نمونهٔ طراحی\u200cشده از دامیانو · تعقیب شاه. این ادامه به پاسخ\u200cهای ثبت\u200cشده وابسته است و با Rxh5# تمام می\u200cشود.', 'Attacking-Studies.pgn'),
+    ('attack02', 'دامیانو · تعقیب شاه · شاخهٔ 02', 'e4 e5 Nf3 f6 Nxe5 fxe5 Qh5+ Ke7 Qxe5+ Kf7 Bc4+ d5 Bxd5+ Kg6 h4 h5 Bxb7 Bxb7 Qf5+ Kh6 d4+ Qg5 hxg5#', 4, 'نمونهٔ طراحی\u200cشده از دامیانو · تعقیب شاه. این ادامه به پاسخ\u200cهای ثبت\u200cشده وابسته است و با hxg5# تمام می\u200cشود.', 'Attacking-Studies.pgn'),
+    ('attack03', 'دامیانو · تعقیب شاه · شاخهٔ 03', 'e4 e5 Nf3 f6 Nxe5 fxe5 Qh5+ Ke7 Qxe5+ Kf7 Bc4+ d5 Bxd5+ Kg6 h4 h5 Bxb7 Bxb7 Qf5+ Kh6 d4+ g5 Qf7 Bg7 hxg5+ Kh7 g6#', 4, 'نمونهٔ طراحی\u200cشده از دامیانو · تعقیب شاه. این ادامه به پاسخ\u200cهای ثبت\u200cشده وابسته است و با g6# تمام می\u200cشود.', 'Attacking-Studies.pgn'),
+    ('attack04', 'دامیانو · تعقیب شاه · شاخهٔ 04', 'e4 e5 Nf3 f6 Nxe5 fxe5 Qh5+ Ke7 Qxe5+ Kf7 Bc4+ d5 Bxd5+ Kg6 h4 h5 Bxb7 Bxb7 Qf5+ Kh6 d4+ g5 Qf7 Bxe4 hxg5+ Qxg5 Rxh5#', 4, 'نمونهٔ طراحی\u200cشده از دامیانو · تعقیب شاه. این ادامه به پاسخ\u200cهای ثبت\u200cشده وابسته است و با Rxh5# تمام می\u200cشود.', 'Attacking-Studies.pgn'),
+    ('attack05', 'گامبی انگلوند · میخکوبی · شاخهٔ 05', 'd4 e5 dxe5 Nc6 Nf3 Qe7 Bf4 Qb4+ Bd2 Qxb2 Bc3 Bb4 Qd3 Bxc3+ Nfd2 Qc1#', 11, 'نمونهٔ طراحی\u200cشده از گامبی انگلوند · میخکوبی. این ادامه به پاسخ\u200cهای ثبت\u200cشده وابسته است و با Qc1# تمام می\u200cشود.', 'Attacking-Studies.pgn'),
+    ('attack06', 'گامبی انگلوند · میخکوبی · شاخهٔ 06', 'd4 e5 dxe5 Nc6 Nf3 Qe7 Bf4 Qb4+ Bd2 Qxb2 Bc3 Bb4 Qd3 Bxc3+ Qd2 Qc1#', 11, 'نمونهٔ طراحی\u200cشده از گامبی انگلوند · میخکوبی. این ادامه به پاسخ\u200cهای ثبت\u200cشده وابسته است و با Qc1# تمام می\u200cشود.', 'Attacking-Studies.pgn'),
+    ('attack07', 'گامبی انگلوند · میخکوبی · شاخهٔ 07', 'd4 e5 dxe5 Nc6 Nf3 Qe7 Bf4 Qb4+ Bd2 Qxb2 Bc3 Bb4 Qd3 Bxc3+ Nbd2 Qxa1#', 11, 'نمونهٔ طراحی\u200cشده از گامبی انگلوند · میخکوبی. این ادامه به پاسخ\u200cهای ثبت\u200cشده وابسته است و با Qxa1# تمام می\u200cشود.', 'Attacking-Studies.pgn'),
+    ('attack08', 'گامبی هاکسو · حمله به h7 · شاخهٔ 08', 'e4 e5 d4 exd4 Nf3 Nc6 Bc4 Bc5 e5 Nge7 Qd3 O-O Ng5 Re8 Qxh7+ Kf8 Qh8+ Ng8 Nh7+ Ke7 Bg5+ Nf6 Bxf6+ gxf6 Qxf6#', 12, 'نمونهٔ طراحی\u200cشده از گامبی هاکسو · حمله به h7. این ادامه به پاسخ\u200cهای ثبت\u200cشده وابسته است و با Qxf6# تمام می\u200cشود.', 'Attacking-Studies.pgn'),
+    ('attack09', 'گامبی هاکسو · حمله به h7 · شاخهٔ 09', 'e4 e5 d4 exd4 Nf3 Nc6 Bc4 Bc5 e5 Nge7 Qd3 O-O Ng5 h6 Qh7#', 12, 'نمونهٔ طراحی\u200cشده از گامبی هاکسو · حمله به h7. این ادامه به پاسخ\u200cهای ثبت\u200cشده وابسته است و با Qh7# تمام می\u200cشود.', 'Attacking-Studies.pgn'),
+    ('attack10', 'گامبی هاکسو · حمله به h7 · شاخهٔ 10', 'e4 e5 d4 exd4 Nf3 Nc6 Bc4 Bc5 e5 Nge7 Qd3 O-O Ng5 h5 Qh7#', 12, 'نمونهٔ طراحی\u200cشده از گامبی هاکسو · حمله به h7. این ادامه به پاسخ\u200cهای ثبت\u200cشده وابسته است و با Qh7# تمام می\u200cشود.', 'Attacking-Studies.pgn'),
+    ('attack11', 'گامبی هاکسو · حمله به h7 · شاخهٔ 11', 'e4 e5 d4 exd4 Nf3 Nc6 Bc4 Bc5 e5 Nge7 Qd3 O-O Ng5 a6 Qxh7#', 12, 'نمونهٔ طراحی\u200cشده از گامبی هاکسو · حمله به h7. این ادامه به پاسخ\u200cهای ثبت\u200cشده وابسته است و با Qxh7# تمام می\u200cشود.', 'Attacking-Studies.pgn'),
+    ("attack12", "آلبین · قربانی اسب و نفوذ رخ · شاخهٔ 12",
+     "d4 d5 c4 e5 dxe5 d4 e3 Bb4+ Bd2 dxe3 Bxb4 exf2+ Ke2 fxg1=N+ Ke1 Qh4+ Kd2 Nc6 Bc3 Bg4 Qc2 O-O-O+ Kc1 Nd4 Qxh7 Nb3+ axb3 Rd1+ Kc2 Qxh7+ Bd3 Qxd3#", 13,
+     "گرفتن پیاده با Qxh7، کیش Nb3+ را ممکن می‌کند. پس از axb3، رخ با Rd1+ مسیر شاه را محدود می‌کند و وزیر از h7 وارد شبکهٔ مات می‌شود.",
+     "Attacking-Studies.pgn"),
+    ('attack13', 'آلبین · گرفتن وزیر · شاخهٔ 13', 'd4 d5 c4 e5 dxe5 d4 e3 Bb4+ Bd2 dxe3 Bxb4 exf2+ Ke2 fxg1=N+ Rxg1 Bg4+ Ke1 Qxd1+ Kf2 Qd4+ Kg3 Qe3+ Kh4 g5+ Kxg4 Qf4+ Kh3 Qh4#', 13, 'نمونهٔ طراحی\u200cشده از آلبین · گرفتن وزیر. این ادامه به پاسخ\u200cهای ثبت\u200cشده وابسته است و با Qh4# تمام می\u200cشود.', 'Attacking-Studies.pgn'),
+    ('attack14', 'آلبین · گرفتن وزیر · شاخهٔ 14', 'd4 d5 c4 e5 dxe5 d4 e3 Bb4+ Bd2 dxe3 Bxb4 exf2+ Ke2 fxg1=N+ Rxg1 Bg4+ Ke1 Qxd1+ Kf2 Qd4+ Kg3 Nh6 h3 Qxe5+ Kf2 Qf4+ Ke1 Qe3+ Be2 Qxe2#', 13, 'نمونهٔ طراحی\u200cشده از آلبین · گرفتن وزیر. این ادامه به پاسخ\u200cهای ثبت\u200cشده وابسته است و با Qxe2# تمام می\u200cشود.', 'Attacking-Studies.pgn'),
+    ('attack15', 'آلبین · گرفتن وزیر · شاخهٔ 15', 'd4 d5 c4 e5 dxe5 d4 e3 Bb4+ Bd2 dxe3 Bxb4 exf2+ Ke2 fxg1=N+ Rxg1 Bg4+ Ke1 Qxd1+ Kf2 Qd4+ Kg3 h5 h3 Qxe5+ Kf2 Qf4+ Ke1 Qe3+ Be2 Qxe2#', 13, 'نمونهٔ طراحی\u200cشده از آلبین · گرفتن وزیر. این ادامه به پاسخ\u200cهای ثبت\u200cشده وابسته است و با Qxe2# تمام می\u200cشود.', 'Attacking-Studies.pgn'),
+    ('attack16', 'آلبین · گرفتن وزیر · شاخهٔ 16', 'd4 d5 c4 e5 dxe5 d4 e3 Bb4+ Bd2 dxe3 Bxb4 exf2+ Ke2 fxg1=N+ Rxg1 Bg4+ Ke1 Qxd1+ Kf2 Qd4+ Kg3 Qe3+ Kh4 h5 Be7 Nxe7 Bd3 g5#', 13, 'نمونهٔ طراحی\u200cشده از آلبین · گرفتن وزیر. این ادامه به پاسخ\u200cهای ثبت\u200cشده وابسته است و با g5# تمام می\u200cشود.', 'Attacking-Studies.pgn'),
+    ('attack17', 'دامیانو · بازکردن ستون رخ · شاخهٔ 17', 'e4 e5 Nf3 f6 Nxe5 fxe5 Qh5+ Ke7 Qxe5+ Kf7 Bc4+ d5 Bxd5+ Kg6 h4 h5 Bxb7 Bxb7 Qf5+ Kh6 d4+ g5 Qf7 Na6 hxg5+ Qxg5 Rxh5#', 4, 'نمونهٔ طراحی\u200cشده از دامیانو · بازکردن ستون رخ. این ادامه به پاسخ\u200cهای ثبت\u200cشده وابسته است و با Rxh5# تمام می\u200cشود.', 'Attacking-Studies.pgn'),
+    ('attack18', 'دامیانو · بازکردن ستون رخ · شاخهٔ 18', 'e4 e5 Nf3 f6 Nxe5 fxe5 Qh5+ Ke7 Qxe5+ Kf7 Bc4+ d5 Bxd5+ Kg6 h4 h5 Bxb7 Bxb7 Qf5+ Kh6 d4+ g5 Qf7 Nc6 hxg5+ Qxg5 Rxh5#', 4, 'نمونهٔ طراحی\u200cشده از دامیانو · بازکردن ستون رخ. این ادامه به پاسخ\u200cهای ثبت\u200cشده وابسته است و با Rxh5# تمام می\u200cشود.', 'Attacking-Studies.pgn'),
+    ('attack19', 'دامیانو · بازکردن ستون رخ · شاخهٔ 19', 'e4 e5 Nf3 f6 Nxe5 fxe5 Qh5+ Ke7 Qxe5+ Kf7 Bc4+ d5 Bxd5+ Kg6 h4 h5 Bxb7 Bxb7 Qf5+ Kh6 d4+ g5 Qf7 Nd7 hxg5+ Qxg5 Rxh5#', 4, 'نمونهٔ طراحی\u200cشده از دامیانو · بازکردن ستون رخ. این ادامه به پاسخ\u200cهای ثبت\u200cشده وابسته است و با Rxh5# تمام می\u200cشود.', 'Attacking-Studies.pgn'),
+    ('attack20', 'دامیانو · بازکردن ستون رخ · شاخهٔ 20', 'e4 e5 Nf3 f6 Nxe5 fxe5 Qh5+ Ke7 Qxe5+ Kf7 Bc4+ d5 Bxd5+ Kg6 h4 h5 Bxb7 Bxb7 Qf5+ Kh6 d4+ g5 Qf7 Bd5 hxg5+ Qxg5 Rxh5#', 4, 'نمونهٔ طراحی\u200cشده از دامیانو · بازکردن ستون رخ. این ادامه به پاسخ\u200cهای ثبت\u200cشده وابسته است و با Rxh5# تمام می\u200cشود.', 'Attacking-Studies.pgn'),
+)
+_REFERENCES = (
+    ("albin-supplied-1", "آلبین · ترفیع به اسب و ورود وزیر",
+     "d4 d5 c4 e5 dxe5 d4 e3 Bb4+ Bd2 dxe3 Bxb4 exf2+ Ke2 fxg1=N+ Ke1 Qh4+ g3 Qe4+", 7,
+     "کیش Bb4+ و گرفتن روی f2 شاه را از مرکز بیرون می‌آورند. ترفیع به اسب در g1 با کیش تمپو می‌گیرد. خط اصلی پس از Qe4+ پایان می‌یابد. شاخهٔ Kd2 با قلعهٔ بلندِ سیاه و Qxd1# در PGN آمده است.",
+     "خط ارسالی"),
+    ("albin-supplied-2", "آلبین · پیشنهاد اسب و گرفتن وزیر",
+     "d4 d5 c4 e5 dxe5 d4 e3 Bb4+ Bd2 dxe3 Bxb4 exf2+ Ke2 fxg1=N+ Rxg1 Bg4+ Ke1 Qxd1+ Kf2 Qd2+", 7,
+     "بعد از Rxg1، کیش Bg4+ هم فیل را توسعه می‌دهد و هم راه وزیر را در ستون d باز می‌کند. خط ارسالی تا Qd2+ ثبت شده است.",
+     "خط ارسالی"),
+    ("damiano-supplied", "دامیانو · قربانی اسب و مات رخ",
+     "e4 e5 Nf3 f6 Nxe5 fxe5 Qh5+ Ke7 Qxe5+ Kf7 Bc4+ d5 Bxd5+ Kg6 h4 h5 Bxb7 Bxb7 Qf5+ Kh6 d4+ g5 Qf7 Qe7 hxg5+ Qxg5 Rxh5#", 4,
+     "با پذیرش Nxe5، قطر وزیر به h5 باز می‌شود. سفید شاه را با کیش به جناح می‌کشاند و با باز کردن ستون h، رخ در h5 مات می‌دهد.",
+     "خط ارسالی"),
+)
+_REFERENCE_VARIATIONS = (
+    ("albin-supplied-1", "آلبین · قلعهٔ بلند با کیش",
+     "d4 d5 c4 e5 dxe5 d4 e3 Bb4+ Bd2 dxe3 Bxb4 exf2+ Ke2 fxg1=N+ Ke1 Qh4+ Kd2 Nc6 Bc3 Bg4 Qc2 O-O-O+ Kc1 Nd4 Bxd4 Qe1+ Qd1 Qxd1#", 16,
+     "پس از Kd2، سیاه رخ را با قلعهٔ بلند وارد حمله می‌کند. گرفتن اسب با Bxd4 راه Qe1+ و مات وزیر در d1 را باز می‌کند.",
+     "شاخهٔ خط ارسالی"),
+)
+_PARTIAL = frozenset(("albin-supplied-1", "albin-supplied-2"))
+
+
+def _build_examples():
+    examples, index = {}, {}
+    catalog = (("reference", _REFERENCES, True, False), ("study", _STUDIES, True, False),
+               ("classic", _EXAMPLES, True, False), ("classic", _MATERIAL_TRAPS, True, True),
+               ("reference", _REFERENCE_VARIATIONS, False, False))
+    for group, records, listed, material_trap in catalog:
+        for key, title, sequence, setup, explanation, source in records:
+            board = chess.Board()
+            san = sequence.split()
+            moves = tuple(board.push_san(token) for token in san)
+            ends_in_mate = board.is_checkmate()
+            expected_mate = False if material_trap else (not listed or key not in _PARTIAL)
+            if ends_in_mate != expected_mate or not 1 <= setup < len(moves):
+                raise ValueError(f"Invalid opening mate example: {key}")
+            finish = (len(moves) + 1) // 2
+            notation = "   ".join(f"{ply // 2 + 1}. {' '.join(san[ply:ply + 2])}" for ply in range(0, len(san), 2))
+            example = MateExample(key, title, moves, notation, finish, explanation, source,
+                                  setup, not board.turn, ends_in_mate, group)
+            if listed:
+                examples[key] = example
+            board = chess.Board()
+            for ply, move in enumerate(moves):
+                if ply >= setup:
+                    index.setdefault(board.epd(), []).append((example, ply))
+                board.push(move)
+    return examples, index
+
+
+ATTACK_EXAMPLES, _EXAMPLE_POSITIONS = _build_examples()
+MATE_EXAMPLES = {key: item for key, item in ATTACK_EXAMPLES.items() if item.ends_in_mate}
+
+
+def matching_examples(board):
+    if board.chess960 or not (matches := _EXAMPLE_POSITIONS.get(board.epd())) or board.is_game_over():
+        return ()
+    return tuple(dict.fromkeys(item.key for item, _ in matches))
+
+
+def _attack_positions(board):
+    if board.chess960 or not (matches := _EXAMPLE_POSITIONS.get(board.epd())) or board.is_game_over():
+        return ()
+    return tuple((example, ply) for example, ply in matches if example.attacker == board.turn)
+
+
+def attacking_examples(board: chess.Board) -> tuple[MateExampleLine, ...]:
+    """Find continuations from an exact position for the attacking side."""
+    choices = []
+    for example, ply in _attack_positions(board):
+        moves = example.moves[ply:]
+        position = board.copy()
+        reply = ""
+        for offset, move in enumerate(moves):
+            if position.is_game_over() or not position.is_legal(move):
+                break
+            if offset == 1:
+                reply = position.san(move)
+            position.push(move)
+        else:
+            choices.append(MateExampleLine(example, moves, reply, board.fullmove_number + len(moves) // 2))
+    return tuple(sorted(choices, key=lambda line: (not line.example.ends_in_mate, len(line.moves))))
+
+
+def mating_examples(board: chess.Board, *, lines=None) -> tuple[MateExampleLine, ...]:
+    """Return the existing automatic overlays outside the guided styles."""
+    if lines is None:
+        lines = attacking_examples(board)
+    choices = (line for line in lines if line.example.ends_in_mate and line.example.group != "reference"
+               and len(line.moves) >= 3 and (line.finish <= 8 or line.example.group == "study"))
+    by_move = {}
+    for line in sorted(choices, key=lambda line: (line.example.group == "study", line.finish, line.example.key)):
+        by_move.setdefault(line.moves[0], line)
+    return tuple(by_move.values())
+
+
+def study_roots(board):
+    """Nominate the attacking side only, even when the recorded line ends in mate in one."""
+    return tuple(dict.fromkeys(example.moves[ply] for example, ply in _attack_positions(board)
+                               if example.group != "classic"))
+
+
+def guide_roots(board):
+    return tuple(dict.fromkeys(example.moves[ply] for example, ply in _attack_positions(board)))
+
+
+def mate_examples_for_phone():
+    return [{"id": item.key, "title": item.title, "moves": item.notation,
+             "finish": item.finish, "outcome": item.outcome_label, "group": item.group,
+             "reason": item.explanation} for item in ATTACK_EXAMPLES.values()]
+
+
+def short_opening_mates(board, engine_lines, cancelled):
+    """Prove checking lines ending by move 8. Every legal defense is covered."""
+    limit = min(3, 9 - board.fullmove_number)
+    if limit <= 0 or board.is_game_over():
+        return ()
+    position = board.copy()
+    check_roots = [move for move in position.legal_moves if position.gives_check(move)]
+    nominated = []
+    for line in engine_lines:
+        mate = line.score.pov(board.turn).mate()
+        if mate is not None and 0 < mate <= limit:
+            nominated.append(line.move)
+    roots = tuple(dict.fromkeys((*check_roots, *nominated)))
+    deadline = monotonic() + 0.065
+    remaining = 960
+
+    def line_after(move, distance):
+        nonlocal remaining
+        if cancelled.is_set():
+            raise AnalysisInterrupted
+        if remaining <= 0 or monotonic() >= deadline:
+            return None
+        remaining -= 1
+        position.push(move)
+        try:
+            if position.is_checkmate():
+                return (move,)
+            may_claim = position.halfmove_clock >= 99 or (
+                position.halfmove_clock >= 7 and len(position.move_stack) >= 7)
+            if distance == 1 or position.is_game_over(claim_draw=may_claim):
+                return None
+
+            longest = ()
+            for reply in tuple(position.legal_moves):
+                position.push(reply)
+                try:
+                    continuation = None
+                    if not position.is_game_over():
+                        continuation = next((found for check in tuple(position.legal_moves)
+                                             if position.gives_check(check)
+                                             and (found := line_after(check, distance - 1))), None)
+                finally:
+                    position.pop()
+                if continuation is None:
+                    return None
+                branch = (reply, *continuation)
+                if len(branch) > len(longest):
+                    longest = branch
+            return (move, *longest)
+        finally:
+            position.pop()
+
+    for distance in range(1, limit + 1):
+        proofs = tuple(proof for move in roots if (proof := line_after(move, distance)))
+        if proofs:
+            return proofs
+    return ()
+
+
+
+============================================================================
+FILE: chess_analyzer/pairing.py (149 lines, 5987 B)
+============================================================================
+"""Share the local mobile session from a nonmodal desktop window."""
+
+from collections.abc import Callable
+import tkinter as tk
+from tkinter import ttk
+
+import qrcode
+
+
+BACKGROUND = "#080808"
+SURFACE = "#1C1C1C"
+BORDER = "#353535"
+TEXT = "#F2F2F2"
+MUTED = "#B5B5B5"
+GREEN = "#BEE19B"
+RED = "#FFB2A1"
+FONT = "Segoe UI"
+MONO = "Consolas"
+
+
+class PairingDialog(tk.Toplevel):
+    """Display a URL and corresponding QR code for the active LAN session."""
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        urls: tuple[str, ...],
+        on_stop: Callable[[], None],
+        on_closed: Callable[[], None],
+        *, compact: bool = False,
+    ) -> None:
+        if not urls:
+            raise ValueError("At least one address is required for pairing.")
+
+        super().__init__(parent, bg=BACKGROUND)
+        self._on_stop = on_stop
+        self._on_closed = on_closed
+        self.withdraw()
+        self.title("اتصال گوشی — Stockfish Studio")
+        if compact:
+            if self.tk.call("tk", "windowingsystem") == "win32":
+                self.wm_attributes("-toolwindow", True)
+            self.protocol("WM_DELETE_WINDOW", self._stop_connection)
+        else:
+            self.transient(parent)
+        self.resizable(False, False)
+        self.bind("<Escape>", lambda _event: self._stop_connection() if compact else self.destroy())
+        self.bind("<Destroy>", self._notify_closed)
+
+        layout = tk.Frame(self, bg=BACKGROUND)
+        layout.pack(fill="both", expand=True, padx=22, pady=20)
+        tk.Label(layout, text="اتصال گوشی", bg=BACKGROUND, fg=TEXT, font=(FONT, 18, "bold"), anchor="e").pack(fill="x")
+        tk.Label(
+            layout, text="گوشی را به همان وای‌فای وصل کنید و کد را با دوربین اسکن کنید.",
+            bg=BACKGROUND, fg=MUTED, font=(FONT, 10), anchor="e", justify="right",
+        ).pack(fill="x", pady=(5, 16))
+
+        self._qr = tk.Canvas(layout, bg="white", borderwidth=0, highlightthickness=0)
+        self._qr.pack(pady=(0, 18))
+
+        tk.Label(
+            layout, text="آدرس مرورگر گوشی", bg=BACKGROUND, fg=TEXT,
+            font=(FONT, 10, "bold"), anchor="e",
+        ).pack(fill="x", pady=(0, 5))
+        if len(urls) > 1:
+            entry = ttk.Combobox(
+                layout, state="readonly", values=urls,
+                width=58, font=(MONO, 9), style="Elo.TCombobox",
+            )
+            entry.current(0)
+            entry.bind("<<ComboboxSelected>>", self._refresh_qr)
+        else:
+            entry = tk.Entry(
+                layout, readonlybackground=SURFACE,
+                fg=TEXT, selectbackground=GREEN, selectforeground=BACKGROUND, font=(MONO, 9),
+                width=58, relief="flat", highlightthickness=1, highlightbackground=BORDER,
+                highlightcolor=GREEN,
+            )
+            entry.insert(0, urls[0])
+            entry.configure(state="readonly")
+        self._url = entry
+        if not compact or len(urls) > 1:
+            entry.pack(fill="x", ipady=6)
+
+        actions = tk.Frame(layout, bg=BACKGROUND)
+        actions.pack(fill="x", pady=(14, 0))
+        self._copy_button = tk.Button(
+            actions, text="کپی آدرس", command=self._copy_link, width=10, cursor="hand2",
+            bg=GREEN, fg=BACKGROUND, activebackground="#D1EAAF", activeforeground=BACKGROUND,
+            relief="flat", bd=0, highlightthickness=0, padx=12, pady=7, font=(FONT, 10, "bold"),
+        )
+        if not compact:
+            self._copy_button.pack(side="right")
+        tk.Button(
+            actions, text="توقف میزبان" if compact else "قطع اتصال گوشی", command=self._stop_connection, cursor="hand2",
+            bg=SURFACE, fg=RED, activebackground=BORDER, activeforeground=TEXT,
+            relief="flat", bd=0, highlightthickness=0, padx=12, pady=7, font=(FONT, 10, "bold"),
+        ).pack(side="left")
+
+        self._refresh_qr()
+        self.update_idletasks()
+        if compact:
+            left = (self.winfo_screenwidth() - self.winfo_reqwidth()) // 2
+            top = (self.winfo_screenheight() - self.winfo_reqheight()) // 2
+        else:
+            left = parent.winfo_rootx() + (parent.winfo_width() - self.winfo_reqwidth()) // 2
+            top = parent.winfo_rooty() + (parent.winfo_height() - self.winfo_reqheight()) // 2
+        self.geometry(f"+{max(0, left)}+{max(0, top)}")
+        self.focus_pairing()
+
+    def destroy(self) -> None:
+        super().destroy()
+        # Widgets refer to their parents. Release the dialog's child
+        # references here so its interpreter is finalized on the UI thread.
+        self._qr = self._url = self._copy_button = None
+
+    def focus_pairing(self) -> None:
+        self.deiconify()
+        self.lift()
+        self.focus_set()
+
+    def _refresh_qr(self, _event: tk.Event | None = None) -> None:
+        code = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_M, border=4)
+        code.add_data(self._url.get())
+        code.make(fit=True)
+        matrix = code.get_matrix()
+        module_size = max(3, 232 // len(matrix))
+        size = len(matrix) * module_size
+        self._qr.configure(width=size, height=size)
+        self._qr.delete("all")
+        for row, modules in enumerate(matrix):
+            for column, dark in enumerate(modules):
+                if dark:
+                    x, y = column * module_size, row * module_size
+                    self._qr.create_rectangle(x, y, x + module_size, y + module_size, fill="black", width=0)
+        self._copy_button.configure(text="کپی آدرس")
+
+    def _copy_link(self) -> None:
+        self.clipboard_clear()
+        self.clipboard_append(self._url.get())
+        self._copy_button.configure(text="کپی شد")
+
+    def _stop_connection(self) -> None:
+        self.destroy()
+        self._on_stop()
+
+    def _notify_closed(self, event: tk.Event) -> None:
+        if event.widget is self:
+            self._on_closed()
+
+
+
+============================================================================
+FILE: chess_analyzer/practice.py (311 lines, 16009 B)
+============================================================================
+"""Chess concepts and the calculation needed to understand a sound move."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import IntEnum
+from typing import TYPE_CHECKING
+
+import chess
+
+if TYPE_CHECKING:
+    from .coach import Candidate
+
+
+PIECE_VALUES = {chess.PAWN: 100, chess.KNIGHT: 320, chess.BISHOP: 330, chess.ROOK: 500, chess.QUEEN: 900}
+CENTER = chess.SquareSet((chess.D4, chess.E4, chess.D5, chess.E5))
+
+
+def king_flights(board, color):
+    king = board.king(color)
+    if king is None:
+        return 0
+    position = board.copy(stack=False)
+    position.turn = color
+    if color != board.turn:
+        position.ep_square = None
+    return sum(chess.BB_SQUARES[move.to_square] for move in position.generate_legal_moves(
+        from_mask=chess.BB_SQUARES[king], to_mask=chess.BB_KING_ATTACKS[king]))
+
+
+class Skill(IntEnum):
+    BASIC = 0
+    FUNDAMENTALS = 1
+    PATTERNS = 2
+    CALCULATION = 3
+    ADVANCED = 4
+    EXPERT = 5
+
+
+@dataclass(frozen=True, slots=True)
+class MoveDemand:
+    theme: str
+    idea: str
+    skill: Skill
+    calculation_plies: int = 1
+    clear_idea: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class PracticeLevel:
+    skill: Skill
+    calculation_plies: int
+    clarity_weight: float
+
+    def fits(self, demand: MoveDemand) -> bool:
+        return demand.skill <= self.skill and demand.calculation_plies <= self.calculation_plies
+
+
+# Educational defaults for the existing rating bands. A ply here is a step
+# needed to see the point of a move, regardless of the display or search depth.
+_LEVELS = (
+    (700, PracticeLevel(Skill.BASIC, 2, 3.0)),
+    (1000, PracticeLevel(Skill.FUNDAMENTALS, 3, 2.6)),
+    (1400, PracticeLevel(Skill.PATTERNS, 5, 1.8)),
+    (1800, PracticeLevel(Skill.CALCULATION, 7, 1.1)),
+    (2200, PracticeLevel(Skill.ADVANCED, 9, 0.6)),
+)
+_EXPERT = PracticeLevel(Skill.EXPERT, 13, 0.25)
+
+
+def practice_level(elo: int) -> PracticeLevel:
+    return next((level for ceiling, level in _LEVELS if elo <= ceiling), _EXPERT)
+
+
+def material(board: chess.Board, color: chess.Color) -> int:
+    return sum(value * (len(board.pieces(piece, color)) - len(board.pieces(piece, not color)))
+               for piece, value in PIECE_VALUES.items())
+
+
+def passed_pawn(board: chess.Board, square: chess.Square, color: chess.Color) -> bool:
+    rank, file = chess.square_rank(square), chess.square_file(square)
+    return not any(
+        abs(chess.square_file(enemy) - file) <= 1
+        and (chess.square_rank(enemy) > rank if color else chess.square_rank(enemy) < rank)
+        for enemy in board.pieces(chess.PAWN, not color)
+    )
+
+
+def mate_in_two(board: chess.Board, move: chess.Move) -> bool:
+    position = board.copy(stack=False)
+    position.push(move)
+    if position.is_stalemate():
+        return False
+    for defense in position.legal_moves:
+        position.push(defense)
+        for finish in position.legal_moves:
+            if position.gives_check(finish):
+                position.push(finish)
+                mate = position.is_checkmate()
+                position.pop()
+                if mate:
+                    break
+        else:
+            return False
+        position.pop()
+    return True
+
+
+def discovered_check(board: chess.Board, move: chess.Move, after: chess.Board) -> bool:
+    return not board.is_castling(move) and bool(after.checkers().mask & ~chess.BB_SQUARES[move.to_square])
+
+
+def _capture_value(board: chess.Board, move: chess.Move) -> int:
+    if board.is_en_passant(move):
+        return PIECE_VALUES[chess.PAWN]
+    return PIECE_VALUES.get(board.piece_type_at(move.to_square), 0) if board.is_capture(move) else 0
+
+
+def _promotion_gain(move: chess.Move) -> int:
+    return PIECE_VALUES[move.promotion] - PIECE_VALUES[chess.PAWN] if move.promotion else 0
+
+
+def _exchange_gain(board: chess.Board, square: chess.Square, remaining: int = 4) -> int:
+    """Bound the material exposed to legal captures and recaptures on one square."""
+    best = 0
+    if remaining == 0:
+        return best
+    for take in board.generate_legal_captures(to_mask=chess.BB_SQUARES[square]):
+        gain = _capture_value(board, take) + _promotion_gain(take)
+        if gain <= best:
+            continue
+        board.push(take)
+        gain -= _exchange_gain(board, square, remaining - 1)
+        board.pop()
+        best = max(best, gain)
+    return best
+
+
+def sacrifice_acceptances(board: chess.Board, move: chess.Move, after: chess.Board, *,
+                          include_exchange: bool = False, include_partial: bool = False) -> dict[chess.Move, int]:
+    """Find real offers on the moved square or on a piece newly exposed by it."""
+    immediate_gain = _capture_value(board, move) + _promotion_gain(move)
+    targets = after.occupied_co[board.turn] & ~(after.pawns | after.kings)
+    acceptances = {}
+    for reply in tuple(after.generate_legal_captures(to_mask=targets)):
+        square = reply.to_square
+        if square != move.to_square and reply.from_square in board.attackers(after.turn, square):
+            continue
+        piece = after.piece_type_at(square)
+        exchange_offer = (include_exchange and piece == chess.ROOK
+                          and board.piece_type_at(move.to_square) in (chess.KNIGHT, chess.BISHOP)
+                          and board.is_capture(move))
+        minimum = 75 if exchange_offer or include_partial else 150
+        exposure = PIECE_VALUES[piece] - immediate_gain + _promotion_gain(reply)
+        if exposure < minimum:
+            continue
+        after.push(reply)
+        cost = exposure - _exchange_gain(after, square)
+        after.pop()
+        if cost >= minimum:
+            acceptances[reply] = cost
+    return acceptances
+
+
+def _fork_survives_defenses(board: chess.Board, source: chess.Square, targets: int) -> bool:
+    for reply in board.legal_moves:
+        board.push(reply)
+        can_take = any(board.generate_legal_captures(from_mask=chess.BB_SQUARES[source], to_mask=targets))
+        board.pop()
+        if not can_take:
+            return False
+    return True
+
+
+def _visible_plan(board, move, after, captured, exchange):
+    color = board.turn
+    piece = board.piece_type_at(move.from_square)
+    square = move.to_square
+    target = chess.square_name(square)
+
+    if board.is_castling(move):
+        return MoveDemand("قلعه‌رفتن", "قلعه‌رفتن شاه را ایمن‌تر می‌کند و رخ را وارد بازی می‌کند.", Skill.BASIC)
+    if move.promotion:
+        return MoveDemand("ترفیع به وزیر", f"پیاده در {target} به وزیر ترفیع می‌گیرد.", Skill.FUNDAMENTALS)
+    if board.is_check():
+        return MoveDemand("دفاع در برابر کیش", "اول شاه را از کیش خارج کن و پاسخ حریف را بررسی کن.", Skill.BASIC, 2)
+
+    attacks = after.attacks(square) & after.pin(color, square)
+    king = after.king(not color)
+    heavy = after.pieces(chess.ROOK, not color) | after.pieces(chess.QUEEN, not color)
+    targets = attacks & heavy
+    takes_piece = captured > PIECE_VALUES[chess.PAWN]
+    if not takes_piece and not exchange and targets and king is not None and king in attacks:
+        simple = piece in (chess.PAWN, chess.KNIGHT, chess.BISHOP) and _fork_survives_defenses(after, square, int(targets))
+        return MoveDemand("چنگال با کیش", "این حرکت هم‌زمان به شاه و مهرهٔ سنگین حریف حمله می‌کند.",
+                          Skill.FUNDAMENTALS if simple else Skill.PATTERNS, 3)
+    if not takes_piece and not exchange and len(targets) >= 2:
+        return MoveDemand("حملهٔ دوگانه", "مهرهٔ جابه‌جاشده به دو مهرهٔ سنگین حریف حمله می‌کند.", Skill.PATTERNS, 3)
+    if captured and not any(after.generate_legal_captures(to_mask=chess.BB_SQUARES[square])):
+        return MoveDemand("گرفتنِ آزاد", f"مهرهٔ حریف در {target} گرفته می‌شود و بازپس‌گیری فوری ندارد.", Skill.BASIC)
+    if captured and exchange <= captured and board.move_stack and board.peek().to_square == square:
+        return MoveDemand("بازپس‌گیری مهره", f"با بازپس‌گیری در {target}، تعویض ادامه پیدا می‌کند.", Skill.BASIC, 2)
+    if captured and exchange <= captured:
+        return MoveDemand("تعویض مهره", "حریف امکان بازپس‌گیری دارد و تعویض روی همین خانه قابل محاسبه است.",
+                          Skill.FUNDAMENTALS, 2)
+    if not exchange and piece != chess.KING and board.attackers(not color, move.from_square):
+        opponent = board.copy(stack=False)
+        opponent.push(chess.Move.null())
+        if _exchange_gain(opponent, move.from_square) >= 100:
+            return MoveDemand("نجات مهرهٔ زیر حمله", f"مهره از تهدید گرفتن خارج می‌شود و به {target} می‌رود.",
+                              Skill.FUNDAMENTALS, 2)
+
+    opening = board.fullmove_number <= 14 and chess.popcount(board.pawns & board.occupied_co[color]) >= 5
+    home_rank = 0 if color else 7
+    if opening and piece in (chess.KNIGHT, chess.BISHOP) and chess.square_rank(move.from_square) == home_rank:
+        if attacks & CENTER or chess.square_file(square) in range(2, 6):
+            return MoveDemand("گسترش مهره", f"مهرهٔ سبک به {target} می‌رود و زودتر وارد بازی می‌شود.", Skill.BASIC)
+    if opening and piece == chess.PAWN and square in CENTER:
+        return MoveDemand("اشغال مرکز", f"پیاده در {target} یکی از خانه‌های مرکز را می‌گیرد.", Skill.BASIC)
+    if opening and piece == chess.PAWN and not exchange and chess.square_file(square) in (2, 3, 4) and attacks & CENTER:
+        return MoveDemand("کنترل مرکز", f"پیاده از {target} یکی از خانه‌های مرکز را کنترل می‌کند.", Skill.BASIC)
+    if not exchange and piece in (chess.KNIGHT, chess.BISHOP):
+        previous = board.attacks(move.from_square) & board.pin(color, move.from_square)
+        if len(attacks & CENTER) > len(previous & CENTER):
+            return MoveDemand("فعال‌کردن مهرهٔ سبک", f"مهره از {target} خانه‌های بیشتری از مرکز را کنترل می‌کند.",
+                              Skill.FUNDAMENTALS)
+    if piece == chess.PAWN and passed_pawn(after, square, color):
+        return MoveDemand("پیشروی پیادهٔ رونده", f"پیاده در {target} به ترفیع نزدیک‌تر می‌شود.", Skill.FUNDAMENTALS, 3)
+    file = chess.square_file(square)
+    if piece == chess.ROOK and file != chess.square_file(move.from_square) and not after.pawns & chess.BB_FILES[file]:
+        return MoveDemand("رخ در ستون باز", f"رخ در ستون بازِ {chess.FILE_NAMES[file]} فعال می‌شود.", Skill.FUNDAMENTALS)
+    if piece == chess.KING and not (board.queens or board.rooks):
+        opposition_pawns = board.pieces(chess.PAWN, not color)
+        if opposition_pawns:
+            before = min(chess.square_distance(move.from_square, pawn) for pawn in opposition_pawns)
+            nearer = min(chess.square_distance(square, pawn) for pawn in opposition_pawns)
+            if nearer < before:
+                return MoveDemand("فعال‌کردن شاه در آخر بازی", f"شاه از {target} به پیاده‌های حریف نزدیک‌تر می‌شود.",
+                                  Skill.FUNDAMENTALS)
+    return None
+
+
+def _continuation(board, after, candidate):
+    """Find material effects in the supplied line, using the same window at all levels."""
+    mover = board.turn
+    baseline = material(board, mover)
+    position = after.copy(stack=False)
+    balances = [material(position, mover) - baseline]
+    forcing = [board.is_capture(candidate.move) or after.is_check()]
+    continuation = candidate.pv[1:11] if candidate.pv[:1] == (candidate.move,) else ()
+    for reply in continuation:
+        if not position.is_legal(reply):
+            break
+        capture = position.is_capture(reply)
+        position.push(reply)
+        forcing.append(capture or position.is_check())
+        balances.append(material(position, mover) - baseline)
+    # Require a reply after the first gain before treating it as durable.
+    payoff = next((index + 1 for index in range(0, len(balances) - 1, 2)
+                   if min(balances[index:]) >= 150), 0)
+    return payoff, forcing
+
+
+def move_demand(board: chess.Board, candidate: Candidate, *, sacrifice: int = 0) -> MoveDemand:
+    move = candidate.move
+    after = board.copy(stack=False)
+    after.push(move)
+    if after.is_checkmate():
+        return MoveDemand("مات در یک", "این حرکت روی خود صفحه مات می‌کند.", Skill.BASIC)
+    if board.legal_moves.count() == 1:
+        return MoveDemand("پاسخ اجباری", "این تنها پاسخ قانونی است.", Skill.BASIC)
+    if move.promotion and move.promotion != chess.QUEEN:
+        return MoveDemand("ترفیع به مهره‌ای غیر از وزیر", "کارکرد مهرهٔ ترفیع‌یافته را در ادامهٔ خط بررسی کن.",
+                          Skill.ADVANCED, 3)
+
+    captured = _capture_value(board, move)
+    exchange = _exchange_gain(after, move.to_square)
+    commitment = max(sacrifice, exchange - captured - _promotion_gain(move))
+    payoff, forcing = _continuation(board, after, candidate)
+    mate = candidate.score.pov(board.turn).mate()
+    replies = after.legal_moves.count() if after.is_check() else 0
+    if commitment >= 150:
+        steps = max(3, min(13, 2 * mate - 1)) if mate and mate > 0 else max(5, payoff or 7)
+        skill = Skill.CALCULATION if replies == 1 and steps <= 5 else Skill.ADVANCED
+        if steps > 9:
+            skill = Skill.EXPERT
+        return MoveDemand("قربانی یا تعهد مادی",
+                          "برای انتخاب این خط باید جبرانِ مادهٔ واگذارشده را پس از پاسخ حریف حساب کرد.",
+                          skill, steps)
+    if commitment >= 100:
+        return MoveDemand("واگذاری پیاده", "اگر حریف پیاده را بگیرد، جبران این حرکت در ادامه روشن می‌شود.",
+                          Skill.PATTERNS, max(3, payoff))
+    if mate == 2 and mate_in_two(board, move):
+        return MoveDemand("مات در دو", "پس از هر پاسخ قانونی حریف، ماتِ یک‌حرکتی پیدا می‌شود.",
+                          Skill.FUNDAMENTALS if replies == 1 else Skill.PATTERNS, 3)
+
+    plan = _visible_plan(board, move, after, captured, exchange)
+    if mate and mate > 2 and (plan is None or (replies and plan.calculation_plies > 1)):
+        return MoveDemand("شبکهٔ مات", "مات به چند پاسخ و ادامهٔ دقیق وابسته است.",
+                          Skill.CALCULATION if mate <= 4 else Skill.ADVANCED if mate <= 5 else Skill.EXPERT,
+                          min(13, 2 * mate - 1))
+    if payoff >= 5 and (plan is None or sum(forcing[:payoff]) >= 3):
+        return MoveDemand("تاکتیک چندمرحله‌ای", "سود مادی از چند کیش یا تعویض در ادامه به دست می‌آید.",
+                          Skill.CALCULATION if payoff <= 7 else Skill.ADVANCED, payoff)
+    if plan:
+        return plan
+    if discovered_check(board, move, after):
+        return MoveDemand("کیش کشفی", "مهره با کناررفتن، مسیر کیش مهرهٔ دیگری را باز می‌کند.",
+                          Skill.PATTERNS, 3)
+    return MoveDemand("درک طرح موقعیت", "برای درک ایده، فعالیت مهره‌ها و پاسخ حریف را در ادامه بررسی کن.",
+                      Skill.PATTERNS, 3, clear_idea=False)
+
+
+
+============================================================================
+FILE: chess_analyzer/sacrifice_chains.py (213 lines, 8948 B)
+============================================================================
+"""Replay costly offers and prove short tactical mates against all defenses."""
+
+from dataclasses import dataclass, replace
+from time import monotonic
+
+import chess
+
+from .engine import AnalysisInterrupted
+from .practice import material, sacrifice_acceptances
+from .sacrifice_plans import tactical_acceptances
+
+
+MAX_CHAIN_PLIES = 23
+_PIECES = {chess.QUEEN: "وزیر", chess.ROOK: "رخ", chess.BISHOP: "فیل", chess.KNIGHT: "اسب"}
+
+
+@dataclass(frozen=True, slots=True)
+class SacrificeStep:
+    ply: int
+    number: int
+    piece: chess.PieceType
+    offer: str
+    acceptance: str
+    square: chess.Square
+    cost: int
+
+    @property
+    def name(self):
+        return _PIECES[self.piece]
+
+
+@dataclass(frozen=True, slots=True)
+class SacrificeChain:
+    steps: tuple[SacrificeStep, ...]
+    plies: int
+    deficit: int
+    mate_move: str | None = None
+    queen_mate: bool = False
+    last_piece: bool = False
+    forced_mate_in: int | None = None
+    decoy_square: str | None = None
+
+    @property
+    def theme(self):
+        if self.steps[0].ply:
+            return "تدارک زنجیرهٔ قربانی"
+        return "مات با وزیر پس از قربانی‌ها" if self.queen_mate else "زنجیرهٔ قربانی"
+
+    @property
+    def explanation(self):
+        detail = "، ".join(f"{step.name} در حرکت {step.number} با {step.offer} و پاسخ {step.acceptance}"
+                           for step in self.steps)
+        reason = f"در این شاخه {len(self.steps)} مهره واگذار می‌شود. {detail}."
+        if self.decoy_square:
+            reason += f" شاه چند بار به {self.decoy_square} کشانده می‌شود و وزیر از همان ستون وارد می‌شود."
+        if self.deficit:
+            reason += f" بیشترین افتِ توازن مادی حدود {self.deficit / 100:g} پیاده است."
+        if self.mate_move:
+            if self.last_piece:
+                reason += f" وزیر، آخرین مهرهٔ غیرپیادهٔ مهاجم به‌جز شاه، با {self.mate_move} مات می‌کند."
+            else:
+                reason += f" این شاخه با {self.mate_move} به مات می‌رسد."
+        if self.forced_mate_in:
+            reason += f" همهٔ دفاع‌ها بررسی شدند و مات حداکثر در {self.forced_mate_in} حرکت است."
+        return reason
+
+
+def describe_chain(board, pv) -> SacrificeChain | None:
+    """Attribute each capture to its own offer, excluding prompt compensation."""
+    position = board.copy()
+    attacker = board.turn
+    balance = [material(board, attacker)]
+    offers = []
+    last_move = None
+    last_piece = None
+    line = tuple(pv[:MAX_CHAIN_PLIES])
+    for index, move in enumerate(line):
+        if not position.is_legal(move) or position.is_game_over():
+            return None
+        last_move = position.san(move)
+        last_piece = move.promotion or position.piece_type_at(move.from_square)
+        before = None
+        if index % 2 == 0 and index + 1 < len(line):
+            before = position.copy(stack=False)
+        position.push(move)
+        balance.append(material(position, attacker))
+        if before is None:
+            continue
+        reply = line[index + 1]
+        victim = position.piece_type_at(reply.to_square)
+        if victim not in _PIECES or position.color_at(reply.to_square) != attacker:
+            continue
+        cost = sacrifice_acceptances(before, move, position, include_exchange=True).get(reply)
+        if not cost and position.is_check():
+            cost = tactical_acceptances(before, move, position).get(reply)
+        if cost:
+            offers.append(SacrificeStep(index, before.fullmove_number, victim, last_move, position.san(reply),
+                                        reply.to_square, cost))
+
+    if len(offers) < 2:
+        return None
+    mate = position.turn != attacker and position.is_checkmate()
+    offer_plies = {step.ply for step in offers}
+    costly = []
+    for step in offers:
+        before, after = balance[step.ply], balance[step.ply + 2]
+        if step.ply + 2 not in offer_plies and step.ply + 3 < len(balance):
+            # A capture elsewhere can repay an apparent sacrifice immediately.
+            after = max(after, balance[step.ply + 3])
+        elif step.ply + 2 == len(line) and not mate:
+            # A truncated PV has not shown what the attacker gives up.
+            continue
+        cost = min(step.cost, before - after)
+        if cost >= (75 if step.cost < 150 else 150):
+            costly.append(replace(step, cost=cost))
+    if len(costly) < 2 or costly[0].ply > 4:
+        return None
+    # Distant exchanges after a recovered position belong to a different plan.
+    for index, (first, second) in enumerate(zip(costly, costly[1:])):
+        if second.ply - first.ply > 8 or max(balance[first.ply + 2:second.ply + 1]) >= balance[first.ply]:
+            costly = costly[:index + 1]
+            break
+    if len(costly) < 2 or sum(step.cost for step in costly) < 300:
+        return None
+    deficit = balance[0] - min(balance)
+    queen_mate = mate and last_piece == chess.QUEEN
+    other_pieces = position.occupied_co[attacker] & ~(position.pawns | position.kings | position.queens)
+    last_queen = queen_mate and not other_pieces and len(position.pieces(chess.QUEEN, attacker)) == 1
+    target = costly[0].square
+    repeated_decoy = (queen_mate and chess.square_file(target) == chess.square_file(line[-1].to_square)
+                      and all(step.square == target and step.acceptance.startswith("Kx") for step in costly))
+    return SacrificeChain(tuple(costly), len(line), deficit, last_move if mate else None, queen_mate,
+                          last_queen, decoy_square=chess.square_name(target) if repeated_decoy else None)
+
+
+def prove_mate(board, root, turns, cancelled, *, hint=(), seconds=0.11, nodes=1400):
+    """Return a worst-case line only if every legal defending reply is covered."""
+    if not board.is_legal(root) or turns < 1:
+        return None
+    position = board.copy()
+    attacker = position.turn
+    deadline = monotonic() + seconds
+    hints = tuple(hint) if hint and hint[0] == root else ()
+
+    def follow(move, remaining, preferred):
+        rest = preferred[1:] if preferred and preferred[0] == move else ()
+        position.push(move)
+        try:
+            result = search(remaining, rest)
+            return (move, *result) if result is not None else None
+        finally:
+            position.pop()
+
+    def search(remaining, preferred):
+        nonlocal nodes
+        if cancelled.is_set():
+            raise AnalysisInterrupted
+        if nodes <= 0 or monotonic() >= deadline:
+            return None
+        nodes -= 1
+        our_turn = position.turn == attacker
+        legal = tuple(position.legal_moves)
+        if not legal:
+            return () if not our_turn and position.is_check() else None
+        if position.halfmove_clock >= 7 and len(position.move_stack) >= 7:
+            repetition = position.is_fivefold_repetition() if our_turn else position.can_claim_threefold_repetition()
+            if repetition:
+                return None
+        if (position.is_insufficient_material() or position.halfmove_clock >= 150
+                or not our_turn and position.halfmove_clock >= 99 and position.can_claim_fifty_moves()):
+            return None
+        if our_turn:
+            if remaining <= 0:
+                return None
+            checks = tuple(move for move in legal if position.gives_check(move))
+            ordered = checks
+            if preferred and preferred[0] in legal and (remaining > 1 or preferred[0] in checks):
+                ordered = (preferred[0], *(move for move in checks if move != preferred[0]))
+            for move in ordered:
+                result = follow(move, remaining - 1, preferred)
+                if result:
+                    return result
+            return None
+        if remaining <= 0:
+            return None
+        longest = ()
+        for reply in legal:
+            result = follow(reply, remaining, preferred)
+            if result is None:
+                return None
+            if len(result) > len(longest):
+                longest = result
+        return longest
+
+    return follow(root, turns - 1, hints)
+
+
+def checking_offers(board):
+    """Order genuine checking offers by how tightly they restrict the defense."""
+    roots = []
+    after = board.copy(stack=False)
+    for move in board.legal_moves:
+        if not board.gives_check(move):
+            continue
+        after.push(move)
+        replies = after.legal_moves.count()
+        if 0 < replies <= 4:
+            costs = sacrifice_acceptances(board, move, after, include_exchange=True)
+            if costs:
+                roots.append((replies, -max(costs.values()), move.uci(), move))
+        after.pop()
+    return tuple(entry[-1] for entry in sorted(roots))
+
+
+
+
+============================================================================
+FILE: chess_analyzer/sacrifice_plans.py (284 lines, 15413 B)
+============================================================================
+"""Identify a material investment, its payoff, and how the first move enables it."""
+
+from dataclasses import dataclass
+
+import chess
+
+from .practice import PIECE_VALUES, king_flights, material, passed_pawn, sacrifice_acceptances
+
+
+MAX_SETUP_PLIES = 16
+PAYOFF_PLIES = 12
+UNDERPROMOTION_COSTS = {chess.KNIGHT: 600, chess.BISHOP: 600, chess.ROOK: 400}
+
+
+@dataclass(frozen=True, slots=True)
+class SacrificePlan:
+    ply: int
+    cost: int
+    piece: chess.PieceType
+    offer: str
+    acceptance: str
+    reason: str
+    plies: int
+    recovery_ply: int | None = None
+
+
+def _king_pressure(board, attacker):
+    king = board.king(not attacker)
+    if king is None:
+        return 0
+    ring = chess.BB_KING_ATTACKS[king] | chess.BB_SQUARES[king]
+    officers = board.occupied_co[attacker] & ~(board.pawns | board.kings)
+    return sum((_attacks(board, source) & ring).bit_count() for source in chess.scan_forward(officers))
+
+
+def tactical_acceptances(board, move, after):
+    costs = sacrifice_acceptances(board, move, after, include_exchange=True, include_partial=True)
+    # A forcing lever or a newly supported attack on the king can leave a
+    # different piece en prise. The taking line still needs engine verification.
+    rank = chess.square_rank(move.to_square)
+    piece = board.piece_type_at(move.from_square)
+    lever = piece == chess.PAWN and board.is_capture(move) and (rank if board.turn else 7 - rank) >= 4
+    king = after.king(after.turn)
+    supported_attack = False
+    if king is not None and piece in (chess.BISHOP, chess.KNIGHT, chess.ROOK, chess.QUEEN):
+        threats = _attacks(after, move.to_square) & ~_attacks(board, move.from_square) & chess.BB_KING_ATTACKS[king]
+        supported_attack = any(
+            (after.attackers_mask(board.turn, square) & ~chess.BB_SQUARES[move.to_square]
+             & (after.queens | after.rooks | after.bishops | after.knights))
+            for square in chess.scan_forward(threats & ~after.occupied_co[board.turn])
+        )
+    if not (lever or supported_attack or after.is_check()):
+        return costs
+    removed = chess.PAWN if board.is_en_passant(move) else board.piece_type_at(move.to_square)
+    gain = PIECE_VALUES.get(removed, 0)
+    targets = after.occupied_co[board.turn] & ~(after.pawns | after.kings)
+    for reply in after.generate_legal_captures(to_mask=targets):
+        if (reply in costs or reply.to_square == move.to_square
+                or reply.from_square not in board.attackers(after.turn, reply.to_square)):
+            continue
+        piece = after.piece_type_at(reply.to_square)
+        cost = PIECE_VALUES[piece] - gain
+        if cost < 150:
+            continue
+        if not lever:
+            taken = after.copy(stack=False)
+            taken.push(reply)
+            if any(taken.generate_legal_captures(to_mask=chess.BB_SQUARES[reply.to_square])):
+                cost -= PIECE_VALUES[after.piece_type_at(reply.from_square)]
+        if cost >= 150:
+            costs[reply] = cost
+    return costs
+
+
+def _payoff(positions, moves, ply, balances, verified_compensation=False):
+    """Find the attacking turns which demonstrate compensation after acceptance."""
+    end = min(len(moves), ply + PAYOFF_PLIES + 1)
+    checks = []
+    for index in range(ply + 2, end, 2):
+        before, after = positions[index:index + 2]
+        move = moves[index]
+        san = before.san(move)
+        if after.is_checkmate():
+            return (*checks, index), index + 1, f"ادامهٔ این شاخه با {san} به مات می‌رسد.", None
+        # A recapture on the next turn is an exchange. A later recovery
+        # is evidence only once the opponent has had a chance to recapture.
+        if (index >= ply + 4 and index + 2 < len(positions) and before.is_capture(move)
+                and min(balances[index + 1:index + 3]) >= balances[ply]):
+            # A forcing turn followed by recovery elsewhere is a temporary
+            # offer. Keep the payoff square available to the verifier and UI.
+            recovery = index if checks and move.to_square != moves[ply + 1].to_square else None
+            reason = f"با {san} کسری مادی جبران می‌شود و پس از پاسخ حریف هم جبران باقی می‌ماند."
+            return (*checks, index), index + 2, reason, recovery
+        if (index + 2 < len(positions) and before.piece_type_at(move.from_square) == chess.PAWN
+                and chess.square_rank(move.to_square) == (6 if before.turn else 1)
+                and positions[index + 2].piece_at(move.to_square) == chess.Piece(chess.PAWN, before.turn)
+                and passed_pawn(positions[index + 2], move.to_square, before.turn)):
+            reason = f"با {san} پیادهٔ آزاد به یک قدمی ترفیع می‌رسد و پس از پاسخ حریف هم باقی می‌ماند."
+            return (*checks, index), index + 2, reason, None
+        if after.is_check():
+            checks.append(index)
+    if len(checks) >= 2:
+        first, second = checks[:2]
+        a, b = (positions[i].san(moves[i]) for i in (first, second))
+        return (first, second), second + 1, f"پس از پذیرش، حمله با کیش‌های {a} و {b} ادامه دارد.", None
+    if verified_compensation:
+        color = positions[ply].turn
+        pressure = _king_pressure(positions[ply], color)
+        flights = king_flights(positions[ply], not color).bit_count()
+        for index in range(ply + 2, end, 2):
+            after = positions[index + 1]
+            if (index in checks or _king_pressure(after, color) > pressure
+                    or king_flights(after, not color).bit_count() < flights):
+                return (index,), index + 1, "قربانی ابتکاری با جبران تأییدشده و افزایش فشار روی حریم شاه.", None
+    return (), 0, "", None
+
+
+def _attacks(board, square):
+    color = board.color_at(square)
+    return board.attacks_mask(square) & board.pin_mask(color, square)
+
+
+def _staging_route(board, moves, events, last):
+    """Follow a relocated piece through to its own sacrificial or forcing move."""
+    first = moves[0]
+    origin, square = first.from_square, first.to_square
+    available = _attacks(board, origin) & ~board.occupied_co[board.turn]
+    first_leg = None
+    for index in range(1, last + 1):
+        move = moves[index]
+        if index % 2:
+            if move.to_square == square:
+                break
+            continue
+        if move.from_square != square:
+            continue
+        if move.to_square == origin:
+            break
+        if first_leg is None:
+            first_leg = move.to_square
+        if index in events and not chess.BB_SQUARES[first_leg] & available:
+            return index
+        square = move.to_square
+    return None
+
+
+def _structural_preparation(positions, moves, ply, events):
+    board, placed = positions[:2]
+    root = moves[0]
+    color = board.turn
+    targets = chess.BB_SQUARES[moves[ply].to_square] | chess.BB_KING_ATTACKS[positions[ply].king(not color)]
+    sliders = (placed.bishops | placed.rooks | placed.queens) & placed.occupied_co[color]
+    if any(_attacks(placed, square) & ~_attacks(board, square) & targets
+           for square in chess.scan_forward(sliders & board.occupied_co[color])):
+        return "این حرکت خط یکی از سوارها را به سمت شاه یا خانهٔ قربانی باز می‌کند."
+    if board.is_castling(root):
+        rook = placed.rooks & placed.occupied_co[color] & ~board.rooks
+        if any(rook & chess.BB_SQUARES[moves[index].from_square] for index in events):
+            return "قلعه رخ را وارد مسیر ترکیب می‌کند."
+    piece = board.piece_type_at(root.from_square)
+    if piece == chess.PAWN:
+        files = chess.BB_FILES[chess.square_file(root.to_square)]
+        if (_attacks(placed, root.to_square) & targets
+                or chess.square_file(root.to_square) in (3, 4)
+                and (board.is_capture(root) or chess.square_rank(root.to_square) in (3, 4))
+                and any(files & chess.BB_SQUARES[moves[index].to_square] for index in events)):
+            return "اهرم پیاده‌ای در امتداد خانه‌هایی است که در حمله به کار می‌روند."
+    if piece in (chess.KNIGHT, chess.BISHOP) and chess.square_rank(root.from_square) == (0 if color else 7):
+        guarded = _attacks(placed, root.to_square) & targets
+        if (guarded and positions[ply].piece_at(root.to_square) == placed.piece_at(root.to_square)
+                and _attacks(positions[ply], root.to_square) & guarded):
+            return "سوار سبک تا زمان ترکیب یکی از خانه‌های حمله را زیر نظر می‌گیرد."
+    return ""
+
+
+def _preparation(positions, moves, ply, payoff, *, underpromotion=False):
+    board, placed = positions[:2]
+    root = moves[0]
+    san = board.san(root)
+    events = (ply, *payoff)
+    staged = _staging_route(board, moves, events, payoff[-1])
+    if staged is not None:
+        action = positions[staged].san(moves[staged])
+        square = chess.square_name(root.to_square)
+        return f"{san} مهره را به {square} می‌رساند تا در ادامه {action} را بازی کند."
+
+    # Match the changed geometry to squares actually used for the offer,
+    # check, or payoff. A generic increase in mobility is insufficient.
+    for index in events:
+        action = moves[index]
+        targets = {action.to_square}
+        if index == ply and not underpromotion:
+            targets.add(moves[ply + 1].to_square)
+        current = positions[index]
+        if (current.piece_type_at(action.from_square) in (chess.BISHOP, chess.ROOK, chess.QUEEN)
+                and chess.between(action.from_square, action.to_square) & chess.BB_SQUARES[root.from_square]):
+            return f"{san} خانهٔ {chess.square_name(root.from_square)} را برای مسیر {current.san(action)} خالی می‌کند."
+        for target in sorted(targets):
+            mask = chess.BB_SQUARES[target]
+            for source in placed.attackers(board.turn, target) & current.attackers(board.turn, target):
+                piece = placed.piece_at(source)
+                if piece != current.piece_at(source):
+                    continue
+                prior = root.from_square if source == root.to_square else source
+                # Castling can bring a new rook onto this file.
+                new_control = board.piece_at(prior) != piece or not _attacks(board, prior) & mask
+                if new_control and _attacks(placed, source) & _attacks(current, source) & mask:
+                    return (f"با {san} مهرهٔ {chess.square_name(source)} به خانهٔ "
+                            f"{chess.square_name(target)} که در این ترکیب به کار می‌رود دسترسی پیدا می‌کند.")
+            if (board.is_capture(root) and not board.is_en_passant(root)
+                    and _attacks(board, root.to_square) & mask):
+                return f"{san} یکی از مدافعان خانهٔ {chess.square_name(target)} را برمی‌دارد."
+        checked = positions[index + 1]
+        if (checked.is_check() and placed.piece_type_at(root.to_square) != chess.KING
+                and all(root.to_square not in (m.from_square, m.to_square) for m in moves[1:index + 1])):
+            king = checked.king(checked.turn)
+            flights = chess.BB_KING_ATTACKS[king] & checked.attacks_mask(root.to_square) & ~_attacks(board, root.from_square)
+            if flights:
+                # The staged piece must actually deny an otherwise legal king
+                # move in this check. Another guard of that square suffices
+                # to invalidate this explanation.
+                without_guard = checked.copy(stack=False)
+                without_guard.remove_piece_at(root.to_square)
+                for square in chess.scan_forward(flights):
+                    if without_guard.is_legal(chess.Move(king, square)):
+                        return (f"{san} راه فرار شاه به {chess.square_name(square)} را در برابر "
+                                f"{current.san(action)} می‌بندد.")
+    structure = _structural_preparation(positions, moves, ply, events) if ply >= 6 else ""
+    return f"{san} در تدارک قربانی است. {structure}" if structure else ""
+
+
+def sacrifice_plan(board: chess.Board, pv, verified_compensation=False, *, verified_underpromotion=False,
+                   sacrifice_ply=None) -> SacrificePlan | None:
+    """Describe one legal branch. The caller verifies engine quality and alternatives."""
+    moves = tuple(pv[:MAX_SETUP_PLIES + PAYOFF_PLIES + 1])
+    if not moves:
+        return None
+    position = board.copy()
+    positions = [position.copy(stack=False)]
+    for move in moves:
+        if not position.is_legal(move) or position.is_game_over():
+            return None
+        position.push(move)
+        positions.append(position.copy(stack=False))
+    balances = [material(pos, board.turn) for pos in positions]
+    for ply in range(0, min(len(moves), MAX_SETUP_PLIES + 1), 2):
+        if sacrifice_ply is not None and ply != sacrifice_ply:
+            continue
+        before, offered = positions[ply:ply + 2]
+        if verified_underpromotion and (cost := UNDERPROMOTION_COSTS.get(moves[ply].promotion)):
+            offer = before.san(moves[ply])
+            payoff, plies, outcome, _ = _payoff(positions, moves, ply, balances, True)
+            setup = _preparation(positions, moves, ply, payoff or (ply,), underpromotion=True) if ply else ""
+            if ply and not setup:
+                continue
+            reason = f"{offer} پس از مقایسه با ترفیع به وزیر جبران تاکتیکی بیشتری دارد."
+            return SacrificePlan(ply, cost, moves[ply].promotion, offer, "ترفیع به‌جای وزیر",
+                                 " ".join(filter(None, (setup, reason, outcome))), plies or min(len(moves), ply + 7))
+        if ply + 2 >= len(moves):
+            break
+        take = moves[ply + 1]
+        piece = offered.piece_type_at(take.to_square)
+        if piece not in (chess.KNIGHT, chess.BISHOP, chess.ROOK, chess.QUEEN) or not offered.is_capture(take):
+            continue
+        costs = tactical_acceptances(before, moves[ply], offered)
+        if take not in costs:
+            continue
+        # Include the attacker's next move, which may recoup material on
+        # a different square from the one measured in the exchange sequence.
+        cost = min(costs[take], balances[ply] - max(balances[ply + 2:ply + 4]))
+        if cost < (75 if piece == chess.ROOK else 100):
+            continue
+        payoff, plies, outcome, recovery = _payoff(positions, moves, ply, balances, verified_compensation)
+        if not payoff:
+            continue
+        setup = _preparation(positions, moves, ply, payoff) if ply else ""
+        if ply and not setup:
+            continue
+        offer, acceptance = before.san(moves[ply]), offered.san(take)
+        reason = f"در این شاخه قربانیِ {offer} با {acceptance} پذیرفته می‌شود. {outcome}"
+        if setup:
+            reason = setup + " " + reason
+        return SacrificePlan(ply, cost, piece, offer, acceptance, reason, plies, recovery)
+    return None
+

@@ -191,3 +191,50 @@ class ScreenReliabilityTests(TestCase):
             self.assertFalse(session.recorded_moves)
             self.assertFalse(session._apply_screen_update(chess.Board(None), (), pending_turn=True))
             self.assertFalse(session.screen_turn_pending)
+
+    def test_move_arrows_across_empty_squares_never_break_visual_tracking(self):
+        from math import atan2, cos, sin
+
+        def draw_arrow(img, src_sq, dst_sq, *, flipped, width=3, color="#1a1a1a"):
+            out = img.copy()
+            draw = ImageDraw.Draw(out)
+            tile = out.width / 8.0
+
+            def sq_center(sq):
+                f, r = chess.square_file(sq), chess.square_rank(sq)
+                c, row = (7 - f, r) if flipped else (f, 7 - r)
+                return (c + 0.5) * tile, (row + 0.5) * tile
+
+            x1, y1 = sq_center(src_sq)
+            x2, y2 = sq_center(dst_sq)
+            ang = atan2(y2 - y1, x2 - x1)
+            tx, ty = x2 - cos(ang) * tile * 0.46, y2 - sin(ang) * tile * 0.46
+            draw.line((x1, y1, tx, ty), fill=color, width=width)
+            head = tile * 0.14
+            p1 = (tx - cos(ang - 0.5) * head, ty - sin(ang - 0.5) * head)
+            p2 = (tx - cos(ang + 0.5) * head, ty - sin(ang + 0.5) * head)
+            draw.polygon([(tx, ty), p1, p2], fill=color)
+            return out
+
+        board = chess.Board("3rk2r/3b4/8/8/8/8/8/R2BK2R w KQ - 0 1")
+        sync = ScreenSync()
+        self.addCleanup(sync.close)
+        sync.begin()
+        sync.region = (0, 0, 576, 576)
+        sync.tracker = BoardTracker()
+        self.assertTrue(sync.tracker.calibrate(sketch(board, flipped=True), board))
+        sync.mode = "watching"
+
+        # Multi-square diagonal move with thin black arrow (like Screenshots 4094/4095) and thick colored arrow
+        for san, width, color in (("Bb3", 3, "#1a1a1a"), ("Ba4", 8, "#2a8a44")):
+            target = board.copy()
+            move = target.push_san(san)
+            frame = draw_arrow(sketch(target, flipped=True), move.from_square, move.to_square,
+                               flipped=True, width=width, color=color)
+            expected = {63 - sq: p for sq, p in target.piece_map().items()}
+            self.assertEqual(read_shapes(frame), expected, f"Arrow broke read_shapes on {san}")
+            self.assertIsNone(sync._consume_frame(frame, board, cropped=True))
+            update = sync._consume_frame(frame, board, cropped=True)
+            self.assertIsNotNone(update, f"Arrow broke tracking on {san}: {sync.message}")
+            self.assertEqual(update.moves, (move,))
+            board.push(move)

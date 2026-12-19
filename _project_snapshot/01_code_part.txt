@@ -1,0 +1,2946 @@
+
+============================================================================
+FILE: .gitattributes (2 lines, 66 B)
+============================================================================
+# Auto detect text files and perform LF normalization
+* text=auto
+
+
+
+============================================================================
+FILE: .gitignore (18 lines, 264 B)
+============================================================================
+.venv/
+__pycache__/
+*.py[cod]
+/_internal/
+/Stockfish Studio.exe
+/Stockfish Phone*.exe
+/FolderScanner.ps1
+/*_Report.txt
+/Audit_*.txt
+/Remaining_Code.txt
+/Review_*.txt
+/Project_*_Contents_*.txt
+/*.rar
+/apply_chipt_fixes.py
+/engine/**
+!/engine/README.md
+/*.zip
+/*.z01
+
+
+============================================================================
+FILE: README.md (201 lines, 43293 B)
+============================================================================
+# Stockfish Studio
+
+تحلیلگر آفلاین شطرنج با رابط فارسی، Stockfish 19 و Berserk 14 برای ویندوز x64. فایل **`Stockfish Studio.exe`** را در همین پوشه اجرا کنید. پوشه‌های `engine` و `_internal` باید کنار فایل اجرایی باشند.
+
+## کار با صفحه
+
+- مهره‌ها را با کلیک یا کشیدن حرکت دهید. هر ادامهٔ پنل «تحلیل موقعیت» هم‌زمان یک فلش شماره‌دار روی صفحه دارد. شماره، کارت را مشخص می‌کند و رنگ، برچسب شطرنجی را نشان می‌دهد. سبز برای `Best` و `Good`، آبی پررنگ برای `Great` و آبی روشن برای `Brilliant` است. انتخاب کارت، دلیل حرکت را باز و فلش آن را پررنگ می‌کند.
+- بخش «حرکت انجام‌شده» بلافاصله مسیر ورود آخرین حرکت به تحلیلگر را نشان می‌دهد. مسیر می‌تواند صفحهٔ دسکتاپ، رابط گوشی یا فایل PGN باشد. این اطلاعات مشخص می‌کند تحلیلگر حرکت را از کجا دریافت کرده است. انتساب اجرای حرکت به بازیکن یا نرم‌افزار به شواهد جداگانه نیاز دارد.
+- اگر ارزیابی حرکت قبلی آماده باشد، برچسب آن از حافظه می‌آید. برای موقعیت تازه، مقایسهٔ کوتاهِ هم‌عمق می‌تواند پیش از تکمیل کاوش، برچسب «اولیه» را نشان بدهد. نتیجهٔ کامل پس از تأیید جای آن را می‌گیرد.
+- پنل اصلی پیشنهادهای اولیه را پس از اولین دور کامل و هم‌عمق جست‌وجو نشان می‌دهد. در وضعیت «در حال تکمیل»، هر دسته از گزینه‌های آرشیو که ارزیابی‌اش تمام شده به پنل می‌رسد و کاوش تاکتیکی هم می‌تواند فهرست را به‌روز کند. ارزیابی Stockfish از دید سفید بالای نام هر حرکت آمده است.
+- تحلیل با هر تغییر موقعیت خودکار شروع می‌شود. پنل، هرگاه بررسی شطرنجی اجازه بدهد، دست‌کم سه گزینهٔ مجزا نشان می‌دهد. پیشنهاد هم‌سطح بر اساس Elo مشخص است و برای رسیدن به سه گزینه، می‌توان ادامه‌های سالمِ دیگری را نیز با برچسب خودشان دید. در موقعیت‌های محدود، تعداد واقعی گزینه‌های تأییدشده نمایش داده می‌شود.
+- حرکت آرشیویِ خارج از خطوط اولیه کنار خط‌های مرجع دوباره جست‌وجو می‌شود. برای ورود به فهرست پیشنهادها باید خط قانونی، عمق قابل‌مقایسه، افت قابل‌قبول و ایدهٔ قابل‌توضیح داشته باشد.
+- `Great` برای حرکت تعیین‌کننده‌ای است که در مقایسهٔ هم‌عمق با نزدیک‌ترین گزینهٔ بررسی‌شده، موقعیت را نجات دهد یا برتری روشنی به دست آورد. `Brilliant` واگذاری واقعی مهره با جبران کافی را نشان می‌دهد. کاوش خلاقانه هم مهرهٔ جابه‌جاشده و هم مهره‌ای را که با آن حرکت در معرض گرفتن قرار می‌گیرد بررسی می‌کند. پاسخ‌های پذیرش قربانی جدا از جست‌وجوی اصلی مقایسه می‌شوند. اگر قربانی تأیید شود، کارت نوع مهره، پاسخ حریف و هزینهٔ مادی تقریبی را توضیح می‌دهد. گرفتنِ آزاد، تعویض ساده و مات مستقیم به‌تنهایی برچسب ویژه نمی‌گیرند.
+- **کاوش تاکتیکی** همان موقعیت را با گزینه‌های بیشتر و بودجهٔ جست‌وجوی بالاتر بررسی می‌کند. یافته‌های تأییدشده کنار پیشنهادهای هم‌سطح و خط مرجع نشان داده می‌شوند. با تغییر موقعیت یا زدن **توقف کاوش**، جست‌وجوی قبلی متوقف می‌شود.
+- برای شروع از موقعیت دلخواه، `FEN` را وارد کنید. باز کردن `PGN` بازی اول فایل را از موقعیت شروع آن برای مرور بارگذاری می‌کند. اعتبارسنجی قبل از جایگزینی موقعیت انجام می‌شود. دکمه‌های قبلی و بعدی و کلیدهای جهت چپ و راست برای مرور حرکت‌ها هستند. برای بررسی یک خط دیگر می‌توانید روی صفحه حرکت متفاوتی انجام دهید.
+
+## انتخاب سبک و گشایش
+
+در پنل تحلیل، در دسکتاپ یا گوشی، **سبک تحلیل**، **گشایش سفید** و **گشایش سیاه** را انتخاب کنید. سبک **متوازن** گزینه‌های هم‌سطح را بر اساس سادگی و افت ارزیابی مرتب می‌کند. سبک پیش‌فرض **خلاقانه** پس از پیشنهادهای اولیه، خودش صفحه را برای قربانی، حملهٔ کشفی، تهدید ماتِ بی‌کیش، حذف مدافع و طرح‌هایی مانند شکستن زنجیرهٔ پیاده‌ها بررسی می‌کند. Stockfish گزینه‌های پیدا‌شده را کنار دو خط برتر اولیه با عمق قابل مقایسه جست‌وجو می‌کند. کارت **کاوش خلاقانه** از خارج از فهرست اولیه پیدا شده است و دلیلش روی کارت آمده است. یک حرکت خلاقانهٔ سالم می‌تواند `Good` باشد. اگر ایده از سطح انتخابی بالاتر باشد، با برچسب «فراتر از Elo» برای مطالعه دیده می‌شود.
+
+| گشایش سیاه | رفتار پنل در نوبت سیاه |
+| --- | --- |
+| آزاد | پیشنهادهای عمومی مطابق موقعیت و Elo |
+| دفاع اسکاندیناوی | `1.e4 d5` و ادامه‌های ثبت‌شده، از جمله `…Qxd5` و `…Nf6` |
+| تاراش · شاخهٔ سوئدی | مسیر گامبی وزیر تا `6…c4` و ادامهٔ ثبت‌شده |
+
+| گشایش سفید | مسیر آغاز |
+| --- | --- |
+| لهستانی · سوکولسکی | `1.b4` و گسترش فیل به `b2` |
+| نیمزو–لارسن | `1.b3` و فشار فیل در قطر بلند |
+| برد | `1.f4`، با شاخه‌هایی مقابل `…d5` و گامبی فروم |
+| وان‌خیت | `1.Nc3` و شاخه‌هایی با `e4` |
+| حملهٔ ترومپوفسکی | `1.d4 Nf6 2.Bg5`، همراه شاخهٔ رپتور |
+| پونزیانی | `1.e4 e5 2.Nf3 Nc6 3.c3` |
+| گامبی اِوانز | `1.e4 e5 2.Nf3 Nc6 3.Bc4 Bc5 4.b4` |
+
+هر رپرتوار فقط برای نوبت رنگ خودش فعال می‌شود. در موقعیت منطبق، کارت‌های همان رپرتوار می‌آیند و مات قطعیِ پیدا‌شده اولویت دارد. در شاخهٔ ناشناخته، پنل به تحلیل آزاد برمی‌گردد. کارت کتاب پیش از دریافت ارزیابی عدد ندارد. سبک خلاقانه در تحلیل آزاد هم می‌تواند یک گشایش سفیدِ تأییدشده را کنار پیشنهادهای اصلی بیاورد. [فهرست گشایش‌های لیچس](https://github.com/lichess-org/chess-openings)
+
+### شیوهٔ بازی در جست‌وجو
+
+در پنل دسکتاپ و گوشی، «قربانی و ابتکار» و «فشار با کیش» از نخستین موقعیت فعال‌اند. هر شیوه نامزدهای خودش را در برابر پاسخ‌های آزاد حریف می‌سنجد. اگر پاسخ حریف عوض شود و مهره‌ها هنوز به خانه‌های کلیدی حمله دسترسی داشته باشند، همان هدف‌ها در کاوش موقعیت تازه اولویت می‌گیرند.
+
+«قربانی و ابتکار» قربانی مستقیم و تدارک تأییدشدهٔ قربانی را در اولویت می‌گذارد. استاک‌فیش از موقعیت نخست حرکت‌های مناسب صفحه و خروج احتمالی از رپرتوار را بررسی می‌کند. رپرتوار تا حرکت ۱۴ نامزد می‌دهد و تا حرکت ۱۰، خط‌های سالمی که ایدهٔ قربانی مشخص دارند در میان پیشنهادهای ساختاری اولویت می‌گیرند. در برتری روشن، کارت‌ها زدن‌های سودآور، ادامه‌های مات‌ساز و قربانی‌هایی را نشان می‌دهند که برتری را حفظ می‌کنند. کارت دام پاسخ حریفی را مشخص می‌کند که امکان قربانی را فراهم می‌کند. در موقعیت ضعیف‌تر، ضدحمله و جبران مادی با بهترین حرکت همان موقعیت سنجیده می‌شوند.
+
+«فشار با کیش» کیش فوری، قربانی آغازگر و حرکت آرامی را بررسی می‌کند که راه کیش بعدی را باز کند یا فرار شاه را محدود کند. کارت تعداد کیش‌ها، حرکت‌های بین موج‌های کیش و بهترین دفاع جست‌وجوشده را نشان می‌دهد. برای نمونه، `8.h4` در دامیانو برتری سفید را حفظ می‌کند. پس از `...h5` و پذیرش قربانی `Bxb7` موتور شاخهٔ مات را پیدا می‌کند. دفاع قوی‌تر `...h6` است.
+
+در میان راه‌های سالم، Elo در انتخاب میان گزینه‌های هم‌رده اثر می‌گذارد. برای حرکت دشوار، عبارت «فراتر از Elo» دیده می‌شود. اگر رپرتواری انتخاب کرده باشید، در موقعیت‌های منطبق فقط حرکت‌های همان رپرتوار می‌توانند پیشنهاد شوند.
+
+### فشار با کیش
+
+در دسکتاپ یا گوشی، **سبک تحلیل ← خلاقانه** و سپس **شیوهٔ بازی ← فشار با کیش** را انتخاب کنید. Berserk 14 کیش‌های مستقیم و حرکت‌های تدارکاتی را برای بررسی معرفی می‌کند. استاک‌فیش گزینه‌های تازه را کنار حرکت‌های مرجع در یک دور هم‌عمق می‌سنجد و ارزیابیِ کارت را می‌دهد. پیشنهادهای اولیه در حین جست‌وجو در دسترس‌اند. کارت‌های سبک، تعداد کیش‌های متوالی، پاسخ‌های محدود حریف و ادامه را با همان فلش‌های شماره‌دار نشان می‌دهند.
+
+وقتی برتری داریم، زنجیره‌هایی اولویت می‌گیرند که برتری یا مسیر مات را حفظ کنند. در موقعیت نامطمئن یا دشوار، برنامه دنبال تکرار اجباری هم می‌گردد و فقط پس از بررسی همهٔ پاسخ‌های قانونی برچسب «کیش دائم قطعی» می‌دهد. تکرار سه‌باره امکان مطالبهٔ مساوی می‌دهد. اگر ادامه فقط در خط موتور دیده شود، کارت وابستگی آن به پاسخ حریف را مشخص می‌کند. برای دیدن نمونهٔ `21...Qg4+` تال مقابل فیشر، این موقعیت را در «ورود FEN» باز کنید. [نمونهٔ کیش دائم](https://www.chess.com/terms/perpetual-check-chess) · [قوانین تکرار فیده](https://handbook.fide.com/chapter/E012023)
+
+```text
+2k5/pp2n2Q/4q3/P2p4/8/P1p5/2P2PKP/5R2 b - - 0 21
+```
+
+### قربانی و ابتکار
+
+در **تحلیل موقعیت**، سبک **خلاقانه** و سپس **شیوهٔ بازی ← قربانی و ابتکار** را انتخاب کنید. استاک‌فیش بهترین دفاع و پذیرش قربانی را جداگانه بررسی می‌کند. برای ترفیع تاکتیکی هم ارزش انتخاب اسب، فیل یا رخ را با ترفیع به وزیر در عمق یکسان می‌سنجد. در هر دو شیوه، وقتی کاوش هیچ گزینهٔ واجد شرایطی پیدا نکند، پیام وضعیت علت خالی بودن کارت‌ها و فلش‌ها را نشان می‌دهد.
+
+کاوش برلیانتِ Berserk در **فشار با کیش** هم فعال است. برای نمونهٔ `Bxh7+` و ادامهٔ `…Rxh7 Qg5+`، این موقعیت را در «ورود FEN» باز کنید.
+
+نشان **Brilliant** با شواهد خودِ قربانی تعیین می‌شود. در «قربانی و ابتکار»، وقتی قربانی یا تدارک اثبات‌شدهٔ آن پیدا شود، همان گزینه‌ها در پنل می‌آیند. «فشار با کیش» قربانی را همراه با خط کیش یا مات مرتبط نشان می‌دهد.
+
+```text
+6k1/ppn3rp/2p1p2R/2Q5/3P4/1P1B1qP1/P4P2/6K1 w - - 4 46
+```
+
+#### قربانی‌های زنجیره‌ای
+
+در «قربانی و ابتکار» و «فشار با کیش»، کاوش چند نوبت جلو می‌رود تا واگذاریِ چند مهره، حرکت تدارکاتی و خط حمله را کنار هم پیدا کند. کارت، حرکتِ واگذاری هر مهره و پاسخ حریف را می‌نویسد و خط کامل بررسی‌شده را نشان می‌دهد. تعویض‌های جبران‌شدهٔ فوری در شمار قربانی‌ها نمی‌آیند. واگذاری رخ در برابر مهرهٔ سبک هم اگر جزئی از یک زنجیرهٔ پرهزینه باشد محاسبه می‌شود.
+
+حرکت‌های کیشیِ قربانی‌دار خارج از فهرست اولیهٔ موتور هم برای مات کوتاه بررسی می‌شوند. در کاوش خودکار تا پنج حرکت و در کاوش عمیق تا شش حرکت برای اثبات بررسی می‌شود. «مات قطعی» یعنی همهٔ پاسخ‌های قانونی در شاخه‌های آن ادامه پوشش داده شده‌اند. برای یک شاخهٔ مشروط، کارت پاسخ‌های لازم و نتیجهٔ همان خط را نشان می‌دهد و امتیاز از سنجش حرکت در برابر دفاعِ قوی‌تر می‌آید.
+
+برای آزمون **مات دامیانو**، این موقعیت را در «ورود FEN» باز کنید. دنبالهٔ `Rh8+ Kxh8 Rh1+ Kg8 Rh8+ Kxh8 Qh1+ Kg8 Qh7#` دو رخ را واگذار می‌کند و وزیر روی h7 مات می‌دهد. [نمونهٔ دامیانو در لیچس](https://lichess.org/study/embed/geiyBIs4/8GPkvHJP)
+
+```text
+4qrk1/6p1/5pP1/8/8/8/4P3/2KQ1R1R w - - 0 25
+```
+
+## مات‌های زودهنگام
+
+در پنل اصلیِ دسکتاپ یا گوشی، **مات‌های زودهنگام** را بزنید یا آن را از منوی **خلاقانه ← شیوهٔ بازی** انتخاب کنید. وقتی نوبتِ طرف حمله باشد و موقعیت با یک نمونه منطبق شود، حرکت بعدی با **فلش شماره‌دار بنفش** در پیشنهادها اولویت می‌گیرد. کارت همان شماره دنبالهٔ نمونه و پاسخِ لازمِ حریف را نشان می‌دهد. بعد از هر حرکت، موقعیت دوباره تطبیق داده می‌شود. در موقعیت خارج از نمونه‌ها، تحلیل معمول موقعیت ادامه پیدا می‌کند.
+
+دکمه را دوباره بزنید تا به شیوهٔ **آزاد** برگردید. حرکت منطبق می‌تواند ابتدا با عنوان ادامهٔ نمونه ظاهر شود. ارزیابی موتور کیفیت حرکت را در برابر دفاع‌های دیگر می‌سنجد و ادامهٔ ردشده از پیشنهادهای نمونه کنار می‌رود. اگر مات روی صفحه برای همهٔ پاسخ‌های قانونی تأیید شود، کارت «مات قطعی» می‌آید.
+
+تا حرکت هشتم، تحلیلگر حرکت‌های کیشی را هم از روی خود صفحه برای مات کوتاه می‌سنجد. به محض اینکه برای همهٔ پاسخ‌های قانونی حریف ادامهٔ مات پیدا شود، کارت «مات قطعی» در پنل اصلی می‌آید. خط نمونهٔ وابسته به پاسخ خاص حریف در فهرست نمونه‌ها قابل مرور است.
+
+مات کرس–آرلاموفسکی، صورت رایج مات لگال و چهار بازی ثبت‌شدهٔ پیشین را از این منابع می‌توانید مرور کنید. [کرس](https://chesszz.com/games/smothered.html) · [لگال](https://www.chessranger.com/learn/games/legals-mate) · [روسولیمو](https://lichess.org/okbWfkn7) · [فیلیدور](https://lichess.org/IRisGD3T) · [هاکسو](https://lichess.org/MvmKtHhj) · [استافورد](https://lichess.org/DpTC7ldM)
+
+شش نمونهٔ دیگر از آرشیو عمومی بازی‌های لیچس انتخاب شده‌اند. [حملهٔ میسون](https://lichess.org/FiHoR9GZ) · [گشایش وین](https://lichess.org/TBIIvmEH) · [دفاع اوون](https://lichess.org/MhP3eM5p) · [مات با رخ در ستون c](https://lichess.org/PNnXpcID) · [بلکبرن–کوستیچ](https://lichess.org/Vq5HZVOY) · [گامبی انگلوند](https://lichess.org/SmxToguG)
+
+## دفاع برای مساوی
+
+در صفحهٔ اصلی، اگر نوبتِ طرفی باشد که در تحلیل عقب است، پنل ابتدا راه‌های نجات را بررسی می‌کند. کیش‌های اجباری، پات، تکرارِ موقعیت، پایان با مهرهٔ ناکافی و مهار پیادهٔ رونده بررسی می‌شوند. نامزدهای خارج از فهرست اولیه با خط‌های مرجع مقایسه می‌شوند. مقایسه باید دست‌کم به عمق مرجع برسد تا بتواند ارزیابی قبلی را جایگزین کند. در میان گزینه‌هایی با نتیجهٔ دفاعی مشابه، Elo میزان محاسبه و دشواری ایده را در ترتیب کارت‌ها لحاظ می‌کند.
+
+- **مساوی قطعی** یعنی نتیجه از روی قوانین صفحه بررسی شده است. **مساوی قابل‌مطالبه** برای تکرار سه‌باره یا قانون ۵۰ حرکت به کار می‌رود. تکرار با تاریخچهٔ واقعی موقعیت بررسی می‌شود. [قوانین شطرنج فیده](https://handbook.fide.com/chapter/E012023)
+- **مطالبهٔ مساوی** در دسکتاپ و گوشی وقتی ظاهر می‌شود که ادعای مساوی در همین موقعیت یا با اعلام یک حرکت قانونی ممکن باشد. در حالت دوم، حرکت در پنجرهٔ مطالبه انتخاب می‌شود و نتیجه در همان موقعیت ثبت می‌شود. «قبلی» ثبت مساوی را برمی‌گرداند و «بعدی» می‌تواند آن را دوباره ثبت کند.
+- **مسیر نزدیک به مساوی** حاصل ارزیابی موتور در ادامهٔ بررسی‌شده است. **دام پات** پاسخ مشخصی را نشان می‌دهد که بازی را پات می‌کند و نمونه‌ای از راه گریز را هم می‌نویسد.
+- وقتی مسیر تساوی پیدا نشود، **دفاع مقاوم** بهترین دفاعِ بررسی‌شده یا راه دیرتر مات‌شدن را نشان می‌دهد. دکمهٔ کاوش تاکتیکی در این موقعیت‌ها همین بررسی دفاعی را با بودجهٔ بیشتر اجرا می‌کند.
+
+## نمونه‌های حمله بر اساس آلبین و دامیانو
+
+در **خلاقانه ← آزاد ← بازی‌های نمونه**، سه خط ارسالی، ۲۰ بازی طراحی‌شده و ۴۷ دام و الگوی گشایشی در دسترس‌اند. «از موقعیت تاکتیکی» مستقیماً بخش حمله را باز می‌کند. «از حرکت اول» بازی را از صفحهٔ آغازین برای مرور با «قبلی» و «بعدی» آماده می‌کند. در همین شیوه، حرکت‌های منطبق این مجموعه پس از تأیید کیفیت در پیشنهادها اولویت می‌گیرند.
+
+فایل `Attacking-Studies.pgn` شامل ۲۳ بازی و خط از وضعیت آغازین است. هر ۲۰ نمونهٔ طراحی‌شده با مات تمام می‌شوند. در سه خط ارسالی، بازی دامیانو با مات تمام می‌شود و پایان دو خط اصلی آلبین با `*` ثبت شده است. شاخهٔ مات با `9.Kd2` زیر خط اول آمده است.
+
+- **آلبین** — پس از `7.Ke2`، حرکت `7...fxg1=N+` با کیش تمپو می‌گیرد. در جست‌وجوی نمونه، ترفیع به اسب برتری سیاه را حفظ کرد و ترفیع به وزیر با `8.Qxd8+` به ارزیابی نزدیک به تساوی رسید. در شاخهٔ `8.Rxg1`، `8...Bg4+` خطوط ورود وزیر را باز می‌کند.
+- **دامیانو** — `3.Nxe5` پیادهٔ f را به گرفتن دعوت می‌کند. پس از `…fxe5` وزیر از h5 با کیش وارد می‌شود. پیشروی h و بازشدن خط رخ در شاخهٔ ارسالی به `14.Rxh5#` می‌رسد. پاسخ `3...Qe7` شاخهٔ دیگری ایجاد می‌کند.
+
+در دو شیوهٔ «قربانی و ابتکار» و «فشار با کیش»، حرکت‌های سمت مهاجم در موقعیت‌های منطبق با این PGN و ترفیع‌های غیرِوزیر همراه با کیش زودتر وارد جست‌وجوی موتور می‌شوند. ترتیب نهایی همچنان به کیفیت حرکت و دفاع حریف وابسته است.
+
+## کاوش Brilliant با ChatGPT
+
+در دسکتاپ، از **کلید API** در پنل **تحلیل موقعیت**، کلید حساب OpenAI API را تنظیم کنید. در ویندوز، برنامه کلید را با حفاظت حساب فعلی ذخیره می‌کند و حالت فقط گوشی نیز در اجرای بعدی به آن دسترسی دارد. می‌توانید پیش از اجرا متغیر `OPENAI_API_KEY` را هم تنظیم کنید. دکمهٔ **Brilliant با ChatGPT** در پنل اصلی گوشی و دسکتاپ در دسترس است. برای این دکمه اینترنت و اعتبار OpenAI API لازم است. تحلیل محلی بدون کلید و اینترنت کار می‌کند.
+
+با هر بار زدن دکمه، چیدمان FEN، حرکت‌های قانونی و خط‌های موجود موتور به OpenAI ارسال می‌شوند. برنامه بعد از دریافت حرکت‌های پیشنهادی، آن‌ها را با Stockfish به‌صورت جداگانه با خط مرجع مقایسه می‌کند و اثر قبول قربانی را می‌سنجد. از هر درخواست حداکثر یک حرکت دارای شواهد **Brilliant** به کارت‌ها و فلش‌های پنل اضافه می‌شود. توضیح کارت از خط تأییدشدهٔ موتور می‌آید. با تغییر موقعیت، نتیجهٔ درخواست قبلی روی صفحهٔ تازه ظاهر نمی‌شود. مدل پیش‌فرض `gpt-6.1-terra` است و با متغیر `CHESS_OPENAI_MODEL` می‌توان از مدل دیگری با پشتیبانی از خروجی ساختاریافته در Responses API استفاده کرد.
+
+## استفاده روی گوشی
+
+1. گوشی و کامپیوتر را به یک شبکهٔ محلی متصل کنید.
+2. در برنامهٔ کامپیوتر روی **اتصال گوشی** بزنید. کد QR را با دوربین گوشی اسکن کنید یا نشانی نمایش‌داده‌شده را در مرورگر گوشی باز کنید.
+3. با لمس مهره و خانهٔ مقصد یا کشیدن مهره حرکت کنید. وضعیت صفحه و تحلیل در هر دو دستگاه همگام می‌شوند. پردازش Stockfish روی کامپیوتر انجام می‌شود.
+
+با **بازی جدید** زیر صفحهٔ گوشی، موقعیت و تاریخچهٔ حرکت‌ها در هر دو دستگاه از ابتدا شروع می‌شوند. بالای صفحهٔ گوشی، رنگ مهره، نام حرکت و آیکن ارزیابی آخرین حرکت نمایش داده می‌شود. همان آیکن کنار مهرهٔ جابه‌جاشده هم دیده می‌شود. فلش نقطه‌چین حرکت انجام‌شده را نشان می‌دهد و فلش‌های شماره‌دار به کارت‌های تحلیل مربوط‌اند.
+
+تا وقتی اشتراک فعال است، لینک دسترسی به صفحه را می‌دهد. برای پایان اتصال، **قطع اتصال** را بزنید یا برنامهٔ کامپیوتر را ببندید. اگر Windows Firewall اجازه خواست، دسترسی را برای شبکهٔ خصوصی خانه تأیید کنید.
+
+### حالت فقط گوشی
+
+`Stockfish Phone.exe` را از همان پوشهٔ استخراج‌شده اجرا کنید. در آغاز، کامپیوتر پنجرهٔ موقت QR را نشان می‌دهد. گوشی و کامپیوتر را به یک شبکهٔ محلی وصل کنید، کد را با دوربین اسکن کنید و پیوند را در مرورگر باز کنید. پس از دریافت اولین وضعیت صفحه در گوشی، پنجرهٔ QR خودکار بسته می‌شود. میزبان بدون پنجره و آیکن در تسک‌بار یا System Tray ادامه می‌دهد.
+
+با **ورود FEN / PGN** در گوشی می‌توانید از موقعیت دلخواه شروع کنید یا یک بازی را باز کرده و با «بعدی» مرور کنید. برای پایان نشست، در گوشی **توقف میزبان** را بزنید. پیش از اتصال هم می‌توانید میزبان را از پنجرهٔ QR متوقف کنید. اگر تب گوشی را ببندید، تا زمانی که میزبان روشن است همان نشانی را می‌توانید دوباره باز کنید. از سورس هم `python main.py --phone-only` همین حالت را راه می‌اندازد.
+
+#### اسکن خودکار صفحهٔ کامپیوتر
+
+در دسکتاپ با `Start.cmd` یا در حالت گوشی با `Start-Phone.cmd`، صفحهٔ دوبعدی شطرنج را کامل باز کنید و **اسکن خودکار صفحه** را بزنید. نیازی به کادر کشیدن نیست. وقتی پیام «صفحه همگام است» ظاهر شد، حرکت‌های هر دو طرف دنبال می‌شوند. اگر چند صفحه باز است، صفحهٔ موردنظر را بزرگ‌تر کنید یا بقیه را ببندید. اسکن تا زمان فعال‌کردن دکمه خاموش است. تصویر در کامپیوتر پردازش می‌شود و به گوشی فرستاده نمی‌شود.
+
+برای اسکن ۶۴ طرح دوبعدی مهره نمونهٔ مرجع وجود دارد. فایل `chess_analyzer/screen_shapes.npz` باید کنار ماژول اسکن باشد. برنامه برای پیدا کردن صفحه به رنگ سبز یا قهوه‌ای وابسته نیست. لبهٔ خانه‌ها، بافت زمینه، شکل و روشنایی مهره‌ها را می‌سنجد. در تصویرهای کم‌کنتراست، اگر نتیجهٔ خاکستری مبهم باشد، کانال‌های رنگ را هم بررسی می‌کند. در صفحه‌های خیلی کوچک، سه‌بعدی، تم‌های سفارشی یا وقتی مهره با خانه هم‌رنگ است ممکن است نتواند همهٔ خانه‌ها را بخواند.
+
+**شروع Chess960** از چیدمان اولیه به‌طور خودکار تشخیص داده می‌شود. رنگ پایین صفحه، نوبت سفید و حق قلعهٔ هر دو رخ هم تنظیم می‌شوند. نام Chess960 کنار شمارهٔ حرکت دیده می‌شود. گزینهٔ کنار اسکن برای انتخاب دستی نوع بازی است. برای شروع شمارهٔ ۵۱۸ که دقیقاً شبیه شطرنج معمولی است یا وقتی از وسط یک بازی Chess960 شروع می‌کنید، پیش از اسکن آن را فعال کنید. برای عوض کردن این گزینه ابتدا اسکن را متوقف کنید.
+
+اگر طرح مهره‌ها برای برنامه ناشناخته است و شمارهٔ شروع را دارید، ابتدا از **ورود FEN** استفاده کنید. برای نمونه `960 123` چیدمان شمارهٔ ۱۲۳ را آماده می‌کند. شماره‌ها از ۰ تا ۹۵۹ هستند. برای یادگیری طرح، صفحهٔ بیرونی باید همین چیدمان را نشان بدهد. برای قلعه‌رفتن دستی در Chess960 شاه و سپس رخ همان سمت را انتخاب کنید. در بعضی چیدمان‌ها شاه یا رخ در جای خود می‌ماند.
+
+از یک تصویر وسط بازی نمی‌توان همهٔ حقوق قلعه، آن‌پاسان و سابقهٔ تکرار را تعیین کرد. برای حفظ این اطلاعات از شروع بازی اسکن کنید یا ابتدا PGN را تا موقعیت موردنظر جلو ببرید. برای تعیین دقیق حق قلعه می‌توانید FEN را با پیشوند `960 ` وارد کنید. در Shredder-FEN حرف ستون هر رخ حق قلعه را تعیین می‌کند. اگر نوبت معلوم نباشد، تحلیل تا اولین حرکت قانونیِ قابل تشخیص یا انتخاب **نوبت سفید** یا **نوبت سیاه** صبر می‌کند.
+
+برنامه تغییرات را با دو تصویر و قوانین شطرنج بررسی می‌کند. اگر چند حرکت جا افتاده باشد، می‌تواند دنبالهٔ قانونی یکتا را تا سه نیم‌حرکت بازیابی کند. هنگام ابهام در نوع مهره یا مسیر حرکت، آخرین موقعیت معتبر و تحلیل آن حفظ می‌شود. در این حالت نشانگر را از روی صفحه بردارید، پنجره را کمی بزرگ‌تر کنید و اجازه دهید حرکت مهره تمام شود. اگر به یک بازی دیگر یا پوزیشنی دور از تاریخچه رفته‌اید، **توقف اسکن** را بزنید و دوباره اسکن را شروع کنید.
+
+**تشخیص از روی حرکت** با همان دکمهٔ اسکن فعال می‌شود. در دسکتاپ و گوشی، پیام «a4 · رخ یا وزیر» یعنی هر دو مهره می‌توانند با حرکت‌های دیده‌شده به آن خانه رسیده باشند. اگر مهره از a4 به c6 برود، مسیر مورب احتمال رخ را حذف می‌کند. اسکنر پس از تأیید در دو تصویر و در صورت یکتا بودن مسیر قانونی، حرکت‌های معوق را یک‌جا روی صفحه اعمال می‌کند. مسیر هر مهره در حافظهٔ همان جلسه دنبال می‌شود. گرفتن مهره، آن‌پاسان، ارتقای پیاده و جابه‌جایی شاه و رخ در Chess960 در این سابقه لحاظ می‌شوند.
+
+برای حفظ سرعت، اسکنر حداکثر دو خانه با شکل مبهم، ۱۸ مسیر و ۱۲ نیم‌حرکت را در حالت انتظار بررسی می‌کند. اگر شواهد کافی نباشد، آخرین وضعیت معتبر حفظ می‌شود. در شروع خودکار از وسط بازی، اگر دو شکل خیلی نزدیک باشند، یک احتمال دوم هم برای بازبینی نگه داشته می‌شود. وقتی همان مهره حرکتی انجام دهد که با تشخیص اولیه نمی‌خواند، اسکنر تصویر مقصد و قانونی بودن حرکت‌ها را از شروع اسکن دوباره بررسی می‌کند. اگر تشخیص اصلاح شود، نام خانهٔ اولیه در پیام وضعیت می‌آید. این بازبینی نوع مهره‌های چیدمان تأییدشدهٔ FEN یا PGN را عوض نمی‌کند.
+
+برای بازسازی بانک عددی، ابزار `tools/build_screen_shapes.py` از هر پوشهٔ ورودی دوازده PNG شفاف مانند `wp.png` و `bk.png` می‌گیرد. مرجع شکل‌ها از طرح‌های [Lichess](https://github.com/lichess-org/lila/tree/master/public/piece) و [مجموعهٔ طرح‌های Chess.com](https://github.com/GiorgioMegrelli/chess.com-boards-and-pieces/tree/51131f1e8eb89d62f7d23ecc023f39a36e39dd24) استخراج شده است. بانک فقط اندازه‌گیری‌های عددی دارد و اسکن به دانلود تصاویر نیاز ندارد.
+
+## بازبینی Fair Play
+
+از دکمهٔ **بازبینی Fair Play** یک PGN باز کنید و با «قبلی» و «بعدی» نوبت‌های آن را مرور کنید. بازیِ ثبت‌شده می‌تواند هنوز نتیجهٔ نهایی نداشته باشد. اگر الگوی انتخاب‌های یک طرف نسبت به مرجع غیرمعمول باشد، در نوبت‌هایی که بیشترین سهم را در آن الگو داشته‌اند، برچسب «مشکوک به کمک موتور» همراه با دلیل نشان داده می‌شود. این بخش در رابط گوشی هم قابل مرور است.
+
+برای پیگیری حین بازی، همان فایل PGN با نتیجهٔ `*` را یک بار باز کنید. اگر منبع ثبت بازی حرکت تازه را در همان فایل ذخیره کند، برنامه پس از خواندن نسخه‌ای پایدار و دارای علامت پایان، نوبت را وارد بازبینی می‌کند. در زمان ذخیرهٔ ناقص یا خرابی فایل، آخرین نسخهٔ معتبر روی صفحه می‌ماند. با «قبلی» می‌توانید روی نوبتی قدیمی بمانید و با برگشتن به آخرین نوبت، پیگیری را ادامه دهید.
+
+بررسی از روی انتخاب‌های انجام‌شده در فایل و ارزیابی Stockfish 19 انجام می‌شود. برنامه نوبت‌های آغازین، موقعیت‌های تکراری، پاسخ‌های محدود، بازپس‌گیری‌های فوری و گزینه‌های تقریباً هم‌ارزش را کنار می‌گذارد. در مرحلهٔ اول، تصمیم‌های قابل‌مقایسه با بازیکنان مستقلِ هم‌رده در همان گروه زمانی مقایسه می‌شوند. در مرحلهٔ دوم، همهٔ تطابق‌های مؤثرِ یک الگوی غیرمعمول دوباره عمیق‌تر بررسی می‌شوند و تصمیم آماری با شمارِ تطابق‌های تأییدشده محاسبه می‌شود. شواهد ناکافی در پنل با همین عنوان نمایش داده می‌شود. این خروجی برای بازبینی انسانی است.
+
+مرجع همراه از نمونه‌ای از بازی‌های عمومی ریتینگ‌دار بلیتز و رپید لیچس در ژانویهٔ ۲۰۲۵ ساخته شده است. بازه‌های مرجع ۸۰۰–۱۱۹۹، ۱۲۰۰–۱۵۹۹ و ۱۶۰۰–۱۹۹۹ هستند. آن را روی PGN استاندارد لیچس با سرآیندهای `Site`، `TimeControl` و ریتینگ بازیکنان به کار ببرید. پوشش به گروه زمانی، ریتینگ و تعداد نوبت‌های قابل‌مقایسه بستگی دارد. [پایگاه دادهٔ عمومی لیچس](https://database.lichess.org/)
+
+## پیشنهاد بر اساس Elo
+
+بازهٔ Elo بالای پنل اصلی در گام‌های ۲۰۰ واحدی انتخاب می‌شود. برنامه سلامت شطرنجی گزینه‌ها را با سنجش افت ارزیابی، حفظ موقعیت و ادامهٔ مات بررسی می‌کند. سپس مهرهٔ زیر حمله، گسترش، قلعه، تعویض، چنگال، ترفیع و جبران قربانی را از روی صفحه و خط موتور تشخیص می‌دهد. هرچه رسیدن به هدف حرکت به پاسخ‌های بیشتر یا واگذاری ماده وابسته باشد، پیش‌نیاز محاسباتی آن بالاتر است. با تغییر بازه، برنامه همان نتایج موتور را دوباره رتبه‌بندی می‌کند و تا سه حرکت سالمِ هم‌سطح را در ابتدای پنل می‌آورد.
+
+| بازه‌های Elo | نمونهٔ مفاهیم قابل‌پیشنهاد |
+| --- | --- |
+| ۴۰۰ تا ۸۰۰ | گسترش، مرکز، قلعه، گرفتنِ آزاد، پاسخ به کیش و مات مستقیم |
+| ۸۰۰ تا ۱۰۰۰ | تعویض ساده، نجات مهرهٔ زیر حمله، پیشروی پیادهٔ رونده و چنگال با پاسخ محدود |
+| ۱۰۰۰ تا ۱۴۰۰ | مات در دو با چند دفاع، حملهٔ دوگانه، طرح‌های پوزیسیونی و واگذاری پیاده |
+| ۱۴۰۰ تا ۱۸۰۰ | محاسبهٔ چندمرحله‌ای و جبران مادی در خطوط اجباری کوتاه‌تر |
+| ۱۸۰۰ تا ۲۲۰۰ | قربانی با جبران دیرتر، ترفیع به مهره‌ای غیر از وزیر و شبکه‌های مات پیچیده‌تر |
+| ۲۲۰۰ تا ۲۶۰۰ | ترکیب‌های طولانی و انتخاب دقیق‌تر میان خطوط نزدیک |
+
+این بازه‌ها پیش‌فرض آموزشی برنامه‌اند. برچسب «دشوار برای این سطح» روی حرکت سالمی می‌آید که فهم آن محاسبه یا مفاهیم بالاتری می‌خواهد. اگر هیچ گزینهٔ سالمِ هم‌سطح پیدا نشود، این وضعیت در پنل مشخص می‌شود و بازیکن می‌تواند خط موتور را برای مطالعه باز کند. مات مستقیم و تنها پاسخ قانونی با بررسی خودِ صفحه تشخیص داده می‌شوند.
+
+## آرشیو بازی‌ها و گشایش‌ها
+
+آرشیو محلی `historical_games.pgn` شامل ۵۴ بازی است. چهار بازی ارسالی، ۲۲ بازی میخائیل تال و ۲۸ بازی هیکارو ناکامورا در آن قرار دارند. بازی‌های ناکامورا هر ۱۴ دور تورنمنت نامزدهای ۲۰۲۲ و هر ۱۴ دور تورنمنت نامزدهای ۲۰۲۴ را پوشش می‌دهند. تطبیق بر اساس چیدمان مهره‌ها، نوبت، حق قلعه و آن‌پاسان قانونی است. نام بازیکن کنار هر حرکت به صاحب همان نوبت اشاره می‌کند. [آرشیو نامزدهای ۲۰۲۲](https://www.pgnmentor.com/events/Candidates2022/) · [دور دوازدهم ۲۰۲۲](https://lichess.org/broadcast/fide-candidates-tournament-2022/round-12/ZfmMC2Gh) · [آرشیو نامزدهای ۲۰۲۴](https://www.pgnmentor.com/events/Candidates2024/) · [حرکت‌های مسابقهٔ تال و بوتوینیک](https://www.olimpbase.org/ind-wcc/wc1960-wch.html)
+
+راهنمای گشایش در پنل اصلی، سیسیلی و اسکاندیناوی را پس از `1.e4` و شاخهٔ سوئدی دفاع تاراش را در ترتیب حرکات مرتبط نشان می‌دهد. گشایش‌ها و تحلیل با فایل‌های همین پوشه کار می‌کنند. برای استفاده از گوشی، شبکهٔ محلی کافی است. [شاخهٔ سوئدی دفاع تاراش](https://matthewsadler.me.uk/openings/the-swedish-variation-of-the-tarrasch-defence/)
+
+## موتور و اجرای سورس
+
+نسخهٔ همراه خودکار پیدا می‌شود. برای استفاده از نسخهٔ خودتان، فایل اجرایی سازگارِ `stockfish*.exe` را در `engine` بگذارید و برنامه را دوباره باز کنید. اگر نسخهٔ شما به فایل‌های NNUE جداگانه نیاز دارد، آن‌ها را کنار همان فایل اجرایی نگه دارید. [راهنمای نصب Stockfish](https://official-stockfish.github.io/docs/stockfish-wiki/Download-and-usage.html)
+
+برای اجرا از سورس در ویندوز، از `Start.cmd` با Python 3.11+ و Tcl/Tk استفاده کنید. اسکریپت محیط محلی را روی همان دستگاه می‌سازد، محیط نامعتبر را دوباره می‌سازد و وابستگی‌ها را نصب می‌کند. پس از نصب، برنامه، موتور و مرور فایل‌ها آفلاین کار می‌کنند.
+
+```powershell
+python -m pip install -r requirements.txt
+python main.py
+```
+
+Stockfish 19 با مجوز GPLv3 عرضه می‌شود. متن مجوز و نام مشارکت‌کنندگان در `engine/bundled-stockfish` قرار دارند. [آرشیو رسمی باینری و سورس](https://github.com/official-stockfish/Stockfish/releases/tag/sf_19) · [سورس Stockfish 19](https://github.com/official-stockfish/Stockfish/tree/sf_19) · [سورس و مجوز python-chess 1.11.2](https://pypi.org/project/chess/1.11.2/)
+
+Berserk 14 در شیوه‌های «فشار با کیش» و «قربانی و ابتکار» به کار می‌رود. نسخه‌های AVX2 و x86-64 و سورس و شبکهٔ متناظر با مجوز GPLv3 در `engine/bundled-berserk` همراه برنامه‌اند. اگر Berserk در دسترس نباشد، کاوش با Stockfish ادامه دارد. برای اجرای سورس روی پلتفرم دیگر می‌توانید باینری سازگارِ Berserk را در همان پوشه قرار دهید. [انتشار رسمی Berserk 14](https://github.com/jhonnold/berserk/releases/tag/14)
+
+
+
+============================================================================
+FILE: Start-Phone.cmd (50 lines, 1593 B)
+============================================================================
+@echo off
+setlocal
+cd /d "%~dp0" || goto failed
+set "STUDIO_PY=.venv\Scripts\python.exe"
+set "STUDIO_PYW=.venv\Scripts\pythonw.exe"
+set "STUDIO_CHECK=import sys, tkinter; sys.exit(sys.version_info < (3, 11))"
+if not exist "%STUDIO_PYW%" goto setup
+"%STUDIO_PY%" -c "%STUDIO_CHECK%" >nul 2>&1
+if not errorlevel 1 goto dependencies
+
+:setup
+where py >nul 2>&1
+if not errorlevel 1 (
+    py -3 -c "%STUDIO_CHECK%" >nul 2>&1
+    if not errorlevel 1 (
+        py -3 -m venv .venv
+        if not errorlevel 1 goto dependencies
+    )
+)
+python -c "%STUDIO_CHECK%" >nul 2>&1
+if errorlevel 1 goto failed
+python -m venv .venv
+if errorlevel 1 goto failed
+
+:dependencies
+if not exist "%STUDIO_PYW%" goto failed
+"%STUDIO_PY%" -c "import tkinter, chess, numpy, qrcode, PIL.ImageGrab" >nul 2>&1
+if not errorlevel 1 goto launch
+if exist "%~dp0wheels" (
+    "%STUDIO_PY%" -m pip --disable-pip-version-check install --no-index --find-links "%~dp0wheels" -r requirements.txt
+    if not errorlevel 1 goto verify
+    "%STUDIO_PY%" -m pip --disable-pip-version-check install --no-cache-dir --find-links "%~dp0wheels" -r requirements.txt
+    if not errorlevel 1 goto verify
+)
+"%STUDIO_PY%" -m pip --disable-pip-version-check install --no-cache-dir -r requirements.txt
+if errorlevel 1 goto failed
+
+:verify
+"%STUDIO_PY%" -c "import tkinter, chess, numpy, qrcode, PIL.ImageGrab"
+if errorlevel 1 goto failed
+
+:launch
+start "" "%STUDIO_PYW%" "%~dp0main.py" --phone-only
+if errorlevel 1 goto failed
+exit /b 0
+
+:failed
+echo Setup failed. Install Python 3.11 or newer with Tcl/Tk and run Start-Phone.cmd again.
+pause
+exit /b 1
+
+
+
+============================================================================
+FILE: Start.cmd (50 lines, 1574 B)
+============================================================================
+@echo off
+setlocal
+cd /d "%~dp0" || goto failed
+set "STUDIO_PY=.venv\Scripts\python.exe"
+set "STUDIO_PYW=.venv\Scripts\pythonw.exe"
+set "STUDIO_CHECK=import sys, tkinter; sys.exit(sys.version_info < (3, 11))"
+if not exist "%STUDIO_PYW%" goto setup
+"%STUDIO_PY%" -c "%STUDIO_CHECK%" >nul 2>&1
+if not errorlevel 1 goto dependencies
+
+:setup
+where py >nul 2>&1
+if not errorlevel 1 (
+    py -3 -c "%STUDIO_CHECK%" >nul 2>&1
+    if not errorlevel 1 (
+        py -3 -m venv .venv
+        if not errorlevel 1 goto dependencies
+    )
+)
+python -c "%STUDIO_CHECK%" >nul 2>&1
+if errorlevel 1 goto failed
+python -m venv .venv
+if errorlevel 1 goto failed
+
+:dependencies
+if not exist "%STUDIO_PYW%" goto failed
+"%STUDIO_PY%" -c "import tkinter, chess, numpy, qrcode, PIL.ImageGrab" >nul 2>&1
+if not errorlevel 1 goto launch
+if exist "%~dp0wheels" (
+    "%STUDIO_PY%" -m pip --disable-pip-version-check install --no-index --find-links "%~dp0wheels" -r requirements.txt
+    if not errorlevel 1 goto verify
+    "%STUDIO_PY%" -m pip --disable-pip-version-check install --no-cache-dir --find-links "%~dp0wheels" -r requirements.txt
+    if not errorlevel 1 goto verify
+)
+"%STUDIO_PY%" -m pip --disable-pip-version-check install --no-cache-dir -r requirements.txt
+if errorlevel 1 goto failed
+
+:verify
+"%STUDIO_PY%" -c "import tkinter, chess, numpy, qrcode, PIL.ImageGrab"
+if errorlevel 1 goto failed
+
+:launch
+start "" "%STUDIO_PYW%" "%~dp0main.py"
+if errorlevel 1 goto failed
+exit /b 0
+
+:failed
+echo Setup failed. Install Python 3.11 or newer with Tcl/Tk and run Start.cmd again.
+pause
+exit /b 1
+
+
+
+============================================================================
+FILE: main.py (5 lines, 74 B)
+============================================================================
+from chess_analyzer.app import run
+
+
+if __name__ == "__main__":
+    run()
+
+
+
+============================================================================
+FILE: requirements.txt (4 lines, 58 B)
+============================================================================
+chess==1.11.2
+qrcode==8.2
+Pillow>=11.2,<14
+numpy>=1.26,<3
+
+
+
+============================================================================
+FILE: chess_analyzer/app.py (875 lines, 45553 B)
+============================================================================
+"""Desktop interface for studying chess positions with Stockfish."""
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tkinter as tk
+from tkinter import filedialog, messagebox, simpledialog, ttk
+
+import chess
+
+from .board import ChessBoard
+from .check_pressure import CREATIVE_PLANS, FREE_PLAN
+from .coach import DEFAULT_BAND
+from .fair_play import GameContext
+from .mixed import ENGINE_SOURCE
+from .opening_mates import ATTACK_EXAMPLES
+from .openai_settings import load_api_key, normalize_api_key, save_api_key
+from .pairing import PairingDialog
+from .pgn_input import LivePgn, file_stamp, read_pgn, read_position
+from .session import (AMBER, BRILLIANT_BUSY, CARD_COUNT, CYAN, GREEN, MATE_EXAMPLE_COLOR, MUTED, RED,
+                      AnalysisSession, DisplayMove, RecordedMove, grade_color, score_text)
+from .training import CREATIVE_STYLE, FREE_OPENING, OPENING_CHOICES, STYLE_CHOICES, WHITE_OPENING_CHOICES
+from .worker import FairPlayJob
+
+
+BACKGROUND = "#080808"
+PANEL = "#121212"
+SURFACE = "#1C1C1C"
+BORDER = "#353535"
+TEXT = "#F2F2F2"
+FONT = "Segoe UI"
+MONO = "Consolas"
+LIVE_PGN_POLL_MS = 600
+
+
+def label(parent, value="", *, color=TEXT, size=10, bold=False, bg=None, **options):
+    return tk.Label(
+        parent, text=value, fg=color, bg=bg or parent.cget("bg"),
+        font=(FONT, size, "bold" if bold else "normal"), bd=0, **options
+    )
+
+
+def button(parent, value, command, *, primary=False, width=None):
+    return tk.Button(
+        parent, text=value, command=command, width=width, takefocus=True, cursor="hand2",
+        bg=GREEN if primary else SURFACE, fg=BACKGROUND if primary else TEXT,
+        activebackground="#D1EAAF" if primary else BORDER,
+        activeforeground=BACKGROUND if primary else TEXT, disabledforeground=MUTED,
+        relief="flat", bd=0, highlightthickness=0, padx=12, pady=7, font=(FONT, 10, "bold"),
+    )
+
+
+class AnalyzerApp(AnalysisSession):
+    def __init__(self, window, app_dir):
+        self.window = window
+        try:
+            from .screen_sync import ScreenSync
+            screen = ScreenSync(exclude_rect=self._window_rect)
+        except ImportError:
+            screen = None
+        super().__init__(app_dir, screen_sync=screen)
+        self.claim_dialog = self.mate_dialog = self.phone_dialog = None
+        self.live_pgn_callback = None
+        self._rendered_grade = None
+        self._rendered_played_detail = None
+        self._last_screen_flipped = None
+        self.key_dialog = None
+
+        window.title("Stockfish Studio — تحلیل شطرنج")
+        window.configure(bg=BACKGROUND)
+        icon = tk.PhotoImage(width=32, height=32)
+        icon.put(GREEN, to=(1, 1, 31, 31))
+        icon.put(BACKGROUND, to=(7, 7, 15, 15))
+        icon.put(BACKGROUND, to=(17, 17, 25, 25))
+        window.iconphoto(True, icon)
+        width = min(1180, window.winfo_screenwidth() - 40)
+        height = min(830, window.winfo_screenheight() - 100)
+        window.geometry(f"{width}x{height}")
+        window.minsize(min(920, width), min(695, height))
+        window.protocol("WM_DELETE_WINDOW", self._close)
+
+        self._build()
+        self._position_changed()
+        self.window.after(30, self._poll)
+
+    def _build(self):
+        styles = ttk.Style(self.window)
+        styles.theme_use("clam")
+        styles.configure(
+            "Elo.TCombobox", fieldbackground=SURFACE, background=SURFACE, foreground=TEXT,
+            arrowcolor=GREEN, bordercolor=BORDER, lightcolor=SURFACE, darkcolor=SURFACE, padding=4,
+        )
+        styles.map("Elo.TCombobox", fieldbackground=[("readonly", SURFACE)], foreground=[("readonly", TEXT)],
+                   selectbackground=[("readonly", SURFACE)], selectforeground=[("readonly", TEXT)])
+        self.window.option_add("*TCombobox*Listbox.background", SURFACE)
+        self.window.option_add("*TCombobox*Listbox.foreground", TEXT)
+        self.window.option_add("*TCombobox*Listbox.selectBackground", GREEN)
+        self.window.option_add("*TCombobox*Listbox.selectForeground", BACKGROUND)
+
+        chrome = tk.Frame(self.window, bg=BACKGROUND)
+        chrome.pack(fill="both", expand=True, padx=20, pady=(13, 10))
+        top = tk.Frame(chrome, bg=BACKGROUND)
+        top.pack(fill="x", pady=(0, 12))
+        identity = tk.Frame(top, bg=BACKGROUND)
+        identity.pack(side="right")
+        mark = tk.Canvas(identity, width=42, height=42, bg=BACKGROUND, highlightthickness=0)
+        mark.pack(side="right", padx=(11, 0))
+        mark.create_rectangle(2, 2, 40, 40, fill=GREEN, outline="")
+        mark.create_rectangle(10, 10, 20, 20, fill=BACKGROUND, outline="")
+        mark.create_rectangle(22, 22, 32, 32, fill=BACKGROUND, outline="")
+        label(identity, "Stockfish Studio", size=21, bold=True, anchor="e").pack(fill="x")
+        label(identity, "تحلیل آفلاین شطرنج", color=MUTED, anchor="e").pack(fill="x")
+
+        button(top, "بازی جدید", self._reset, primary=True).pack(side="left")
+        button(top, "ورود FEN", self._load_fen).pack(side="left", padx=7)
+        button(top, "باز کردن PGN", self._load_pgn).pack(side="left")
+        self.phone_button = button(top, "اتصال گوشی", self._share_phone)
+        self.phone_button.pack(side="left", padx=(7, 0))
+        self.fair_play_button = button(top, "بازبینی Fair Play", self._toggle_fair_play)
+        self.fair_play_button.pack(side="left", padx=(7, 0))
+
+        footer = tk.Frame(chrome, bg=BACKGROUND)
+        footer.pack(side="bottom", fill="x", pady=(8, 0))
+        self.engine_status = label(footer, "در حال پیدا کردن Stockfish…", color=MUTED, size=9, anchor="e")
+        self.engine_status.pack(side="right")
+        self.folder_button = button(footer, "پوشهٔ موتور", self._open_engine_folder)
+        self.folder_button.pack(side="left")
+        self.retry = button(footer, "تلاش دوباره", self._position_changed)
+        self.error_details = button(footer, "جزئیات خطا", lambda: None)
+
+        content = tk.Frame(chrome, bg=BACKGROUND)
+        content.pack(fill="both", expand=True)
+        self._position_panel(content)
+        self._analysis_panel(content)
+        self.window.bind("<Left>", lambda event: self._navigate_key(event, self._undo))
+        self.window.bind("<Right>", lambda event: self._navigate_key(event, self._redo))
+
+    def _position_panel(self, content):
+        position = tk.Frame(content, bg=PANEL, highlightbackground=BORDER, highlightthickness=1)
+        position.pack(side="left", fill="both", expand=True, padx=(0, 12))
+        top = tk.Frame(position, bg=PANEL)
+        top.pack(fill="x", padx=15, pady=(11, 2))
+        label(top, "صفحهٔ شطرنج", size=15, bold=True).pack(side="right")
+        self.turn_label = label(top, color=GREEN, bold=True, anchor="w")
+        self.turn_label.pack(side="left")
+
+        controls = tk.Frame(position, bg=PANEL)
+        controls.pack(side="bottom", fill="x", padx=15, pady=(2, 11))
+        self.prev_button = button(controls, "←  قبلی", self._undo)
+        self.prev_button.pack(side="left")
+        self.next_button = button(controls, "بعدی  →", self._redo)
+        self.next_button.pack(side="left", padx=6)
+        button(controls, "چرخاندن", self._flip).pack(side="right")
+        self.move_label = label(controls, color=MUTED, anchor="e", size=9)
+        self.move_label.pack(side="right", padx=(0, 9))
+        self.claim_button = button(controls, "مطالبهٔ مساوی", self._choose_draw_claim)
+
+        self.screen_bar = tk.Frame(position, bg=PANEL)
+        self.screen_button = button(self.screen_bar, "اسکن خودکار صفحه", self._toggle_screen_sync)
+        self.screen_button.pack(side="right")
+        self.screen_960 = tk.BooleanVar(value=False)
+        self.variant_button = tk.Checkbutton(
+            self.screen_bar, text="Chess960", variable=self.screen_960, bg=PANEL, fg=CYAN,
+            activebackground=PANEL, activeforeground=CYAN, selectcolor=PANEL, disabledforeground=MUTED,
+        )
+        self.variant_button.pack(side="right", padx=5)
+        self.screen_turn_white = button(self.screen_bar, "نوبت سفید", lambda: self._choose_screen_turn(chess.WHITE))
+        self.screen_turn_black = button(self.screen_bar, "نوبت سیاه", lambda: self._choose_screen_turn(chess.BLACK))
+        self.screen_status_label = label(self.screen_bar, color=MUTED, size=8, anchor="e")
+        self.screen_status_label.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        if self.screen_sync is not None:
+            self.screen_bar.pack(side="bottom", fill="x", padx=15, pady=(0, 4))
+
+        self.board_view = ChessBoard(position, self._play, background=PANEL, width=440, height=440)
+        self.board_view.pack(fill="both", expand=True, padx=9)
+
+    def _analysis_panel(self, content):
+        analysis = tk.Frame(content, bg=PANEL, width=440, highlightbackground=BORDER, highlightthickness=1)
+        analysis.pack(side="right", fill="both")
+        analysis.pack_propagate(False)
+
+        heading = tk.Frame(analysis, bg=PANEL)
+        heading.pack(fill="x", padx=14, pady=(10, 4))
+        self.analysis_heading = label(heading, "تحلیل موقعیت", size=17, bold=True)
+        self.analysis_heading.pack(side="right")
+        self.band_value = tk.StringVar(value=DEFAULT_BAND.label)
+        self.band_selector = ttk.Combobox(heading, textvariable=self.band_value, values=list(self.band_by_label),
+                                           width=11, state="readonly", style="Elo.TCombobox", font=(MONO, 10))
+        self.band_selector.pack(side="left")
+        self.band_selector.bind("<<ComboboxSelected>>", self._band_changed)
+        self.band_caption = label(heading, "بازهٔ Elo", color=MUTED, size=9)
+        self.band_caption.pack(side="left", padx=6)
+
+        self.preferences = tk.Frame(analysis, bg=PANEL)
+        self.preferences.pack(fill="x", padx=14, pady=(0, 6))
+        self.opening_value = tk.StringVar(value=FREE_OPENING)
+        self.white_opening_value = tk.StringVar(value=FREE_OPENING)
+        self.style_value = tk.StringVar(value=CREATIVE_STYLE)
+        self.creative_plan_value = tk.StringVar(value=FREE_PLAN)
+        for column, (caption, variable, values, weight) in enumerate((
+            ("سبک", self.style_value, STYLE_CHOICES, 2),
+            ("گشایش سیاه", self.opening_value, OPENING_CHOICES, 3),
+            ("گشایش سفید", self.white_opening_value, WHITE_OPENING_CHOICES, 3),
+        )):
+            self.preferences.columnconfigure(column, weight=weight, uniform="preferences")
+            label(self.preferences, caption, color=MUTED, size=9, anchor="e").grid(
+                row=0, column=column, sticky="ew", padx=(3, 1))
+            selector = ttk.Combobox(self.preferences, textvariable=variable, values=values, width=8,
+                                    state="readonly", style="Elo.TCombobox", font=(FONT, 9))
+            selector.grid(row=1, column=column, sticky="ew", padx=(3, 1))
+            selector.bind("<<ComboboxSelected>>", self._preferences_changed)
+
+        self.creative_controls = tk.Frame(self.preferences, bg=PANEL)
+        self.creative_controls.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(5, 0))
+        label(self.creative_controls, "شیوهٔ بازی", color=MUTED, size=9).pack(side="right", padx=(4, 1))
+        self.creative_selector = ttk.Combobox(self.creative_controls, textvariable=self.creative_plan_value,
+                                             values=CREATIVE_PLANS, width=13, state="readonly",
+                                             style="Elo.TCombobox", font=(FONT, 9))
+        self.creative_selector.pack(side="right", padx=4)
+        self.creative_selector.bind("<<ComboboxSelected>>", self._preferences_changed)
+        self.study_button = button(self.creative_controls, "بازی‌های نمونه", self._show_mate_examples)
+        self.pressure_status = label(self.creative_controls, color=GREEN, size=9, anchor="w", wraplength=220)
+        self.pressure_status.pack(side="left", fill="x", expand=True)
+
+        summary = self.analysis_summary = tk.Frame(analysis, bg=PANEL)
+        summary.pack(fill="x", padx=14, pady=(0, 7))
+        self.search_status = label(summary, color=MUTED, size=9, anchor="e")
+        self.search_status.pack(side="right")
+        self.eval_text = label(summary, color=GREEN, size=9, bold=True, anchor="w")
+        self.eval_text.pack(side="left")
+        self.eval_perspective = label(summary, color=MUTED, size=9, anchor="w")
+        self.eval_perspective.pack(side="left", padx=6)
+
+        tactics = tk.Frame(analysis, bg=PANEL)
+        tactics.pack(fill="x", padx=13, pady=(0, 5))
+        self.tactical_button = button(tactics, "کاوش تاکتیکی", self._toggle_tactical_scan)
+        self.tactical_button.pack(side="right")
+        self.mate_button = button(tactics, "مات‌های زودهنگام", self._toggle_quick_mates)
+        self.mate_button.pack(side="right", padx=(5, 0))
+        self.tactical_label = label(tactics, color=MUTED, size=9, anchor="w")
+        self.tactical_label.pack(side="left", fill="x", expand=True)
+
+        self.brilliant_controls = tk.Frame(analysis, bg=PANEL)
+        self.brilliant_controls.pack(fill="x", padx=13, pady=(0, 5))
+        self.brilliant_button = button(self.brilliant_controls, "Brilliant با ChatGPT", self._request_brilliant)
+        self.brilliant_button.pack(side="right")
+        button(self.brilliant_controls, "کلید API", self._configure_openai).pack(side="right", padx=(5, 0))
+        self.brilliant_status = label(self.brilliant_controls, color=CYAN, size=8, anchor="e",
+                                      justify="right", wraplength=175)
+        self.brilliant_status.pack(side="left", fill="x", expand=True)
+
+        self.opening_text = label(analysis, color=GREEN, size=9, anchor="e", justify="right", wraplength=390)
+        self.opening_text.pack(fill="x", padx=14, pady=(0, 4))
+
+        played_box = tk.Frame(analysis, bg=SURFACE, highlightthickness=1, highlightbackground=BORDER)
+        played_box.pack(side="bottom", fill="x", padx=12, pady=(8, 12))
+        played_header = tk.Frame(played_box, bg=SURFACE)
+        played_header.pack(fill="x", padx=9, pady=(6, 1))
+        label(played_header, "حرکت انجام‌شده", bold=True).pack(side="right")
+        self.played_grade = label(played_header, color=GREEN, bold=True, anchor="w")
+        self.played_grade.pack(side="left")
+        self.played_input = label(played_box, color=TEXT, size=8, anchor="e")
+        self.played_reason_box = tk.Frame(played_box, bg=SURFACE)
+        self.played_reason_box.pack(fill="x", padx=9, pady=(0, 5))
+        self.played_reason = tk.Text(self.played_reason_box, height=3, width=1, wrap="word", borderwidth=0,
+                                     highlightthickness=0, background=SURFACE, foreground=MUTED,
+                                     font=(FONT, 9), state="disabled")
+        self.played_reason.tag_configure("right", justify="right")
+        style = ttk.Style(self.window)
+        style.configure("Details.Vertical.TScrollbar", background=BORDER, troughcolor=PANEL, bordercolor=PANEL,
+                        lightcolor=BORDER, darkcolor=BORDER, arrowcolor=MUTED)
+        self.played_reason.pack(side="left", fill="x", expand=True)
+        played_scroll = ttk.Scrollbar(self.played_reason_box, orient="vertical", command=self.played_reason.yview,
+                                      style="Details.Vertical.TScrollbar")
+        played_scroll.pack(side="right", fill="y")
+        self.played_reason.configure(yscrollcommand=played_scroll.set)
+
+        details = tk.Frame(analysis, bg=PANEL)
+        details.pack(side="bottom", fill="x", padx=14)
+        self.details_content = ()
+        self.detail = tk.Text(details, height=3, width=1, wrap="word", borderwidth=0, highlightthickness=0,
+                              padx=5, background=PANEL, foreground=MUTED, font=(FONT, 9), state="disabled")
+        self.detail.tag_configure("lesson", justify="right")
+        self.detail.tag_configure("source", justify="right", foreground=GREEN)
+        self.detail.tag_configure("variation", justify="left", font=(MONO, 9))
+        scrollbar = ttk.Scrollbar(details, orient="vertical", command=self.detail.yview, style="Details.Vertical.TScrollbar")
+        self.detail.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        self.detail.pack(side="left", fill="x", expand=True)
+
+        rows = tk.Frame(analysis, bg=PANEL)
+        rows.pack(fill="both", expand=True, padx=12)
+        self.cards = []
+        for index in range(CARD_COUNT):
+            row = tk.Frame(rows, bg=SURFACE, height=56, highlightthickness=1, highlightbackground=BORDER)
+            row.pack_propagate(False)
+            inner = tk.Frame(row, bg=SURFACE)
+            inner.pack(fill="x", expand=True, padx=9)
+            top = tk.Frame(inner, bg=SURFACE)
+            top.pack(fill="x")
+            number = label(top, color=BACKGROUND, size=9, bold=True, width=2)
+            number.pack(side="left", padx=(0, 6))
+            notation = tk.Frame(top, bg=SURFACE)
+            notation.pack(side="left")
+            evaluation = label(notation, size=9, bold=True, anchor="w")
+            evaluation.configure(font=(MONO, 9, "bold"))
+            evaluation.pack(fill="x")
+            san = label(notation, size=11, bold=True, anchor="w", width=7)
+            san.pack(fill="x")
+            grade = label(top, color=GREEN, size=9, bold=True, anchor="e")
+            grade.pack(side="right")
+            role = label(top, color=MUTED, size=8, anchor="e")
+            role.pack(side="right", padx=(0, 7))
+            bottom = tk.Frame(inner, bg=SURFACE)
+            bottom.pack(fill="x")
+            origin = label(bottom, color=MUTED, size=8, anchor="e")
+            origin.pack(side="right", padx=(6, 0))
+            line = label(bottom, color=MUTED, size=8, anchor="w")
+            line.configure(font=(MONO, 9))
+            line.pack(side="left", fill="x", expand=True)
+            for target in (row, inner, top, bottom, number, notation, san, evaluation, grade, role, line, origin):
+                target.bind("<Button-1>", lambda _event, item=index: self._select(item))
+            self.cards.append((row, number, san, evaluation, grade, role, line, origin))
+
+    def _navigate_key(self, event, callback):
+        if not isinstance(event.widget, ttk.Combobox):
+            callback()
+
+    def _flip(self):
+        self.board_view.flip()
+
+    def _window_rect(self):
+        win = getattr(self, "window", None)
+        if win is None or not win.winfo_exists() or not win.winfo_viewable():
+            return None
+        from .screen_sync import virtual_screen_origin
+        vx, vy = virtual_screen_origin()
+        x = win.winfo_rootx() - vx
+        y = win.winfo_rooty() - vy
+        return x, y, x + win.winfo_width(), y + win.winfo_height()
+
+    def _toggle_screen_sync(self):
+        if self.screen_sync is None or self.fair_play_active:
+            return
+        if self.screen_sync.active:
+            self.screen_sync.stop()
+        else:
+            self.screen_sync.force_960 = self.screen_960.get()
+            self.screen_sync.begin(unknown_turn=self.screen_turn_pending)
+        self._render()
+        self._publish_phone_state()
+
+    def _choose_screen_turn(self, side):
+        if self.screen_sync is None or not self.screen_turn_pending:
+            return
+        board = self.board.copy(stack=False)
+        board.turn = side
+        if not board.is_valid():
+            return
+        self.screen_sync.resolve_turn()
+        self._apply_screen_update(board, (), pending_turn=False)
+
+    def _close_claim_dialog(self):
+        if self.claim_dialog is not None:
+            self.claim_dialog.destroy()
+            self.claim_dialog = None
+
+    def _choose_draw_claim(self):
+        claims = self.claimable
+        if not claims or self.claim_dialog is not None:
+            return
+        if claims[0].move is None:
+            self._claim_draw(None)
+            return
+        dialog = self.claim_dialog = tk.Toplevel(self.window, bg=PANEL)
+        dialog.title("مطالبهٔ مساوی")
+        dialog.transient(self.window)
+        dialog.resizable(False, False)
+        label(dialog, "حرکتی را که برای مطالبه اعلام می‌کنی انتخاب کن.").pack(padx=18, pady=(14, 7))
+        choices = ttk.Combobox(dialog, state="readonly", style="Elo.TCombobox", width=31,
+                               values=[f"{self.board.san(claim.move)} · {claim.name}" for claim in claims])
+        choices.current(0)
+        choices.pack(fill="x", padx=18, pady=(0, 10))
+        actions = tk.Frame(dialog, bg=PANEL)
+        actions.pack(fill="x", padx=18, pady=(0, 12))
+        button(actions, "ثبت مساوی", lambda: self._claim_draw(claims[choices.current()].move),
+               primary=True).pack(side="right")
+        button(actions, "لغو", self._close_claim_dialog).pack(side="left")
+        dialog.protocol("WM_DELETE_WINDOW", self._close_claim_dialog)
+        dialog.bind("<Escape>", lambda _event: self._close_claim_dialog())
+        dialog.update_idletasks()
+        dialog.grab_set()
+        choices.focus_set()
+
+    def _load_fen(self):
+        try:
+            clipboard = self.window.clipboard_get().strip()
+            initial = clipboard if len(clipboard.split()) == 6 and clipboard.count("/") == 7 else ""
+        except tk.TclError:
+            initial = ""
+        entered = simpledialog.askstring("ورود FEN", "رشتهٔ FEN یا شمارهٔ شروع Chess960 را مثل 960 123 وارد کنید.", initialvalue=initial,
+                                        parent=self.window)
+        if not entered:
+            return
+        try:
+            board = read_position(entered)
+        except ValueError:
+            messagebox.showerror("موقعیت نامعتبر", "موقعیت FEN یا شمارهٔ شروع Chess960 معتبر نیست.",
+                                 parent=self.window)
+            return
+        self._install_main_line(board, (), "")
+
+    def _load_pgn(self, *, fair_play=False):
+        title = "باز کردن بازی برای بازبینی Fair Play" if fair_play else "باز کردن بازی PGN"
+        filename = filedialog.askopenfilename(title=title, filetypes=[("PGN", "*.pgn"), ("*", "*.*")],
+                                              parent=self.window)
+        if not filename:
+            return
+        path = Path(filename)
+        try:
+            stamp = file_stamp(path) if fair_play else None
+            game = read_pgn(path, complete=fair_play)
+            if fair_play and game.headers["Result"] != "*" and not game.variations:
+                raise ValueError
+        except (OSError, ValueError):
+            messagebox.showerror("PGN نامعتبر", "باز کردن فایل بازی استاندارد ممکن نشد.", parent=self.window)
+            return
+        if fair_play:
+            self._set_fair_play(True)
+            if game.headers["Result"] == "*" and stamp is not None:
+                self.live_pgn = LivePgn(path, stamp)
+                self.live_pgn_callback = self.window.after(LIVE_PGN_POLL_MS, self._poll_live_pgn)
+            self._install_review_game(game, opening=True)
+        else:
+            self._install_main_line(game.board(), tuple(game.mainline_moves()), "فایل PGN")
+
+    def _close_mate_dialog(self):
+        if self.mate_dialog is not None:
+            self.mate_dialog.destroy()
+            self.mate_dialog = None
+
+    def _show_mate_examples(self):
+        if not self.study_library_visible:
+            return
+        if self.mate_dialog is not None:
+            self.mate_dialog.lift()
+            self.mate_dialog.focus_set()
+            return
+        examples = tuple(ATTACK_EXAMPLES.values())
+        dialog = self.mate_dialog = tk.Toplevel(self.window, bg=PANEL)
+        dialog.title("بازی‌های نمونه")
+        dialog.transient(self.window)
+        dialog.resizable(False, False)
+        selector = ttk.Combobox(dialog, state="readonly", style="Elo.TCombobox", width=53,
+                                values=[f"{example.title} · {example.outcome_label}" for example in examples])
+        selector.pack(fill="x", padx=16, pady=(14, 8))
+        category = label(dialog, color=MUTED, anchor="e", size=9)
+        category.pack(fill="x", padx=16)
+        sequence = label(dialog, color=GREEN, anchor="w", justify="left", wraplength=420)
+        sequence.configure(font=(MONO, 11))
+        sequence.pack(fill="x", padx=16, pady=(0, 7))
+        explanation = label(dialog, color=TEXT, anchor="e", justify="right", wraplength=420)
+        explanation.pack(fill="x", padx=16, pady=(0, 8))
+        controls = tk.Frame(dialog, bg=PANEL)
+        controls.pack(fill="x", padx=16, pady=(0, 14))
+        button(controls, "از موقعیت تاکتیکی",
+               lambda: self._load_mate_example(examples[selector.current()].key, tactical_start=True),
+               primary=True).pack(side="right")
+        button(controls, "از حرکت اول", lambda: self._load_mate_example(examples[selector.current()].key)).pack(
+            side="right", padx=5)
+        button(controls, "بستن", self._close_mate_dialog).pack(side="left")
+
+        def display(_event=None):
+            example = examples[selector.current()]
+            category.configure(text={"reference": "خط ارسالی", "study": "بازی طراحی‌شده",
+                                     "classic": "دام‌ها و الگوهای گشایشی"}[example.group])
+            sequence.configure(text=example.notation)
+            explanation.configure(text=example.explanation)
+
+        selector.current(next((i for i, example in enumerate(examples) if example.key in self.mate_matches), 0))
+        selector.bind("<<ComboboxSelected>>", display)
+        dialog.protocol("WM_DELETE_WINDOW", self._close_mate_dialog)
+        dialog.bind("<Escape>", lambda _event: self._close_mate_dialog())
+        display()
+        selector.focus_set()
+
+    def _install_review_game(self, game, *, opening=False):
+        root = game.board()
+        moves = tuple(game.mainline_moves())
+        earlier = tuple(entry.move for entry in self.recorded_moves + self.redo_moves[::-1])
+        try:
+            context = GameContext.from_headers(game.headers)
+        except ValueError:
+            context = None
+        same_game = (not opening and root.chess960 == self.board.chess960
+                     and root.fen() == self.board.root().fen() and context == self.fair_play_context)
+        self.fair_play_in_progress = game.headers["Result"] == "*"
+        if same_game and earlier == moves and not self.fair_play_error:
+            self._draw_fair_play()
+            self._publish_phone_state()
+            return
+
+        if opening:
+            cursor = len(moves) if self.live_pgn else 0
+        elif not self.redo_moves or not same_game:
+            cursor = len(moves)
+        else:
+            cursor = min(len(self.recorded_moves), len(moves))
+            for index, (old, new) in enumerate(zip(earlier[:cursor], moves[:cursor])):
+                if old != new:
+                    cursor = index
+                    break
+
+        if not same_game or earlier != moves[:len(earlier)]:
+            self.fair_play_marks = None
+        self.fair_play_context = context
+        self.fair_play_pending = True
+        self.fair_play_error = None
+        self.board = root
+        self.recorded_moves = [RecordedMove(move, "فایل PGN") for move in moves[:cursor]]
+        self.redo_moves = [RecordedMove(move, "فایل PGN") for move in reversed(moves[cursor:])]
+        for move in moves[:cursor]:
+            self.board.push(move)
+        snapshot = self.board.copy()
+        for move in moves[cursor:]:
+            snapshot.push(move)
+        self.analysis_revision += 1
+        self.worker.submit(FairPlayJob(self.analysis_revision, snapshot, context=context))
+        self._position_changed()
+
+    def _poll_live_pgn(self):
+        self.live_pgn_callback = None
+        if self.live_pgn is None or self.closing:
+            return
+        game = self.live_pgn.poll()
+        if game is not None:
+            self._install_review_game(game)
+        self.live_pgn_callback = self.window.after(LIVE_PGN_POLL_MS, self._poll_live_pgn)
+
+    def _stop_live_pgn(self):
+        if self.live_pgn_callback is not None:
+            self.window.after_cancel(self.live_pgn_callback)
+            self.live_pgn_callback = None
+        self.live_pgn = None
+
+    def _toggle_fair_play(self):
+        if self.fair_play_active:
+            self._set_fair_play(False)
+            self._position_changed()
+        else:
+            self._load_pgn(fair_play=True)
+
+    def _set_fair_play(self, active):
+        self._stop_live_pgn()
+        if active and self.screen_sync is not None and self.screen_sync.active:
+            self.screen_sync.stop()
+        super()._set_fair_play(active)
+        self.fair_play_button.configure(text="پایان بازبینی" if active else "بازبینی Fair Play")
+        self.analysis_heading.configure(text="بازبینی Fair Play" if active else "تحلیل موقعیت")
+        if active:
+            self.band_selector.pack_forget()
+            self.band_caption.pack_forget()
+            self.preferences.pack_forget()
+            self.mate_button.pack_forget()
+        elif not self.band_selector.winfo_manager():
+            self.band_selector.pack(side="left")
+            self.band_caption.pack(side="left", padx=6)
+            self.preferences.pack(fill="x", padx=14, pady=(0, 6), before=self.analysis_summary)
+            self.mate_button.pack(side="right", padx=(5, 0), after=self.tactical_button)
+
+    def _open_engine_folder(self):
+        path = self.app_dir / "engine"
+        try:
+            path.mkdir(exist_ok=True)
+            if sys.platform == "win32":
+                os.startfile(path)
+            else:
+                command = "open" if sys.platform == "darwin" else "xdg-open"
+                subprocess.Popen([command, str(path)])
+        except OSError as error:
+            messagebox.showinfo("پوشهٔ موتور", f"{path}\n\n{error}", parent=self.window)
+
+    def _share_phone(self):
+        if self.phone_dialog is not None:
+            self.phone_dialog.focus_pairing()
+            return
+        try:
+            urls = self.start_phone()
+        except OSError as error:
+            messagebox.showerror("اتصال گوشی", str(error), parent=self.window)
+            return
+        self.phone_button.configure(text="اتصال گوشی ●")
+        self.phone_dialog = PairingDialog(self.window, urls, self._stop_phone, self._phone_dialog_closed)
+
+    def _phone_dialog_closed(self):
+        self.phone_dialog = None
+
+    def _stop_phone(self):
+        if self.phone_dialog is not None:
+            self.phone_dialog.destroy()
+        self.stop_phone()
+        self.phone_button.configure(text="اتصال گوشی")
+
+    def _show_engine_error(self, reason):
+        messagebox.showerror("خطای Stockfish", reason, parent=self.window)
+
+    def _show_move_details(self, selection):
+        parts = ()
+        if selection is not None:
+            row = self.card_rows[selection]
+            lesson = row["lesson"]
+            detail = next((entry["detail"] for entry in row["sources"]
+                           if entry["kind"] != "engine" and entry["detail"] not in lesson), "")
+            variation = row["pv"] if any(row[key] for key in ("mate_in", "mate_example", "sacrifice", "pressure", "chain", "plan")) else ""
+            parts = (("lesson", lesson), ("variation", variation), ("source", detail))
+        if self.details_content == parts:
+            return
+        self.details_content = parts
+        self.detail.configure(state="normal")
+        self.detail.delete("1.0", "end")
+        for tag, text in parts:
+            if text:
+                self.detail.insert("end", f"{text}\n", tag)
+        self.detail.configure(state="disabled")
+        self.detail.yview_moveto(0)
+
+    def _close(self):
+        self._close_claim_dialog()
+        self._close_mate_dialog()
+        self._stop_live_pgn()
+        if self.key_dialog is not None:
+            self.key_dialog.destroy()
+            self.key_dialog = None
+        self._stop_phone()
+        self.close()
+        self.window.withdraw()
+        self._finish_close()
+
+    def _finish_close(self):
+        if self.worker.is_alive():
+            self.window.after(20, self._finish_close)
+        else:
+            self.window.destroy()
+
+
+    def _position_changed(self, *, verified_played=None):
+        self._close_claim_dialog()
+        self._close_mate_dialog()
+        super()._position_changed(verified_played=verified_played)
+
+    def _poll(self):
+        if not self.closing:
+            self.poll()
+            self.window.after(16 if self.screen_sync and self.screen_sync.active else 35, self._poll)
+
+    def _request_brilliant(self):
+        if self.api_result.status in BRILLIANT_BUSY:
+            self._stop_brilliant()
+        elif not self.api_key:
+            self._configure_openai()
+        elif error := self.search_brilliant():
+            self.brilliant_status.configure(text=error)
+
+    def _configure_openai(self):
+        if self.key_dialog is not None:
+            self.key_dialog.lift()
+            return
+        dialog = self.key_dialog = tk.Toplevel(self.window, bg=PANEL)
+        dialog.title("کلید API برای ChatGPT")
+        dialog.transient(self.window)
+        dialog.resizable(False, False)
+        label(dialog, "کلید OpenAI API را روی همین کامپیوتر وارد کن.", anchor="e").pack(
+            fill="x", padx=18, pady=(14, 7))
+        instructions = ("کلید برای حساب فعلی ویندوز رمزگذاری می‌شود." if os.name == "nt"
+                        else "کلید واردشده تا زمان بستن این نشست در حافظه می‌ماند.")
+        label(dialog, instructions, anchor="e", color=MUTED, size=9).pack(fill="x", padx=18, pady=(0, 5))
+        entry = tk.Entry(dialog, show="•", width=48, font=(MONO, 10), bg=SURFACE, fg=TEXT,
+                         insertbackground=TEXT, relief="flat")
+        entry.pack(fill="x", padx=18, ipady=5)
+        status = label(dialog, "کلید تنظیم شده است." if self.api_key else "", anchor="e", color=MUTED, size=9)
+        status.pack(fill="x", padx=18, pady=(5, 0))
+
+        def close_dialog():
+            self.key_dialog = None
+            dialog.destroy()
+
+        def apply(key):
+            try:
+                cleaned = normalize_api_key(key)
+                save_api_key(cleaned)
+            except ValueError as error:
+                status.configure(text=str(error), fg=RED)
+                return
+            except OSError:
+                status.configure(text="ذخیره یا حذف کلید روی ویندوز انجام نشد.", fg=RED)
+                return
+            self.api_key = cleaned or load_api_key()
+            self._cancel_brilliant()
+            self._draw_lines()
+            self._render(cards_changed=True)
+            self._publish_phone_state()
+            close_dialog()
+
+        actions = tk.Frame(dialog, bg=PANEL)
+        actions.pack(fill="x", padx=18, pady=(7, 14))
+        button(actions, "ذخیره", lambda: apply(entry.get()), primary=True).pack(side="right")
+        if self.api_key:
+            button(actions, "حذف کلید ذخیره‌شده", lambda: apply("")).pack(side="left")
+        dialog.protocol("WM_DELETE_WINDOW", close_dialog)
+        dialog.bind("<Escape>", lambda _event: close_dialog())
+        dialog.bind("<Return>", lambda _event: apply(entry.get()))
+        entry.focus_set()
+
+    def _render(self, *, position_changed=False, cards_changed=False):
+        if position_changed:
+            last_move = self.board.peek() if self.board.move_stack else None
+            self.board_view.set_position(self.board, last_move, interactive=not self._outcome() and not self.fair_play_active and not self.screen_turn_pending)
+            self.prev_button.configure(state="normal" if self.board.move_stack or self.claimed_draw else "disabled")
+            self.next_button.configure(state="normal" if self.redo_moves or self.redo_claim else "disabled")
+            variant = "Chess960 · " if self.board.chess960 else ""
+            self.move_label.configure(text=f"{variant}حرکت {self.board.fullmove_number}")
+            if self.claimable:
+                self.claim_button.pack(side="left")
+            else:
+                self.claim_button.pack_forget()
+            self.played_input.configure(text=self.played_input_text)
+            if self.played_input_text:
+                self.played_input.pack(fill="x", padx=9, pady=(0, 2), before=self.played_reason_box)
+            else:
+                self.played_input.pack_forget()
+        if self.screen_sync is not None:
+            if self.fair_play_active:
+                self.screen_bar.pack_forget()
+            elif not self.screen_bar.winfo_manager():
+                self.screen_bar.pack(side="bottom", fill="x", padx=15, pady=(0, 4))
+            active = self.screen_sync.active
+            if active:
+                self.screen_960.set(self.screen_sync.force_960)
+            self.variant_button.configure(state="disabled" if active else "normal")
+            self.screen_button.configure(
+                text="توقف اسکن" if active else "اسکن خودکار صفحه",
+                fg=GREEN if active else TEXT,
+                state="disabled" if self.fair_play_active else "normal",
+            )
+            if self.screen_turn_pending:
+                if not self.screen_turn_white.winfo_manager():
+                    self.screen_turn_white.pack(side="right", padx=(5, 0))
+                    self.screen_turn_black.pack(side="right", padx=(5, 0))
+            else:
+                self.screen_turn_white.pack_forget()
+                self.screen_turn_black.pack_forget()
+            self.screen_status_label.configure(text=self.screen_sync.message)
+            detected_flip = self.screen_sync.flipped if active else None
+            if isinstance(detected_flip, bool) and detected_flip != self._last_screen_flipped:
+                self._last_screen_flipped = detected_flip
+                self.board_view.set_flipped(detected_flip)
+            elif not active:
+                self._last_screen_flipped = None
+        self.turn_label.configure(text=self.turn_caption)
+        self.search_status.configure(text=self.analysis_label)
+        self.opening_text.configure(text=self.opening_label)
+        self.pressure_status.configure(text=self.pressure_label)
+        self.eval_text.configure(text=self._main_score() or "")
+        self.eval_perspective.configure(text="ارزیابی سفید" if self.lines or self.board_mates else "")
+        self.tactical_button.configure(state="disabled" if self.fair_play_active or self._outcome() else "normal",
+                                       text="توقف کاوش" if self.tactical_status == "running" else "کاوش تاکتیکی")
+        if self.fair_play_active:
+            self.brilliant_controls.pack_forget()
+        elif not self.brilliant_controls.winfo_manager():
+            self.brilliant_controls.pack(fill="x", padx=13, pady=(0, 5), before=self.opening_text)
+        busy = self.api_result.status in BRILLIANT_BUSY
+        self.brilliant_button.configure(text="توقف جست‌وجوی Brilliant" if busy else "Brilliant با ChatGPT",
+                                        state="normal" if busy or self._brilliant_ready() else "disabled")
+        self.brilliant_status.configure(text=self._brilliant_message() or ("" if self.api_key else "کلید API تنظیم نشده"))
+        self.tactical_label.configure(text=self.tactical_caption)
+        self.mate_button.configure(text="مات‌های زودهنگام ✓" if self.quick_mates else "مات‌های زودهنگام",
+                                   fg=MATE_EXAMPLE_COLOR if self.quick_mates else TEXT,
+                                   state="disabled" if self.fair_play_active else "normal")
+        if self.study_library_visible:
+            if not self.study_button.winfo_manager():
+                self.study_button.pack(side="left", before=self.pressure_status)
+        else:
+            self.study_button.pack_forget()
+            self._close_mate_dialog()
+        if self.style_value.get() == CREATIVE_STYLE:
+            self.creative_controls.grid()
+        else:
+            self.creative_controls.grid_remove()
+        grade = self.played_review.label if self.played_review else "Unavailable" if self.played_status == "unavailable" else ""
+        color = grade_color(grade) if self.played_review else MUTED
+        if self.fair_play_active and self.board.move_stack:
+            color = AMBER if self._fair_play_mark().flagged else TEXT
+        self.played_grade.configure(text=self.played_caption, fg=color)
+        if self.played_detail != self._rendered_played_detail:
+            self._rendered_played_detail = self.played_detail
+            self.played_reason.configure(state="normal")
+            self.played_reason.delete("1.0", "end")
+            self.played_reason.insert("1.0", self.played_detail, "right")
+            self.played_reason.configure(state="disabled")
+            self.played_reason.yview_moveto(0)
+        if position_changed or grade != self._rendered_grade:
+            self._rendered_grade = grade
+            self.board_view.show_grade(grade)
+        if self.engine_error:
+            self.engine_status.configure(text="●  موتور در دسترس نیست", fg=RED)
+            if not self.retry.winfo_manager():
+                self.retry.pack(side="left", padx=6)
+                self.error_details.pack(side="left")
+            self.error_details.configure(command=lambda: self._show_engine_error(self.engine_error))
+        else:
+            self.retry.pack_forget()
+            self.error_details.pack_forget()
+            info = self.engine_info
+            engine = (f"●  {info.name}   ·   {info.threads} threads   ·   {info.hash_mb} MB hash" if info
+                      else "در حال پیدا کردن Stockfish…")
+            self.engine_status.configure(text=engine, fg=MUTED)
+        if cards_changed:
+            self._render_cards()
+
+    def _render_cards(self):
+        moves, arrows = self.display_moves, self.arrows
+        for index, (row, number, san, evaluation, grade, role, line, origin) in enumerate(self.cards):
+            if index >= len(moves):
+                row.pack_forget()
+                continue
+            if not row.winfo_manager():
+                row.pack(fill="both", pady=(0, 4))
+            row.pack_configure(expand=len(moves) == len(self.cards))
+            move = moves[index]
+            data = self.card_rows[index]
+            arrow = arrows[index]
+            row.configure(highlightbackground=arrow.color if self.selected == move.move else BORDER, cursor="hand2")
+            number.configure(text=arrow.number, bg=arrow.color, cursor="hand2")
+            san.configure(text=data["san"], cursor="hand2")
+            evaluation.configure(text=data["score"] or "", cursor="hand2")
+            shown_grade = {"Historical": "تاریخی", "Book": "گشایش", "Example": "نمونه"}.get(data["grade"], data["grade"])
+            grade.configure(text=shown_grade,
+                            fg=grade_color(data["grade"]), cursor="hand2")
+            role.configure(text=data["role"], cursor="hand2")
+            line.configure(text=data["pv"], cursor="hand2")
+            labels = [source.label for source in move.sources if source.kind != "engine"]
+            combined = {source.kind for source in move.sources} >= {"archive", "lesson"}
+            scout = next((source.label for source in move.sources if source.kind == "scout"), None)
+            origin.configure(text=scout or ("آرشیو و آموزش" if combined else labels[0] if labels else ENGINE_SOURCE.label),
+                             cursor="hand2")
+        selection = next((index for index, item in enumerate(moves) if item.move == self.selected), None)
+        self._show_move_details(selection)
+        self.board_view.show_arrows(arrows, selection + 1 if selection is not None else None)
+
+
+def run(*, phone_only=False):
+    frozen = getattr(sys, "frozen", False)
+    if sys.platform == "win32":
+        from ctypes import windll
+        try:
+            windll.shcore.SetProcessDpiAwareness(1)
+        except (AttributeError, OSError):
+            pass
+        if frozen:
+            # Preserve shell folders such as Desktop during Tcl path normalization.
+            runtime = Path(sys._MEIPASS).as_posix()
+            native_path = "//?/UNC/" + runtime[2:] if runtime.startswith("//") else "//?/" + runtime
+            os.environ["TCL_LIBRARY"] = f"{native_path}/_tcl_data"
+            os.environ["TK_LIBRARY"] = f"{native_path}/_tk_data"
+    app_dir = Path(sys.executable).resolve().parent if frozen else Path(__file__).resolve().parent.parent
+    if phone_only or "--phone-only" in sys.argv[1:]:
+        from .phone_host import run_phone_host
+        run_phone_host(app_dir)
+        return
+    window = tk.Tk()
+    app = AnalyzerApp(window, app_dir)
+    if "--phone" in sys.argv[1:]:
+        window.after(100, app._share_phone)
+    window.mainloop()
+
+
+
+============================================================================
+FILE: chess_analyzer/board.py (544 lines, 21944 B)
+============================================================================
+"""Resizable chessboard with canvas pieces and legal move input."""
+
+from collections import Counter
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from math import gcd, hypot
+import tkinter as tk
+
+import chess
+
+
+LIGHT_SQUARE = "#D1D1D1"
+DARK_SQUARE = "#686868"
+
+_LAST_SQUARE = ("#C7C1A9", "#7E775E")
+_SELECTED_SQUARE = ("#E6D398", "#B29A65")
+_COORDINATES = ("#353535", "#F1F1F1")
+_BOARD_BORDER = "#303030"
+_ARROW_OUTLINE = "#111111"
+_GRADE_MARKS = {
+    "Best": ("★", "#24683F"), "Great": ("↑", "#284E9E"), "Brilliant": ("✦", "#26809B"),
+    "Good": ("✓", "#597721"), "Forced": ("→", "#465A54"), "Inaccuracy": ("?", "#967115"),
+    "Mistake": ("×", "#A7334A"), "Blunder": ("!", "#922034"),
+    "Unavailable": ("–", "#465A54"),
+}
+
+_BODY = {
+    chess.PAWN: (
+        (26, 23, 38, 23, 38, 34, 44, 48, 20, 48, 26, 34),
+        True,
+    ),
+    chess.KNIGHT: (
+        (17, 48, 20, 43, 27, 39, 30, 32, 24, 36, 16, 36, 13, 32,
+         20, 21, 26, 18, 30, 10, 34, 15, 39, 17, 45, 22, 49, 30,
+         49, 37, 46, 47, 44, 50),
+        False,
+    ),
+    chess.BISHOP: (
+        (32, 14, 36, 18, 42, 24, 46, 31, 44, 37, 38, 40,
+         42, 48, 22, 48, 26, 40, 20, 37, 18, 31, 22, 23, 28, 17),
+        True,
+    ),
+    chess.ROOK: (
+        (16, 13, 23, 13, 23, 20, 29, 20, 29, 13, 35, 13, 35, 20,
+         41, 20, 41, 13, 48, 13, 48, 25, 42, 30, 42, 40, 46, 48,
+         18, 48, 22, 40, 22, 30, 16, 25),
+        False,
+    ),
+    chess.QUEEN: (
+        (13, 22, 24, 29, 22, 16, 29, 24, 32, 12, 35, 24, 42, 16,
+         40, 29, 51, 22, 45, 41, 43, 48, 21, 48, 19, 41),
+        False,
+    ),
+    chess.KING: (
+        (32, 30, 36, 24, 42, 22, 48, 24, 50, 31, 45, 39, 43, 48,
+         21, 48, 19, 39, 14, 31, 16, 24, 22, 22, 28, 24),
+        True,
+    ),
+}
+
+_KING_CROSS = (29, 7, 35, 7, 35, 13, 41, 13, 41, 19,
+               35, 19, 35, 31, 29, 31, 29, 19, 23, 19, 23, 13, 29, 13)
+_PLINTH = (22, 46, 42, 46, 45, 50, 49, 52, 49, 56, 15, 56, 15, 52, 19, 50)
+
+_ORNAMENTS = {
+    chess.PAWN: ((24, 10, 40, 26),),
+    chess.BISHOP: ((29, 9, 35, 15),),
+    chess.QUEEN: (
+        (10, 18, 16, 24), (19, 11, 25, 17), (29, 7, 35, 13),
+        (39, 11, 45, 17), (48, 18, 54, 24),
+    ),
+}
+
+_DETAILS = {
+    chess.PAWN: ((24, 36, 31, 38, 40, 36),),
+    chess.KNIGHT: ((35, 22, 40, 27, 42, 35, 39, 43), (18, 31, 21, 31)),
+    chess.BISHOP: ((34, 31, 40, 24), (24, 38, 31, 40, 40, 38)),
+    chess.ROOK: ((19, 25, 45, 25), (23, 41, 41, 41)),
+    chess.QUEEN: ((20, 39, 32, 42, 44, 39),),
+    chess.KING: ((32, 32, 32, 42), (20, 39, 32, 42, 44, 39)),
+}
+
+_PROMOTIONS = {
+    chess.QUEEN: "وزیر",
+    chess.ROOK: "رخ",
+    chess.BISHOP: "فیل",
+    chess.KNIGHT: "اسب",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class MoveArrow:
+    number: int
+    color: str
+    origin: tuple[float, float]
+    badge: tuple[float, float]
+
+
+def layout_arrows(moves: Sequence[chess.Move], colors: Sequence[str]) -> tuple[MoveArrow, ...]:
+    """Use the same board coordinates, numbering and lanes on both screens."""
+    paths = []
+    for move in moves:
+        x, y = chess.square_file(move.from_square), 7 - chess.square_rank(move.from_square)
+        dx = chess.square_file(move.to_square) - x
+        dy = 7 - chess.square_rank(move.to_square) - y
+        step = gcd(dx, dy)
+        axis_x, axis_y = dx // step, dy // step
+        if axis_x < 0 or (axis_x == 0 and axis_y < 0):
+            axis_x, axis_y = -axis_x, -axis_y
+        axis = (axis_x, axis_y, x * axis_y - y * axis_x)
+        paths.append((x, y, dx, dy, axis))
+
+    line_counts = Counter(path[4] for path in paths)
+    used_lanes = Counter()
+    destination_counts = Counter(move.to_square for move in moves)
+    destinations = {}
+    for square, count in destination_counts.items():
+        if count == 1:
+            continue
+        cols = min(count, 3)
+        rows = (count + cols - 1) // cols
+        col, row = chess.square_file(square), 7 - chess.square_rank(square)
+        destinations[square] = [
+            (col + (index % cols + .5) / cols, row + (index // cols + .5) / rows)
+            for index in range(count)
+        ]
+
+    result = []
+    for index, (move, path, color) in enumerate(zip(moves, paths, colors, strict=True)):
+        x, y, dx, dy, axis = path
+        lane = .62 * ((used_lanes[axis] + .5) / line_counts[axis] - .5)
+        used_lanes[axis] += 1
+        axis_x, axis_y, _ = axis
+        axis_length = hypot(axis_x, axis_y)
+        side_x, side_y = -lane * axis_y / axis_length, lane * axis_x / axis_length
+        length = hypot(dx, dy)
+        ux, uy = dx / length, dy / length
+        start = (x + .5 + ux * .27 + side_x, y + .5 + uy * .27 + side_y)
+        end_x = x + dx + .5 + side_x - ux * .18
+        end_y = y + dy + .5 + side_y - uy * .18
+        slots = destinations.get(move.to_square)
+        if slots:
+            badge = min(slots, key=lambda point: hypot(point[0] - end_x, point[1] - end_y))
+            slots.remove(badge)
+        else:
+            badge = (min(x + dx + .82, max(x + dx + .18, end_x)),
+                     min(y + dy + .82, max(y + dy + .18, end_y)))
+        result.append(MoveArrow(index + 1, color, start, badge))
+    return tuple(result)
+
+
+class ChessBoard(tk.Canvas):
+    """Display a position and send one legal move at a time to the controller."""
+
+    def __init__(
+        self, master: tk.Misc, on_move: Callable[[chess.Move], None], **kwargs
+    ) -> None:
+        kwargs.setdefault("width", 560)
+        kwargs.setdefault("height", 560)
+        kwargs.setdefault("highlightthickness", 0)
+        if "bg" not in kwargs:
+            kwargs.setdefault("background", "#080808")
+        super().__init__(master, **kwargs)
+        self._on_move = on_move
+        self._board = chess.Board()
+        self._interactive = True
+        self._flipped = False
+        self._last_move: chess.Move | None = None
+        self._grade: str | None = None
+        self._arrows: tuple[MoveArrow, ...] = ()
+        self._focused_arrow: int | None = None
+        self._selected: chess.Square | None = None
+        self._selected_moves: tuple[chess.Move, ...] = ()
+        self._pressed_square: chess.Square | None = None
+        self._press_point: tuple[int, int] | None = None
+        self._drag_point: tuple[int, int] | None = None
+        self._promotion: tk.Toplevel | None = None
+        self._left = 0
+        self._top = 0
+        self._tile = 0
+
+        self.bind("<Configure>", self._layout)
+        self.bind("<ButtonPress-1>", self._press)
+        self.bind("<B1-Motion>", self._drag)
+        self.bind("<ButtonRelease-1>", self._release)
+        self.bind("<Button-3>", self._clear_selection)
+        self.bind("<Escape>", self._clear_selection)
+
+    def set_position(self, board: chess.Board, last_move: chess.Move | None = None, *, interactive: bool = True) -> None:
+        self._board = board.copy(stack=False)
+        self._interactive = interactive
+        self._last_move = last_move
+        self._grade = None
+        self._arrows = ()
+        self._focused_arrow = None
+        self._close_promotion()
+        self._clear_selection()
+
+    def flip(self) -> None:
+        self._flipped = not self._flipped
+        self._redraw()
+
+    def set_flipped(self, flipped: bool) -> None:
+        if self._flipped != bool(flipped):
+            self._flipped = bool(flipped)
+            self._redraw()
+
+    def show_arrows(self, arrows: tuple[MoveArrow, ...], focus: int | None = None) -> None:
+        if arrows != self._arrows or focus != self._focused_arrow:
+            self._arrows = arrows
+            self._focused_arrow = focus
+            self._redraw()
+
+    def show_grade(self, grade: str) -> None:
+        if grade != self._grade:
+            self._grade = grade
+            self._redraw()
+
+    def _layout(self, event: tk.Event) -> None:
+        self._tile = max(0, (min(event.width, event.height) - 12) // 8)
+        size = 8 * self._tile
+        self._left = (event.width - size) // 2
+        self._top = (event.height - size) // 2
+        self._redraw()
+
+    def _square_origin(self, square: chess.Square) -> tuple[int, int]:
+        file, rank = chess.square_file(square), chess.square_rank(square)
+        col, row = (7 - file, rank) if self._flipped else (file, 7 - rank)
+        return self._left + col * self._tile, self._top + row * self._tile
+
+    def _square_at(self, x: int, y: int) -> chess.Square | None:
+        if not self._tile:
+            return None
+        col = (x - self._left) // self._tile
+        row = (y - self._top) // self._tile
+        if not (0 <= col < 8 and 0 <= row < 8):
+            return None
+        file, rank = (7 - col, row) if self._flipped else (col, 7 - row)
+        return chess.square(file, rank)
+
+    def _center(self, square: chess.Square) -> tuple[float, float]:
+        x, y = self._square_origin(square)
+        return x + self._tile / 2, y + self._tile / 2
+
+    def _redraw(self) -> None:
+        self.delete("all")
+        if not self._tile:
+            return
+        size = 8 * self._tile
+        self.create_rectangle(
+            self._left - 3, self._top - 3, self._left + size + 3, self._top + size + 3,
+            fill=_BOARD_BORDER, outline="",
+        )
+
+        last_squares = ()
+        if self._last_move:
+            last_squares = (self._last_move.from_square, self._last_move.to_square)
+        checked_king = self._board.king(self._board.turn) if self._board.is_check() else None
+        for square in chess.SQUARES:
+            self._draw_square(square, last_squares, checked_king)
+
+        for square in {move.to_square for move in self._selected_moves}:
+            self._draw_legal_target(square)
+
+        for square, piece in self._board.piece_map().items():
+            if self._drag_point and square == self._selected:
+                continue
+            self._draw_piece(piece, *self._center(square))
+
+        if self._last_move and self._tile >= 24:
+            mark, color = _GRADE_MARKS.get(self._grade, ("…", "#465A54"))
+            x, y = self._square_origin(self._last_move.to_square)
+            size = max(12, round(self._tile * .35))
+            x += self._tile - size - 2
+            y += 2
+            self.create_oval(x, y, x + size, y + size, fill=color, outline="#F1F1F1", width=1,
+                             tags=("move-grade",))
+            self.create_text(x + size / 2, y + size / 2, text=mark, fill="#FFFFFF",
+                             font=("Segoe UI Symbol", -max(8, round(size * .65)), "bold"), tags=("move-grade",))
+        self._draw_arrows()
+        if self._drag_point and self._selected is not None:
+            dragged_piece = self._board.piece_at(self._selected)
+            if dragged_piece:
+                self._draw_piece(dragged_piece, *self._drag_point, tag="dragged")
+
+    def _draw_square(
+        self,
+        square: chess.Square,
+        last_squares: tuple[chess.Square, ...],
+        checked_king: chess.Square | None,
+    ) -> None:
+        file, rank = chess.square_file(square), chess.square_rank(square)
+        shade = 1 - ((file + rank) % 2)
+        fill = (LIGHT_SQUARE, DARK_SQUARE)[shade]
+        if square in last_squares:
+            fill = _LAST_SQUARE[shade]
+        if square == self._selected:
+            fill = _SELECTED_SQUARE[shade]
+        if square == checked_king:
+            fill = ("#E6A891", "#AC655A")[shade]
+        x, y = self._square_origin(square)
+        size = self._tile
+        self.create_rectangle(x, y, x + size, y + size, fill=fill, outline="")
+
+        if size < 24:
+            return
+        offset = max(2, round(size * 0.06))
+        font = ("Segoe UI", -max(9, round(size * 0.18)), "bold")
+        color = _COORDINATES[shade]
+        if file == (7 if self._flipped else 0):
+            self.create_text(x + offset, y + offset, text=rank + 1, anchor="nw", fill=color, font=font)
+        if rank == (7 if self._flipped else 0):
+            self.create_text(
+                x + size - offset, y + size - offset, text=chess.FILE_NAMES[file],
+                anchor="se", fill=color, font=font,
+            )
+
+    def _arrow_point(self, point: tuple[float, float]) -> tuple[float, float]:
+        x, y = point
+        if self._flipped:
+            x, y = 8 - x, 8 - y
+        return self._left + x * self._tile, self._top + y * self._tile
+
+    def _draw_arrows(self) -> None:
+        size = self._tile
+        radius = size * .148
+        ordered = sorted(self._arrows, key=lambda arrow: arrow.number == self._focused_arrow)
+        for arrow in ordered:
+            start_x, start_y = self._arrow_point(arrow.origin)
+            x, y = self._arrow_point(arrow.badge)
+            dx, dy = x - start_x, y - start_y
+            length = hypot(dx, dy)
+            inset = radius + size * .042
+            if length <= inset:
+                continue
+            tip = x - dx / length * inset, y - dy / length * inset
+            head = min(size * .21, (length - inset) * .48)
+            shape = (head * .82, head, size * .09)
+            width = max(2, round(size * (.089 if arrow.number == self._focused_arrow else .065)))
+            tags = ("suggestion-arrow", f"arrow-{arrow.number}")
+            self.create_line(start_x, start_y, *tip, fill=_ARROW_OUTLINE, width=width + 2,
+                             arrow=tk.LAST, arrowshape=shape, capstyle=tk.ROUND, tags=tags)
+            self.create_line(start_x, start_y, *tip, fill=arrow.color, width=width,
+                             arrow=tk.LAST, arrowshape=shape, capstyle=tk.ROUND, tags=tags)
+        for arrow in ordered:
+            x, y = self._arrow_point(arrow.badge)
+            tags = ("suggestion-number", f"number-{arrow.number}")
+            self.create_oval(x - radius, y - radius, x + radius, y + radius,
+                             fill=arrow.color, outline=_ARROW_OUTLINE, width=1, tags=tags)
+            self.create_text(x, y, text=arrow.number, fill=_ARROW_OUTLINE,
+                             font=("Segoe UI", -max(7, round(size * .225)), "bold"), tags=tags)
+
+    def _draw_legal_target(self, square: chess.Square) -> None:
+        x, y = self._center(square)
+        if self._board.piece_at(square):
+            radius = self._tile * 0.43
+            self.create_oval(
+                x - radius, y - radius, x + radius, y + radius,
+                outline="#373737", width=max(2, self._tile // 18),
+            )
+            return
+        radius = max(2, self._tile * 0.11)
+        self.create_oval(x - radius, y - radius, x + radius, y + radius, outline="", fill="#535353")
+
+    def _draw_piece(self, piece: chess.Piece, x: float, y: float, tag: str = "piece") -> None:
+        if self._tile < 8:
+            return
+        scale = self._tile / 64
+        x -= 32 * scale
+        y -= 32 * scale
+        if piece.color == chess.WHITE:
+            fill, outline, detail = "#F4F4F4", "#3F3F3F", "#818181"
+        else:
+            fill, outline, detail = "#212121", "#111111", "#A0A0A0"
+        stroke = max(1, round(1.55 * scale))
+        detail_stroke = max(1, round(1.1 * scale))
+
+        def points(flat: tuple[int, ...]) -> tuple[float, ...]:
+            return tuple((x if i % 2 == 0 else y) + n * scale for i, n in enumerate(flat))
+
+        def polygon(flat: tuple[int, ...], smooth: bool = False) -> None:
+            self.create_polygon(
+                *points(flat), fill=fill, outline=outline, width=stroke,
+                joinstyle=tk.ROUND, smooth=smooth, tags=(tag,),
+            )
+
+        def accent(flat: tuple[int, ...], smooth: bool = False) -> None:
+            self.create_line(
+                *points(flat), fill=detail, width=detail_stroke,
+                capstyle=tk.ROUND, smooth=smooth, tags=(tag,),
+            )
+
+        self.create_oval(*points((14, 54, 50, 59)), fill="#484848", outline="", tags=(tag,))
+        if piece.piece_type == chess.KING:
+            polygon(_KING_CROSS)
+        polygon(*_BODY[piece.piece_type])
+        for oval in _ORNAMENTS.get(piece.piece_type, ()):
+            self.create_oval(*points(oval), fill=fill, outline=outline, width=stroke, tags=(tag,))
+        for line in _DETAILS[piece.piece_type]:
+            accent(line, smooth=True)
+        if piece.piece_type == chess.KNIGHT:
+            self.create_oval(*points((24, 23, 27, 26)), fill=detail, outline="", tags=(tag,))
+        polygon(_PLINTH)
+        accent((22, 51, 42, 51))
+
+    def _press(self, event: tk.Event) -> None:
+        if not self._interactive:
+            return
+        self.focus_set()
+        self._pressed_square = self._square_at(event.x, event.y)
+        self._press_point = (event.x, event.y)
+
+    def _drag(self, event: tk.Event) -> None:
+        if self._drag_point is not None:
+            x, y = self._drag_point
+            self.move("dragged", event.x - x, event.y - y)
+            self._drag_point = (event.x, event.y)
+            return
+        if self._pressed_square is None or self._press_point is None:
+            return
+        x, y = self._press_point
+        if max(abs(event.x - x), abs(event.y - y)) < 5:
+            return
+        if self._board.color_at(self._pressed_square) != self._board.turn:
+            return
+        self._select(self._pressed_square)
+        self._drag_point = (event.x, event.y)
+        self._redraw()
+
+    def _release(self, event: tk.Event) -> None:
+        if not self._interactive:
+            return
+        square = self._square_at(event.x, event.y)
+        pressed = self._pressed_square
+        dragged = self._drag_point is not None
+        self._pressed_square = None
+        self._press_point = None
+        self._drag_point = None
+        if dragged:
+            if not self._try_move(square):
+                self._redraw()
+            return
+        if square is None:
+            self._clear_selection()
+            return
+        if pressed != square:
+            return
+        if self._selected == square:
+            self._clear_selection()
+        elif not self._try_move(square):
+            if self._board.color_at(square) == self._board.turn:
+                self._select(square)
+                self._redraw()
+            else:
+                self._clear_selection()
+
+    def _select(self, square: chess.Square) -> None:
+        self._selected = square
+        self._selected_moves = tuple(
+            move for move in self._board.legal_moves if move.from_square == square
+        )
+
+    def _clear_selection(self, _event: tk.Event | None = None) -> None:
+        self._selected = None
+        self._selected_moves = ()
+        self._pressed_square = None
+        self._press_point = None
+        self._drag_point = None
+        self._redraw()
+
+    def _castling_alias(self, square: chess.Square | None) -> chess.Move | None:
+        if square is None or self._selected is None or self._board.piece_type_at(self._selected) != chess.KING:
+            return None
+        home = 0 if self._board.turn == chess.WHITE else 56
+        for move in self._selected_moves:
+            if not self._board.is_castling(move):
+                continue
+            short = self._board.is_kingside_castling(move)
+            king_dest = home + (6 if short else 2)
+            rook_sq = move.to_square if self._board.chess960 else home + (7 if short else 0)
+            if square in (king_dest, rook_sq):
+                return move
+        return None
+
+    def _try_move(self, square: chess.Square | None) -> bool:
+        moves = [move for move in self._selected_moves if move.to_square == square]
+        if not moves:
+            castle = self._castling_alias(square)
+            if castle is None:
+                return False
+            moves = [castle]
+        if len(moves) == 1:
+            self._clear_selection()
+            self._on_move(moves[0])
+        else:
+            self._redraw()
+            self._choose_promotion(moves)
+        return True
+
+    def _choose_promotion(self, moves: list[chess.Move]) -> None:
+        dialog = tk.Toplevel(self, background="#121212")
+        self._promotion = dialog
+        dialog.title("ارتقای سرباز")
+        dialog.transient(self.winfo_toplevel())
+        dialog.resizable(False, False)
+        dialog.protocol("WM_DELETE_WINDOW", self._close_promotion)
+        dialog.bind("<Escape>", lambda _event: self._close_promotion())
+
+        tk.Label(
+            dialog, text="مهرهٔ جایگزین را انتخاب کنید", background="#121212",
+            foreground="#F2F2F2", font=("Segoe UI", 13), padx=18, pady=14,
+        ).pack()
+        buttons = tk.Frame(dialog, background="#121212")
+        buttons.pack(padx=14, pady=(0, 14))
+        queen_button = None
+        for move in sorted(moves, key=lambda option: option.promotion or 0, reverse=True):
+            button = tk.Button(
+                buttons, text=_PROMOTIONS[move.promotion], command=lambda m=move: self._promote(m),
+                width=7, relief="flat", borderwidth=0, background="#242424", foreground="#F2F2F2",
+                activebackground="#353535", activeforeground="#FFFFFF", font=("Segoe UI", 11),
+                cursor="hand2", padx=3, pady=4,
+            )
+            button.pack(side="right", padx=3)
+            button.bind("<Return>", lambda _event, choice=button: choice.invoke())
+            if move.promotion == chess.QUEEN:
+                queen_button = button
+        dialog.update_idletasks()
+        x = self.winfo_rootx() + (self.winfo_width() - dialog.winfo_reqwidth()) // 2
+        y = self.winfo_rooty() + (self.winfo_height() - dialog.winfo_reqheight()) // 2
+        dialog.geometry(f"+{max(0, x)}+{max(0, y)}")
+        dialog.grab_set()
+        if queen_button is not None:
+            queen_button.focus_set()
+
+    def _close_promotion(self) -> None:
+        if self._promotion is not None:
+            self._promotion.destroy()
+            self._promotion = None
+
+    def _promote(self, move: chess.Move) -> None:
+        self._close_promotion()
+        if move in self._board.legal_moves:
+            self._clear_selection()
+            self._on_move(move)
+
+
+
+============================================================================
+FILE: chess_analyzer/lan.py (288 lines, 11063 B)
+============================================================================
+"""Serve the current analysis session to a browser on a private IPv4 network."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from contextlib import suppress
+import errno
+from hmac import compare_digest
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from ipaddress import IPv4Address, IPv4Network
+import json
+import logging
+from pathlib import Path
+import re
+from secrets import token_urlsafe
+import socket
+from threading import Thread
+
+
+DEFAULT_PORT = 8765
+MAX_ACTION_BYTES = 64 * 1024
+LOGGER = logging.getLogger(__name__)
+PRIVATE_NETWORKS = tuple(IPv4Network(network) for network in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16",
+))
+PAGE_TYPES = {
+    "index.html": "text/html; charset=utf-8",
+    "styles.css": "text/css; charset=utf-8",
+    "app.js": "application/javascript; charset=utf-8",
+}
+ART_TYPES = {".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp", ".ico": "image/x-icon"}
+CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+)
+
+
+def _private(address: IPv4Address) -> bool:
+    return any(address in network for network in PRIVATE_NETWORKS)
+
+
+def lan_addresses() -> list[str]:
+    """List private addresses, preferring the interface on the default route."""
+    candidates = []
+    with suppress(OSError), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        # UDP connect selects a local interface without sending a packet.
+        probe.connect(("192.0.2.1", 9))
+        candidates.append(probe.getsockname()[0])
+    with suppress(OSError):
+        candidates.extend(
+            info[4][0] for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET, socket.SOCK_STREAM)
+        )
+    return [address for address in dict.fromkeys(candidates) if _private(IPv4Address(address))]
+
+
+def _assets(directory: Path) -> dict[str, tuple[str, bytes]]:
+    pages = {
+        name: (content_type, (directory / name).read_bytes())
+        for name, content_type in PAGE_TYPES.items()
+    }
+    pages[""] = pages["index.html"]
+    asset_root = directory / "assets"
+    for root in (directory, asset_root):
+        if not root.is_dir() or root.is_symlink():
+            continue
+        for asset in root.iterdir():
+            content_type = ART_TYPES.get(asset.suffix.lower())
+            valid_name = re.fullmatch(r"[a-zA-Z0-9_-]+\.[a-zA-Z]+", asset.name)
+            if content_type and valid_name and not asset.is_symlink() and asset.is_file():
+                pages[asset.relative_to(directory).as_posix()] = content_type, asset.read_bytes()
+    return pages
+
+
+class _PhoneHttpServer(ThreadingHTTPServer):
+    daemon_threads = True
+    block_on_close = False
+    allow_reuse_address = not hasattr(socket, "SO_EXCLUSIVEADDRUSE")
+
+    def __init__(self, address, token, pages, snapshot, on_action, on_connect):
+        super().__init__(address, _PhoneRequest)
+        self.token = token
+        self.pages = pages
+        self.snapshot = snapshot
+        self.on_action = on_action
+        self.on_connect = on_connect
+        self.pairing_active = True
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+    def verify_request(self, request, client_address):
+        client = IPv4Address(client_address[0])
+        if IPv4Address(self.server_address[0]).is_loopback:
+            return client.is_loopback
+        return _private(client)
+
+
+class _PhoneRequest(BaseHTTPRequestHandler):
+    timeout = 3
+
+    def log_message(self, *_args):
+        # The session link is a credential and should stay out of access logs.
+        pass
+
+    def _route(self) -> str | None:
+        path, _, _query = self.path.partition("?")
+        parts = path.split("/", 3)
+        host, port = self.server.server_address
+        endpoints = {host, f"{host}:{port}"} if port == 80 else {f"{host}:{port}"}
+        if (
+            self.server.pairing_active
+            and self.headers.get("Host") in endpoints
+            and len(parts) == 4
+            and parts[1] == "s"
+            and parts[2].isascii()
+            and compare_digest(parts[2], self.server.token)
+        ):
+            return parts[3]
+        return None
+
+    def _send(self, status: int, content_type: str, data: bytes):
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy", CSP)
+            self.end_headers()
+            self.wfile.write(data)
+        except OSError:
+            return False
+        return True
+
+    def _json(self, status: int, value: dict):
+        data = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        return self._send(status, "application/json; charset=utf-8", data)
+
+    def _not_found(self):
+        self._json(HTTPStatus.NOT_FOUND, {"error": "نشانی اتصال معتبر نیست."})
+
+    def _api_error(self):
+        LOGGER.exception("Phone session request failed")
+        self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "ارتباط با برنامهٔ کامپیوتر برقرار نشد."})
+
+    def do_GET(self):
+        route = self._route()
+        if route == "api/state":
+            try:
+                state = self.server.snapshot()
+                sent = self._json(HTTPStatus.OK, state)
+                if sent and state and self.server.on_connect is not None:
+                    self.server.on_connect()
+            except Exception:
+                self._api_error()
+        elif route in self.server.pages:
+            content_type, data = self.server.pages[route]
+            self._send(HTTPStatus.OK, content_type, data)
+        else:
+            self._not_found()
+
+    def do_POST(self):
+        if self._route() != "api/action":
+            self._not_found()
+            return
+        if self.headers.get_content_type() != "application/json" or self.headers.get("Transfer-Encoding"):
+            self._json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "فرمت درخواست معتبر نیست."})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = 0
+        if length < 1 or length > MAX_ACTION_BYTES:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": "اندازهٔ درخواست معتبر نیست."})
+            return
+        try:
+            raw = self.rfile.read(length)
+            payload = json.loads(raw)
+            if len(raw) != length or not isinstance(payload, dict):
+                raise ValueError
+        except (OSError, ValueError, RecursionError):
+            self._json(HTTPStatus.BAD_REQUEST, {"error": "درخواست قابل خواندن نیست."})
+            return
+        try:
+            status, result = self.server.on_action(payload)
+            self._json(status, result)
+        except Exception:
+            self._api_error()
+
+
+class LanServer:
+    """Start pairing on local interfaces and give each pairing a fresh token."""
+
+    def __init__(
+        self,
+        snapshot: Callable[[], dict],
+        on_action: Callable[[dict], tuple[int, dict]],
+        *,
+        host: str | None = None,
+        port: int = DEFAULT_PORT,
+        asset_dir: Path | None = None,
+        on_connect: Callable[[], None] | None = None,
+    ) -> None:
+        self._snapshot = snapshot
+        self._on_action = on_action
+        self._on_connect = on_connect
+        self._host = host
+        self._port = port
+        self._asset_dir = asset_dir if asset_dir is not None else Path(__file__).resolve().parent / "mobile"
+        self._bindings: list[tuple[_PhoneHttpServer, str]] = []
+
+    @property
+    def url(self) -> str | None:
+        return self._bindings[0][1] if self._bindings else None
+
+    @property
+    def urls(self) -> tuple[str, ...]:
+        return tuple(url for _, url in self._bindings)
+
+    @staticmethod
+    def _listen(host: str, port: int, options) -> _PhoneHttpServer:
+        try:
+            return _PhoneHttpServer((host, port), *options)
+        except OSError as error:
+            busy_port = {errno.EADDRINUSE, errno.EACCES, 10048, 10013}
+            if not port or error.errno not in busy_port:
+                raise
+            return _PhoneHttpServer((host, 0), *options)
+
+    def start(self) -> str:
+        if self._bindings:
+            return self._bindings[0][1]
+        hosts = [self._host] if self._host is not None else lan_addresses()
+        if not hosts:
+            raise OSError("نشانی IPv4 شبکهٔ محلی پیدا نشد. اتصال کامپیوتر به شبکه را بررسی کنید.")
+        for host in hosts:
+            address = IPv4Address(host)
+            if not (_private(address) or address.is_loopback):
+                raise ValueError("اتصال گوشی به یک نشانی IPv4 محلی نیاز دارد.")
+        token = token_urlsafe(24)
+        pages = _assets(self._asset_dir)
+        options = (token, pages, self._snapshot, self._on_action, self._on_connect)
+        port = self._port
+        failures = []
+        for host in hosts:
+            try:
+                server = self._listen(host, port, options)
+            except OSError as error:
+                failures.append(error)
+                continue
+            thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, name="phone-lan", daemon=True)
+            try:
+                thread.start()
+            except RuntimeError as error:
+                server.server_close()
+                failures.append(error)
+                continue
+            bound_port = server.server_address[1]
+            if not self._bindings:
+                port = bound_port
+            self._bindings.append((server, f"http://{host}:{bound_port}/s/{token}/"))
+        if not self._bindings:
+            raise failures[0]
+        return self._bindings[0][1]
+
+    @staticmethod
+    def _stop(server: _PhoneHttpServer) -> None:
+        try:
+            server.shutdown()
+        finally:
+            server.server_close()
+
+    def close(self) -> None:
+        bindings, self._bindings = self._bindings, []
+        for server, _ in bindings:
+            server.pairing_active = False
+        if len(bindings) == 1:
+            self._stop(bindings[0][0])
+        elif bindings:
+            workers = [Thread(target=self._stop, args=(server,), daemon=True) for server, _ in bindings]
+            for worker in workers:
+                worker.start()
+            for worker in workers:
+                worker.join()
+
+
+
+============================================================================
+FILE: chess_analyzer/opening_forecast.py (105 lines, 4188 B)
+============================================================================
+"""Use idle opening time to analyse the likely position when book play ends."""
+
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event, Lock
+
+import chess.engine
+
+from .check_pressure import INITIATIVE_PLAN
+from .coach import MIN_REVIEW_DEPTH
+from .engine import AnalysisInterrupted, EngineSession
+from .initiative_book import book_exit, opening_lines
+from .style_search import search_plan
+
+
+def position_key(board):
+    epd = board.epd(en_passant="legal")
+    return epd, board.chess960, board.halfmove_clock >= 4 and board.is_repetition(2)
+
+
+class OpeningForecast:
+    def __init__(self, root):
+        self.engine = EngineSession(root, repeatable=True, background=True)
+        self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="opening-forecast")
+        self.lock = Lock()
+        self.control = Lock()
+        self.results = OrderedDict()
+        self.target = self.future = self.cancelled = None
+        self.closed = False
+
+    def lookup(self, board):
+        key = position_key(board)
+        with self.lock:
+            return self.results.get(key)
+
+    def prepare(self, board, white_opening, black_opening):
+        current = position_key(board)
+        exit_board = book_exit(board, white_opening, black_opening)
+        key = position_key(exit_board) if exit_board is not None else None
+        # Serialize changing the target with interrupting the previous UCI
+        # command. The new job must not be submitted before that interrupt.
+        with self.control:
+            with self.lock:
+                if self.closed or self.target == current or self.target == key:
+                    return
+                cached = self.results.get(key)
+            self._cancel_target()
+            if key is None:
+                return
+            if cached and cached[1] is not None:
+                return
+            with self.lock:
+                self.target, self.cancelled = key, Event()
+                self.future = self.pool.submit(self._analyse, exit_board, key, self.cancelled)
+
+    def _save(self, key, cancelled, lines, report):
+        with self.lock:
+            if self.target == key and self.cancelled is cancelled and not cancelled.is_set():
+                self.results[key] = (lines, report)
+                self.results.move_to_end(key)
+                if len(self.results) > 8:
+                    self.results.popitem(last=False)
+
+    def _analyse(self, board, key, cancelled):
+        try:
+            lines = tuple(self.engine.analyse(board, depth=17, multipv=4, time_limit=1.6, cancel_event=cancelled))
+            if not lines or min(item.depth for item in lines) < MIN_REVIEW_DEPTH:
+                return
+            self._save(key, cancelled, lines, None)
+            book_roots = tuple(item.move for item in opening_lines(board))
+            report = search_plan(self.engine, None, board, lines, INITIATIVE_PLAN, cancelled, book_roots=book_roots)
+            self._save(key, cancelled, lines, report)
+        except (AnalysisInterrupted, OSError, RuntimeError, ValueError, chess.engine.EngineError):
+            # A prediction is optional; the live board has its own engine
+            # and never waits on or displays errors from a hypothetical line.
+            return
+
+    def cancel(self):
+        with self.control:
+            self._cancel_target()
+
+    def _cancel_target(self):
+        with self.lock:
+            event, future = self.cancelled, self.future
+            self.target = self.cancelled = None
+        if event is not None:
+            event.set()
+            future.cancel()
+            self.engine.interrupt()
+
+    def close(self):
+        with self.control:
+            with self.lock:
+                if self.closed:
+                    return
+                self.closed = True
+            self._cancel_target()
+            with self.lock:
+                # Close after the interrupted UCI command consumes bestmove.
+                self.future = self.pool.submit(self.engine.close)
+            self.pool.shutdown(wait=False)
+
+    def is_alive(self):
+        with self.lock:
+            return self.future is not None and not self.future.done()
+
+
+
+============================================================================
+FILE: chess_analyzer/pgn_input.py (175 lines, 5885 B)
+============================================================================
+"""Read a local PGN, including settled snapshots of a file still being written."""
+
+from io import StringIO
+from pathlib import Path
+import re
+
+import chess
+import chess.pgn
+
+
+_RESULTS = frozenset(("*", "1-0", "0-1", "1/2-1/2"))
+_SAN = re.compile(r"(?:[KQRBN]?[a-h]?[1-8]?[-x]?[a-h][1-8](?:=?[QRBNqrbn])?|O-O(?:-O)?|0-0(?:-0)?)[+#]?")
+_TOKEN = re.compile(
+    r"(?P<skip>\s+|^%[^\n]*|;[^\n]*|\{[^}]*\})"
+    r"|(?P<number>\d+\.(?:\s*\.\s*\.)?)"
+    r"|(?P<annotation>\$\d+|[!?]{1,2})"
+    r"|(?P<variation>[()])"
+    r"|(?P<word>[^\s{}();$!?]+)",
+    re.MULTILINE,
+)
+
+
+class _FirstGameReader:
+    """Capture only the source consumed by python-chess for the first game."""
+
+    def __init__(self, stream):
+        self.stream = stream
+        self.lines = []
+
+    def readline(self):
+        line = self.stream.readline()
+        self.lines.append(line)
+        return line
+
+
+def _validate_tokens(lines, *, complete):
+    # The PGN reader can skip text resembling neither a move nor an annotation.
+    # Validate the original text as well as the chess moves the reader built.
+    tags = {}
+    for start, line in enumerate(lines):
+        if not line.strip() or line.startswith(("%", ";")):
+            continue
+        if not line.startswith("["):
+            break
+        tag = chess.pgn.TAG_REGEX.fullmatch(line)
+        if not tag or tag[1] in tags and tags[tag[1]] != tag[2]:
+            raise ValueError("Invalid PGN header")
+        tags[tag[1]] = tag[2]
+    else:
+        raise ValueError("PGN has no movetext")
+
+    body = "".join(lines[start:])
+    branches = [False]
+    pending_number = False
+    result = None
+    index = 0
+    while index < len(body):
+        token = _TOKEN.match(body, index)
+        if not token:
+            raise ValueError("Invalid PGN token")
+        index = token.end()
+        kind, word = token.lastgroup, token[0]
+        if kind == "skip":
+            continue
+        if result is not None:
+            raise ValueError("Unexpected PGN text after the result")
+        if kind == "number":
+            pending_number = True
+        elif kind == "annotation":
+            if pending_number or not branches[-1]:
+                raise ValueError("PGN annotation without a move")
+        elif kind == "variation":
+            if pending_number or not branches[-1]:
+                raise ValueError("Incomplete PGN variation")
+            if word == "(":
+                branches.append(False)
+            elif len(branches) > 1:
+                branches.pop()
+            else:
+                raise ValueError("Unmatched PGN variation")
+        elif word in _RESULTS:
+            if pending_number or len(branches) != 1:
+                raise ValueError("Misplaced PGN result")
+            result = word
+        elif _SAN.fullmatch(word):
+            branches[-1] = True
+            pending_number = False
+        else:
+            raise ValueError("Invalid PGN move text")
+    if pending_number or len(branches) != 1 or result is None and (complete or not branches[0]):
+        raise ValueError("Incomplete PGN movetext")
+    header_result = tags.get("Result")
+    if header_result is not None and (header_result not in _RESULTS or result and header_result != result):
+        raise ValueError("PGN result does not match its header")
+
+
+def _read_stream(stream, *, complete):
+    reader = _FirstGameReader(stream)
+    game = chess.pgn.read_game(reader)
+    if game is None or game.errors:
+        raise ValueError("Invalid PGN")
+    _validate_tokens(reader.lines, complete=complete)
+    return game
+
+
+def read_position(value: str) -> chess.Board:
+    """Parse FEN, Shredder-FEN, or an explicit '960 N' / '960 FEN'."""
+    value = value.strip()
+    force = value.startswith("960 ")
+    if force:
+        value = value[4:].strip()
+        if value.isdecimal():
+            return chess.Board.from_chess960_pos(int(value))
+    board = chess.Board(value, chess960=force)
+    if not force and board.has_chess960_castling_rights():
+        board = chess.Board(value, chess960=True)
+    if not board.is_valid():
+        raise ValueError("Invalid chess position")
+    return board
+
+
+def _standard_game(game):
+    board = game.board()
+    if type(board) is not chess.Board or not board.is_valid():
+        raise ValueError("The PGN must use a valid standard chess or Chess960 position")
+    return game
+
+
+def read_pgn_text(text: str) -> chess.pgn.Game:
+    return _standard_game(_read_stream(StringIO(text.lstrip("\ufeff")), complete=False))
+
+
+def read_pgn(path: Path, *, complete=False) -> chess.pgn.Game:
+    try:
+        with path.open(encoding="utf-8-sig") as stream:
+            game = _read_stream(stream, complete=complete)
+    except UnicodeDecodeError:
+        with path.open(encoding="cp1252", errors="replace") as stream:
+            game = _read_stream(stream, complete=complete)
+    return _standard_game(game)
+
+
+def file_stamp(path: Path) -> tuple[int, int, int]:
+    stat = path.stat()
+    return stat.st_mtime_ns, stat.st_size, stat.st_ino
+
+
+class LivePgn:
+    def __init__(self, path: Path, initial_stamp: tuple[int, int, int]) -> None:
+        self.path = path
+        self._checked = initial_stamp
+        self._waiting: tuple[int, int, int] | None = None
+
+    def poll(self) -> chess.pgn.Game | None:
+        try:
+            stamp = file_stamp(self.path)
+            if stamp == self._checked:
+                self._waiting = None
+                return None
+            if stamp != self._waiting:
+                self._waiting = stamp
+                return None
+            try:
+                game = read_pgn(self.path, complete=True)
+            except ValueError:
+                game = None
+            if file_stamp(self.path) != stamp:
+                return None
+        except OSError:
+            self._waiting = None
+            return None
+
+        self._checked = stamp
+        self._waiting = None
+        return game
+
+
+
+============================================================================
+FILE: chess_analyzer/phone.py (66 lines, 2280 B)
+============================================================================
+"""Exchange published board state and actions with the LAN request threads."""
+
+from concurrent.futures import Future
+import logging
+from queue import Empty, Full, Queue
+from threading import Lock
+
+
+LOGGER = logging.getLogger(__name__)
+
+
+class PhoneBridge:
+    def __init__(self):
+        self._actions = Queue(maxsize=16)
+        self._lock = Lock()
+        self._state = {}
+        self._closed = False
+
+    def publish(self, state):
+        with self._lock:
+            self._state = state
+
+    def snapshot(self):
+        with self._lock:
+            return self._state
+
+    def request(self, payload):
+        future = Future()
+        with self._lock:
+            if self._closed:
+                return 503, {"error": "اشتراک‌گذاری صفحه متوقف شده است."}
+            try:
+                self._actions.put_nowait((payload, future))
+            except Full:
+                return 429, {"error": "چند درخواست در صف هستند. دوباره تلاش کنید."}
+
+        try:
+            return future.result(timeout=3)
+        except TimeoutError:
+            future.cancel()
+            return 503, {"error": "کامپیوتر هنوز پاسخ نداده است. وضعیت صفحه را دوباره بررسی کنید."}
+
+    def process_actions(self, apply_action):
+        for _ in range(8):
+            try:
+                payload, future = self._actions.get_nowait()
+            except Empty:
+                break
+            if future.set_running_or_notify_cancel():
+                try:
+                    response = apply_action(payload)
+                except Exception:
+                    LOGGER.exception("Could not apply phone action")
+                    response = 500, {"error": "انجام درخواست روی کامپیوتر ممکن نشد."}
+                future.set_result(response)
+
+    def close(self):
+        with self._lock:
+            self._closed = True
+            while True:
+                try:
+                    _, future = self._actions.get_nowait()
+                except Empty:
+                    break
+                if future.set_running_or_notify_cancel():
+                    future.set_result((503, {"error": "اشتراک‌گذاری صفحه متوقف شده است."}))
+
+
+
+============================================================================
+FILE: chess_analyzer/phone_host.py (54 lines, 1750 B)
+============================================================================
+"""Start the analysis host with only a temporary pairing window."""
+
+from threading import Event
+from time import monotonic, sleep
+import tkinter as tk
+from tkinter import messagebox
+
+from .pairing import PairingDialog
+from .screen_sync import ScreenSync
+from .session import AnalysisSession
+
+
+def _pair(session, window):
+    connected = Event()
+    try:
+        urls = session.start_phone(connected=connected.set)
+    except (OSError, ValueError) as error:
+        messagebox.showerror("اتصال گوشی", str(error), parent=window)
+        return False
+    session._position_changed()
+    stopped = Event()
+    dialog = PairingDialog(window, urls, stopped.set, lambda: None, compact=True)
+    try:
+        while not (connected.is_set() or stopped.is_set() or session.stop_at is not None):
+            window.update()
+            session.poll()
+            sleep(0.035)
+        return connected.is_set() and not stopped.is_set()
+    finally:
+        if dialog.winfo_exists():
+            dialog.destroy()
+        # Flush the window removal before capturing the desktop underneath it.
+        window.update_idletasks()
+
+
+def run_phone_host(app_dir):
+    window = tk.Tk()
+    window.withdraw()
+    try:
+        screen = ScreenSync()
+        session = AnalysisSession(app_dir, phone_only=True, screen_sync=screen)
+        try:
+            if _pair(session, window):
+                while session.stop_at is None or monotonic() < session.stop_at:
+                    session.poll()
+                    sleep(0.016 if screen.active else 0.035)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            session.close()
+            while session.worker.is_alive():
+                sleep(0.02)
+    finally:
+        window.destroy()
+
+
+
+============================================================================
+FILE: chess_analyzer/screen_history.py (269 lines, 10613 B)
+============================================================================
+"""Piece identities and bounded legal replay for uncertain screen observations.
+
+Only the confirmed board or an explicitly uncommitted branch owns an identity.
+A photograph supplies candidate sets, never permission to change a piece's type.
+"""
+
+from dataclasses import dataclass, replace
+from itertools import product
+
+import chess
+
+from .screen_pieces import board_options
+from .screen_shapes import plausible_material
+
+
+MAX_BRANCHES = 18
+MAX_UNRESOLVED_PLIES = 12
+Choices = dict[int, tuple[chess.Piece, ...]]
+
+
+@dataclass(frozen=True, slots=True)
+class Track:
+    """The first recorded square is the ID, even after capture or promotion."""
+
+    original: chess.Piece
+    piece: chess.Piece
+    path: tuple[int, ...]
+    captured_at: int | None = None
+
+    @property
+    def origin(self):
+        return self.path[0]
+
+    @property
+    def square(self):
+        return self.path[-1] if self.captured_at is None else None
+
+
+@dataclass(frozen=True, slots=True)
+class PieceHistory:
+    tracks: tuple[Track, ...]
+    plies: int = 0
+
+    def __deepcopy__(self, memo):
+        # Snapshots share immutable trails. Following a move creates a new history.
+        return self
+
+    @classmethod
+    def from_board(cls, board):
+        root = board.root()
+        history = cls(tuple(Track(p, p, (s,)) for s, p in root.piece_map().items()))
+        return history.follow(root, board.move_stack)
+
+    def at(self, square):
+        return next((t for t in self.tracks if t.square == square), None)
+
+    def fits(self, choices):
+        live = [t for t in self.tracks if t.square is not None]
+        return len(live) == len(choices) and all(t.piece in choices.get(t.square, ()) for t in live)
+
+    def follow(self, board, moves):
+        """Apply a verified line. Castle both pieces simultaneously, including in 960."""
+        if not moves:
+            return self
+        pos = board.copy(stack=False)
+        tracks = {t.origin: t for t in self.tracks}
+        index = {t.square: t.origin for t in self.tracks if t.square is not None}
+        ply = self.plies
+        for move in moves:
+            ply += 1
+            if pos.is_castling(move):
+                short = pos.is_kingside_castling(move)
+                home = 0 if pos.turn else 56
+                rook = move.to_square if pos.chess960 else home + (7 if short else 0)
+                changes = ((move.from_square, home + (6 if short else 2)),
+                           (rook, home + (5 if short else 3)))
+            else:
+                if pos.is_capture(move):
+                    taken = move.to_square
+                    if pos.is_en_passant(move):
+                        taken += -8 if pos.turn else 8
+                    victim = index.pop(taken)
+                    tracks[victim] = replace(tracks[victim], captured_at=ply)
+                changes = ((move.from_square, move.to_square),)
+            moving = [(index.pop(src), dest) for src, dest in changes]
+            pos.push(move)
+            for identity, dest in moving:
+                track = tracks[identity]
+                piece = pos.piece_at(dest)
+                if piece != track.piece and not move.promotion:
+                    raise ValueError("Inconsistent screen history")
+                tracks[identity] = replace(track, piece=piece, path=track.path + (dest,))
+                index[dest] = identity
+        return PieceHistory(tuple(tracks.values()), ply)
+
+
+def oriented(choices, flipped):
+    return {63 - sq: options for sq, options in choices.items()} if flipped else choices
+
+
+def fingerprint(choices):
+    return tuple(sorted((s, tuple(sorted(p.symbol() for p in options))) for s, options in choices.items()))
+
+
+@dataclass(frozen=True, slots=True)
+class Branch:
+    """Never push onto this board. Each surviving line gets its own copy."""
+
+    board: chess.Board
+    history: PieceHistory
+    flipped: bool
+    elapsed: int = 0
+
+    def __deepcopy__(self, memo):
+        return self
+
+    def extend(self, moves):
+        after = self.board.copy()
+        for move in moves:
+            after.push(move)
+        return Branch(after, self.history.follow(self.board, moves), self.flipped, self.elapsed + len(moves))
+
+
+def branch_roots(board, history, flipped, unknown_turn):
+    yield Branch(board.copy(), history, flipped)
+    if unknown_turn:
+        other = board.copy(stack=False)
+        other.turn = not other.turn
+        if other.is_valid():
+            yield Branch(other, PieceHistory.from_board(other), flipped)
+
+
+def uncertainty_message(branches):
+    """Report surviving identities, without treating shape distances as probabilities."""
+    names = {chess.PAWN: "پیاده", chess.KNIGHT: "اسب", chess.BISHOP: "فیل",
+             chess.ROOK: "رخ", chess.QUEEN: "وزیر"}
+    if branches and all(item.flipped == branches[0].flipped for item in branches):
+        for square in chess.SQUARES:
+            kinds = {branch.board.piece_type_at(square) for branch in branches}
+            if len(kinds) > 1 and kinds.issubset(names):
+                options = " یا ".join(names[k] for k in sorted(kinds))
+                return f"{chess.square_name(square)} · {options} · منتظر حرکت بعدی یا تصویر واضح‌تر…"
+    return "هنوز چند مسیر ممکن است. منتظر حرکت بعدی یا تصویر واضح‌تر…"
+
+
+def initial_branches(choices: Choices, *, force_960=False):
+    """Build complete diagrams only for the small number of close visual ties."""
+    candidates = []
+    combinations = 1
+    for options in choices.values():
+        combinations *= len(options)
+    if not combinations or combinations * 2 > MAX_BRANCHES:
+        return ()
+    for labels in product(*choices.values()):
+        pieces = dict(zip(choices, labels))
+        if not plausible_material(pieces):
+            continue
+        for flipped, board, pending in board_options(pieces, force_960=force_960):
+            candidates.extend(branch_roots(board, PieceHistory.from_board(board), flipped, pending))
+    return tuple(candidates)
+
+
+def _paths(branch, choices, count):
+    """Compare every occupied square, including unchanged pieces and captured victims."""
+    board = branch.board
+    occupied = sum(chess.BB_SQUARES[s] for s in choices)
+    if chess.popcount(board.occupied ^ occupied) > 4 * count:
+        return
+    probe = board.copy(stack=False)
+    for first in board.legal_moves:
+        if count == 2 and first.from_square in choices and not board.is_castling(first):
+            if board.piece_at(first.from_square) in choices[first.from_square]:
+                continue
+        probe.push(first)
+        if count == 1:
+            if probe.occupied == occupied and all(probe.piece_at(s) in ps for s, ps in choices.items()):
+                yield (first,)
+        else:
+            for second in tuple(probe.legal_moves):
+                probe.push(second)
+                if probe.occupied == occupied and all(probe.piece_at(s) in ps for s, ps in choices.items()):
+                    yield first, second
+                probe.pop()
+        probe.pop()
+
+
+def advance(branches, choices: Choices, *, catch_up=True):
+    """Eliminate incompatible histories without voting on unrelated frames.
+
+    Repeated photographs don't increase a piece's confidence. Prefer the
+    shortest observed transition and abstain if the search bound is exceeded.
+    """
+    for count in range(3 if catch_up else 2):
+        matches = []
+        for branch in branches:
+            target = oriented(choices, branch.flipped)
+            if count == 0:
+                if branch.history.fits(target):
+                    matches.append(branch)
+                continue
+            if branch.elapsed + count > MAX_UNRESOLVED_PLIES or branch.board.is_game_over():
+                continue
+            for line in _paths(branch, target, count):
+                child = branch.extend(line)
+                if child.history.fits(target):
+                    matches.append(child)
+                if len(matches) > MAX_BRANCHES:
+                    return ()
+        if matches:
+            return tuple(matches)
+    return ()
+
+
+def unique_position(branches):
+    """Two identical initial diagrams may still need the side-to-move buttons."""
+    if len(branches) == 1:
+        return branches[0], False
+    if len(branches) == 2:
+        left, right = branches
+        if (left.elapsed == right.elapsed == 0 and left.flipped == right.flipped
+                and left.board.turn != right.board.turn and left.history == right.history):
+            return left, True
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class Review:
+    """One close runner-up from an automatically imported midgame, never a user FEN."""
+
+    diagram: str
+    origin: int
+    alternative: chess.Piece
+
+    def replay(self, board, history, flipped, choices, *, unknown_turn):
+        if not choices or len(board.move_stack) >= MAX_UNRESOLVED_PLIES:
+            return ()
+        track = next((t for t in history.tracks if t.origin == self.origin), None)
+        if track is None or track.square is None or track.original != track.piece:
+            return ()
+        target = oriented(choices, flipped)
+        if track.square in target:
+            # Never swap the type of a stationary piece just because its pixels changed.
+            return ()
+        original = board.root()
+        if (original.board_fen() != self.diagram or original.piece_at(self.origin) != track.original
+                or self.alternative.color != track.piece.color):
+            return ()
+        original.set_piece_at(self.origin, self.alternative)
+        if not plausible_material(original.piece_map()):
+            return ()
+        if unknown_turn and not board.move_stack:
+            original.turn = self.alternative.color
+        if not original.is_valid():
+            return ()
+        for move in board.move_stack:
+            if original.is_game_over() or not original.is_legal(move):
+                return ()
+            original.push(move)
+        if original.turn != self.alternative.color or original.piece_at(track.square) != self.alternative:
+            return ()
+        trial = Branch(original, PieceHistory.from_board(original), flipped)
+        matches = advance((trial,), choices, catch_up=False)
+        if len(matches) != 1 or matches[0].elapsed != 1:
+            return ()
+        move = matches[0].board.peek()
+        if (move.from_square != track.square or board.attacks_mask(track.square) & chess.BB_SQUARES[move.to_square]
+                or target.get(move.to_square) != (self.alternative,)):
+            return ()
+        return matches
+
+
+
+============================================================================
+FILE: chess_analyzer/screen_pieces.py (146 lines, 5998 B)
+============================================================================
+"""Read visible pieces using compact shape and brightness profiles."""
+
+from functools import lru_cache
+import json
+from pathlib import Path
+
+import chess
+import numpy as np
+
+from .screen_shapes import plausible_material
+
+
+def describe(sample):
+    pixels = np.frombuffer(sample, dtype=np.uint8).reshape((20, 20))
+    filled = pixels != 0
+    rows = filled.reshape(10, 2, 20).mean(axis=(1, 2))
+    cols = filled.reshape(20, 10, 2).mean(axis=(0, 2))
+    quadrants = filled.reshape(4, 5, 4, 5).mean(axis=(1, 3)).ravel()
+    brightness = np.median(pixels[filled]) / 255 if np.any(filled) else 0.0
+    return np.concatenate((rows, cols, quadrants, [brightness])).astype(np.float32)
+
+
+@lru_cache(maxsize=1)
+def profiles():
+    data = json.loads(Path(__file__).with_name("screen_profiles.json").read_text(encoding="utf-8"))
+    return tuple(
+        (tuple(chess.Piece.from_symbol(symbol) for symbol in group),
+         np.array(list(group.values()), dtype=np.float32))
+        for group in data
+    )
+
+
+def _normalize_brightness(shapes, trained_brightness):
+    b = shapes[:, -1]
+    if len(b) < 2:
+        return None
+    mid = 0.5 * (float(np.min(b)) + float(np.max(b)))
+    dark, light = b[b <= mid], b[b > mid]
+    if not len(dark) or not len(light):
+        return None
+    low, high = float(np.median(dark)), float(np.median(light))
+    if high - low < 0.08:
+        return None
+    tb = trained_brightness.ravel()
+    t_mid = 0.5 * (float(np.min(tb)) + float(np.max(tb)))
+    t_dark, t_light = tb[tb <= t_mid], tb[tb > t_mid]
+    if not len(t_dark) or not len(t_light):
+        return None
+    t_low, t_high = float(np.median(t_dark)), float(np.median(t_light))
+    if t_high - t_low < 0.15:
+        return None
+    adjusted = shapes.copy()
+    adjusted[:, -1] = t_low + np.clip((b - low) / (high - low), 0.0, 1.0) * (t_high - t_low)
+    return adjusted
+
+
+def known_pieces(frame, empty, local_profiles=None):
+    """Match legacy masks. Live capture passes only the current board's calibration."""
+    if local_profiles is None:
+        local_profiles = profiles()
+    if not local_profiles:
+        return None
+    occupied = [square for square, sample in enumerate(frame) if sample != empty]
+    if len(occupied) < 2:
+        return None
+    shapes = np.array([describe(frame[square]) for square in occupied])
+    candidates = []
+    for labels, trained in local_profiles:
+        if len(labels) < 2:
+            continue
+        if trained.ndim == 2:
+            trained = trained[:, None, :]
+        variants = [shapes]
+        normalized = _normalize_brightness(shapes, trained[..., -1])
+        if normalized is not None:
+            variants.append(normalized)
+        best_for_group = None
+        for probe in variants:
+            difference = probe[:, None, None, :] - trained
+            # Brightness identifies side. Spatial profiles distinguish piece types.
+            difference[..., -1] *= 2.2
+            costs = np.sqrt(np.mean(difference ** 2, axis=-1)).min(axis=2)
+            ranks = np.argsort(costs, axis=1)
+            indexes = np.arange(len(occupied))
+            closest = costs[indexes, ranks[:, 0]]
+            margin = costs[indexes, ranks[:, 1]] - closest
+            p90 = float(np.percentile(closest, 90))
+            max_cost = float(np.max(closest))
+            mean_cost = float(np.mean(closest))
+            if max_cost > .105 or p90 > .085 or mean_cost > .06 or np.min(margin) < .008:
+                continue
+            pieces = {square: labels[index] for square, index in zip(occupied, ranks[:, 0])}
+            if not plausible_material(pieces):
+                continue
+            if best_for_group is None or mean_cost < best_for_group[0]:
+                best_for_group = (mean_cost, pieces)
+        if best_for_group is not None:
+            candidates.append(best_for_group)
+    if not candidates:
+        return None
+    candidates.sort(key=lambda result: result[0])
+    cost, pieces = candidates[0]
+    if any(other != pieces and score - cost < .010 for score, other in candidates[1:]):
+        return None
+    return pieces
+
+
+def starting_board(diagram, *, force_960=False):
+    """Recognize a complete, mirrored start including bishop parity and rook rights."""
+    index = diagram.chess960_pos(ignore_castling=True)
+    if index is None:
+        return None
+    # Position 518 looks exactly like standard chess.
+    root = chess.Board() if index == 518 and not force_960 else chess.Board.from_chess960_pos(index)
+    return root if root.board_fen() == diagram.board_fen() else None
+
+
+def board_options(pieces, *, force_960=False):
+    """List plausible orientations and legal sides to move for a photographed diagram."""
+    options = []
+    for flipped in (False, True):
+        board = chess.Board(None, chess960=force_960)
+        board.set_piece_map({63 - square if flipped else square: piece for square, piece in pieces.items()})
+        root = starting_board(board, force_960=force_960)
+        if root is not None:
+            yield flipped, root, False
+            return
+        if not force_960:
+            board.castling_rights = chess.BB_CORNERS
+            board.castling_rights = board.clean_castling_rights()
+        order = []
+        for side in (chess.WHITE, chess.BLACK):
+            board.turn = side
+            if board.is_valid():
+                order.append(board.copy(stack=False))
+        if order:
+            # Pawns and kings are stronger orientation evidence than mobile pieces.
+            ranks = sum((3.5 - chess.square_rank(square)) * (1 if piece.color else -1)
+                        * (2 if piece.piece_type in (chess.PAWN, chess.KING) else 1)
+                        for square, piece in board.piece_map().items())
+            options.append((ranks, flipped, order))
+    options.sort(key=lambda result: result[0], reverse=True)
+    if not options or (len(options) > 1 and options[0][0] - options[1][0] < 6):
+        return
+    _, flipped, order = options[0]
+    yield flipped, order[0], len(order) == 2
+
