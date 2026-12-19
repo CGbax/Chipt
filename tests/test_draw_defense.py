@@ -227,6 +227,115 @@ class DrawDefenseTests(unittest.TestCase):
                 self.assertEqual(session.card_rows[0]["san"], "Rxg7")
             session.close()
 
+    def test_dead_lost_bait_stalemate_trap_beats_passive_moves_even_with_large_cp_or_mate_drop(self):
+        # Down -650 or Mate(-11): a desperado stalemate trap (Re3+ where Qxe3 is stalemate)
+        # must NOT be discarded even if declining is -1000 or Mate(-5).
+        board = chess.Board(TRAP)
+        for controls, trap_score in (
+            ((candidate(board, "Re2", -650), candidate(board, "Rb1", -680)), -1020),
+            ((candidate(board, "Re2", engine.Mate(-11)), candidate(board, "Rb1", engine.Mate(-10))), engine.Mate(-5)),
+            ((candidate(board, "Re2", -650), candidate(board, "Rb1", -680)), engine.Mate(-6)),
+        ):
+            with self.subTest(trap_score=trap_score):
+                trap = candidate(board, "Re3+ Kh4", trap_score)
+                stockfish = Mock()
+                stockfish.analyse.side_effect = [(trap,), (controls[0], controls[1], trap)]
+                report = analyze_defense(stockfish, board, controls, Event())
+                self.assertEqual(report.options[0].review.san, "Re3+")
+                self.assertEqual(report.options[0].role, "دام پات")
+
+    def test_five_passive_baseline_moves_never_starve_forced_mad_rook_stalemate(self):
+        board = chess.Board("7k/5p2/5Pp1/8/8/7p/5q1P/4R2K w - - 0 1")
+        five_losing = tuple(
+            candidate(board, san, engine.Mate(-2))
+            for san in ("Rg1", "Rd1", "Rc1", "Rb1", "Ra1")
+        )
+        stockfish = Mock()
+        report = analyze_defense(stockfish, board, five_losing, Event())
+        self.assertEqual(report.options[0].review.san, "Re8+")
+        self.assertEqual(report.options[0].role, "مساوی قطعی")
+        stockfish.analyse.assert_not_called()
+
+    def test_opposite_colored_bishops_fortress_and_pawn_liquidation_outrank_passive_shuffles(self):
+        # 1a. Capturing the last knight to enter true opposite-colored bishops (Bf3 light vs be7 dark)
+        ocb = chess.Board("8/4bpk1/6p1/3n3p/8/5B2/7P/6K1 w - - 0 1")
+        passive = (candidate(ocb, "Kf2", -340), candidate(ocb, "Kg2", -360))
+        trade_ocb = candidate(ocb, "Bxd5", -410)
+        stockfish = Mock()
+        stockfish.analyse.side_effect = [(trade_ocb,), (passive[0], passive[1], trade_ocb)]
+        report = analyze_defense(stockfish, ocb, passive, Event())
+        self.assertEqual(report.options[0].review.san, "Bxd5")
+        self.assertEqual(report.options[0].role, "دژ فیل ناهمرنگ")
+
+        # 1b. Trading knights (Nxd5 ...cxd5) to reach opposite-colored bishops endgame
+        ocb2 = chess.Board("8/4bpk1/2p3p1/3n4/8/2N2B2/7P/6K1 w - - 0 1")
+        passive_ocb2 = (candidate(ocb2, "Kf2", -340), candidate(ocb2, "Kg2", -360))
+        trade_n = candidate(ocb2, "Nxd5", -400)
+        stockfish_ocb2 = Mock()
+        stockfish_ocb2.analyse.side_effect = [(trade_n,), (passive_ocb2[0], passive_ocb2[1], trade_n)]
+        report_ocb2 = analyze_defense(stockfish_ocb2, ocb2, passive_ocb2, Event())
+        self.assertEqual(report_ocb2.options[0].review.san, "Nxd5")
+        self.assertEqual(report_ocb2.options[0].role, "دژ فیل ناهمرنگ")
+
+        # 2. Reducing enemy pawns from 2 -> 1 when down a Rook in a hopeless endgame
+        liq = chess.Board("8/5pk1/8/4p3/8/3N4/2r5/4K3 w - - 0 1")
+        passive2 = (candidate(liq, "Kd1", -520), candidate(liq, "Nb4", -540))
+        take_pawn = candidate(liq, "Nxe5", -610)
+        stockfish2 = Mock()
+        stockfish2.analyse.side_effect = [(take_pawn,), (passive2[0], passive2[1], take_pawn)]
+        report2 = analyze_defense(stockfish2, liq, passive2, Event())
+        self.assertEqual(report2.options[0].review.san, "Nxe5")
+        self.assertEqual(report2.options[0].role, "کاهش پیاده‌های حریف")
+
+    def test_stalemate_setup_and_perpetual_swindle_outrank_passive_king_shuffles(self):
+        # 1. Stalemate setup: escaping Qd4+ with Kh1 (0 flights) arms Re3+ Qxe3 stalemate trap
+        setup_board = chess.Board("8/8/8/8/3q4/6k1/8/4R1K1 w - - 0 1")
+        passive = (candidate(setup_board, "Kf1", -580), candidate(setup_board, "Re3", -650))
+        tuck = candidate(setup_board, "Kh1", -660)
+        stockfish = Mock()
+        stockfish.analyse.side_effect = [(tuck,), (passive[0], passive[1], tuck)]
+        report = analyze_defense(stockfish, setup_board, passive, Event())
+        self.assertEqual(report.options[0].review.san, "Kh1")
+        self.assertEqual(report.options[0].role, "آماده‌سازی دام پات")
+
+        # 2. Practical perpetual swindle: checking exposed enemy king beats passive waiting when down -500
+        swindle = chess.Board("6k1/5p2/6p1/8/8/1q6/r4PPP/3Q2K1 w - - 0 1")
+        passive_s = (candidate(swindle, "Qe1", -520), candidate(swindle, "Qf1", -540))
+        chk = candidate(swindle, "Qd8+ Kg7 Qd4+ Kg8", -590)
+        stockfish2 = Mock()
+        stockfish2.analyse.side_effect = [(chk,), (passive_s[0], passive_s[1], chk)]
+        report2 = analyze_defense(stockfish2, swindle, passive_s, Event())
+        self.assertEqual(report2.options[0].review.san, "Qd8+")
+        self.assertEqual(report2.options[0].role, "تلاش برای کیش دائم")
+
+    def test_initiative_pivots_to_practical_draw_at_minus_180_when_no_tactical_counterplay(self):
+        from pathlib import Path
+        from unittest.mock import patch as mock_patch
+        from chess_analyzer.check_pressure import INITIATIVE_PLAN
+        from chess_analyzer.session import AnalysisSession
+        from chess_analyzer.style_search import preview_plan
+
+        board = chess.Board(TRAP)
+        controls = (candidate(board, "Re2", -180), candidate(board, "Rb1", -195))
+        trap = candidate(board, "Re3+ Kh4", -182)
+        stockfish = Mock()
+        stockfish.analyse.side_effect = [(trap,), (controls[0], trap, controls[1])]
+        defense = analyze_defense(stockfish, board, controls, Event())
+        with mock_patch("chess_analyzer.session.AnalysisWorker"):
+            session = AnalysisSession(Path("."))
+            session.worker.forecast.lookup.return_value = None
+            session._install_main_line(board, (), "test", cursor=0)
+            session.creative_plan_value.set(INITIATIVE_PLAN)
+            session._preferences_changed(None)
+            session.lines = controls
+            session.analysis_status = "ready"
+            session.plan_result = preview_plan(board, controls, INITIATIVE_PLAN, Event())
+            session.defense_result = defense
+            session._draw_lines()
+            self.assertEqual(session.card_rows[0]["san"], "Re3+")
+            self.assertIn("دام پات", session.card_rows[0]["role"])
+            session.close()
+
 
 if __name__ == "__main__":
     unittest.main()

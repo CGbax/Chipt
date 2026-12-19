@@ -1436,7 +1436,13 @@ class AnalysisSession:
                     and (not deep_pressure or card.review.score.pov(board.turn).score(mate_score=10000) >= -120))
                 for card in ordered
             )
-            if defenses and (not ordered or has_exact_save or (deep_pressure and not has_forcing_attack)):
+            has_tactical_counter = has_forcing_attack or any(
+                card.plan and (card.plan.sacrifice_ply in (0, 2, None) or card.plan.tier >= 3)
+                for card in ordered
+            )
+            has_practical_save = anchor_cp <= -150 and any(option.priority >= 2 for option in defenses)
+            if defenses and (not ordered or has_exact_save or (deep_pressure and not has_forcing_attack)
+                             or (has_practical_save and not has_tactical_counter)):
                 return tuple(DisplayMove(option.review.move, option.review, (ENGINE_SOURCE,),
                                          defense=replace(option, role=f"بازگشت به دفاع فعال · {option.role}"))
                              for option in defenses[:CARD_COUNT])
@@ -1942,7 +1948,9 @@ class AnalysisSession:
         has_exact_save = anchor_cp <= 35 and any(option.priority >= 4 for option in defenses)
         deep_pressure = (anchor.mate() or 0) < 0 or anchor_cp <= -220
         has_recovery = any(card.review and card.review.score.pov(board.turn).score(mate_score=10000) >= -120 for card in moves)
-        if not moves or has_exact_save or (deep_pressure and not has_recovery):
+        has_check_wave = any(card.pressure and card.pressure.sequence.checks >= 2 for card in moves)
+        has_practical_save = anchor_cp <= -160 and any(option.priority >= 2 for option in defenses)
+        if not moves or has_exact_save or (deep_pressure and not has_recovery) or (has_practical_save and not has_check_wave):
             return tuple(DisplayMove(option.review.move, option.review, (ENGINE_SOURCE,),
                                      defense=replace(option, role=f"دفاع برای مساوی · {option.role}"))
                          for option in defenses[:CARD_COUNT])
